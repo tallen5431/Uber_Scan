@@ -684,6 +684,18 @@ FIX_SPEAKS_FOR = DRIVING_HOLD
 # parked minutes read p99 0.42 m/s, and a 2 m wander a second summed as miles
 # would be 4.5 mi an hour of a car standing at a store. While driving every
 # step between usable fixes counts, as the totals in tools/shift_report.py do.
+#
+# The distance alone was not enough (review, Dec 2026). 25 m is a one-sigma
+# bound, not a ceiling on a parked fix: an hour of seeded wander at 10 m a
+# side, every fix usable and its speed 0.1-0.4 m/s, strayed 39-43 m and read
+# 15.0 mi uncorrelated and 2.2 drifting (each second 0.9 of the last) —
+# phantom no-order miles in freeShare and the net over a night of waiting
+# (rpi/test_gps.py, parked_hour). So a
+# stride taken outside the driving state must also carry the receiver's own
+# Doppler speed at STOPPED_SPEED or more: the speed does not jump with the
+# position, parked reads under 0.42 m/s, and the 2 m/s queue creep still
+# counts. A fix with no speed (a GGA) falls back to the distance alone,
+# rather than losing a creep the receiver did not time.
 PARKED_STEP = ECEF_MOVED
 
 # A step between two usable fixes faster than this is a jump, not a car:
@@ -774,7 +786,9 @@ class DriveTally(object):
             self._good = good
             return
         step = metres_apart(self._anchor[0], self._anchor[1], here[0], here[1])
-        if driving or step >= PARKED_STEP:
+        speed = fix.get('speed')
+        if driving or (step >= PARKED_STEP
+                       and (not _number(speed) or speed >= STOPPED_SPEED)):
             self.metres += step
             if self._held:
                 self.metres_held += step
@@ -890,10 +904,9 @@ class Phone(object):
         with self._lock:
             self._at = self._clock()
             self._held(got, self._at)
-            self._moving(got, self._at)
+            ok = self._moving(got, self._at)
             if self._tally is not None:
-                self._tally.take(got, self._at, usable(
-                    got, age=0.0, stale_after=self.stale_after)[0], self._driving)
+                self._tally.take(got, self._at, ok, self._driving)
             self._fix = got
             self._state = 'fixed'
             self._error = None
@@ -997,17 +1010,20 @@ class Phone(object):
         A refused fix, or one with no speed — GGA says none — is one this rule
         cannot read. It starts nothing and breaks a run of fast fixes; while
         driving it holds the state, and the stop's five seconds with it, until
-        no usable fix has come for the hold (DRIVING_HOLD)."""
+        no usable fix has come for the hold (DRIVING_HOLD).
+
+        Returns usable()'s verdict on the fix, so the drive tally takes the
+        one judgement rather than a second call on every fix."""
         speed = got.get('speed')
         if self._driving and not self._still_driving(now):
             # The hold ran out before this fix: the state ends here, so a
             # fast fix after a long silence is the first of two, not a
             # continuation.
             self._driving, self._fast, self._slow_since = False, 0, None
-        if not usable(got, age=0.0, stale_after=self.stale_after)[0] \
-                or not _number(speed):
+        ok = usable(got, age=0.0, stale_after=self.stale_after)[0]
+        if not ok or not _number(speed):
             self._fast = 0
-            return
+            return ok
         self._good_at = now
         if speed >= DRIVING_SPEED:
             self._fast += 1
@@ -1022,6 +1038,7 @@ class Phone(object):
                 self._driving = False
         else:
             self._fast, self._slow_since = 0, None
+        return ok
 
     def state(self):
         """A word for the dashboard, and why, when there is a why.

@@ -18,6 +18,7 @@ seconds nobody should spend.
 import json
 import math
 import os
+import random
 import socket
 import sys
 import threading
@@ -1113,6 +1114,48 @@ eq('[drive] ...the minute moving but its first second, before the second fast fi
 # the car: it counts in PARKED_STEP's 25 m strides, not lost and not jitter.
 _it, _c, _w = tallied([(t, 2.0 * t, 0.2 if t < 6 else 2.0) for t in range(120)])
 ok_('[drive] a 2 m/s creep from a stop counts in 25 m strides (%.0f m of 238)'
+    % (_w['miles'] * 1609.344), 213 <= _w['miles'] * 1609.344 <= 238.5)
+
+# Parked again, the wander drawn at random this time and wide enough to cross
+# PARKED_STEP: the sine above never spreads past 24 m, just inside the 25 m
+# stride, so it could not show that the distance alone lets a parked fix
+# through. An hour of invented fixes about Harrowen Square, seeded so the run
+# is the same every time: per axis sigma 10 m, once a second apart
+# (uncorrelated) and once drifting (each second 0.9 of the last), the
+# receiver's Doppler speed 0.1-0.4 m/s as the 12 Oct shift's parked minutes
+# read. On distance alone these were several miles an hour of a car standing
+# still; the speed gate keeps every stride out.
+def parked_hour(seed, corr, sigma=10.0, speed=True):
+    rng = random.Random(seed)
+    clock = Clock()
+    t0 = clock.now
+    it = G.Phone('127.0.0.1:9', stale_after=20.0, clock=clock).keep_tally()
+    dn = de = 0.0
+    far = 0.0
+    keep = math.sqrt(1.0 - corr * corr)
+    for t in range(3600):
+        dn = corr * dn + keep * rng.gauss(0.0, sigma)
+        de = corr * de + keep * rng.gauss(0.0, sigma)
+        far = max(far, math.hypot(dn, de))
+        la, lo = north(SQ[0], SQ[1], dn)
+        lo += math.degrees(de / (6378137.0 * math.cos(math.radians(SQ[0]))))
+        clock.now = t0 + t
+        it.take(G.parse_line(tpv(mode=3, eph=8.0, lat=round(la, 9), lon=round(lo, 9),
+                                 speed=round(rng.uniform(0.1, 0.4), 2) if speed else None)))
+    clock.now = t0 + 3600
+    return far, it.tally_close()
+
+
+for _seed, _corr in ((7, 0.0), (11, 0.9)):
+    _far, _w = parked_hour(_seed, _corr)
+    ok_('[drive] random parked wander (corr %.1f) strays past PARKED_STEP from where the car '
+        'stands (%.0f m)' % (_corr, _far), _far > G.PARKED_STEP)
+    eq('[drive] ...and an hour of it, every fix usable and the speed under 1 m/s, is no miles '
+       '(corr %.1f)' % _corr, (_w['miles'], round(_w['stopped']), _w['fixes']), (0.0, 3600, 3600))
+# With no speed to ask (a GGA, or a TPV without one) the distance rule is all
+# there is, and the creep still counts in its strides rather than being lost.
+_it, _c, _w = tallied([(t, 2.0 * t, None) for t in range(120)])
+ok_('[drive] a creep with no speed in its fixes still counts by distance (%.0f m of 238)'
     % (_w['miles'] * 1609.344), 213 <= _w['miles'] * 1609.344 <= 238.5)
 
 # A gap with no fix: driving, then nothing for a minute (the receiver's lead

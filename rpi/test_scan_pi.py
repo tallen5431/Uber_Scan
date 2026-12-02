@@ -6018,6 +6018,25 @@ _dlast = _drows.tick(force=True)
 eq('[drive rows] a clean stop writes the minutes since the last mark (20 s)',
    _dlast and (_dlast['at'] - _dlast['from']), 20000)
 
+# The mark is asked on every pass, not only when the note is: here the mark
+# falls 143 s in, between two of the note's 15 s reads (135 and 150), and the
+# window still closes at 143 rather than seven seconds into the next one —
+# seconds that, at :00, went to the hour before (review, Dec 2026).
+_dc4 = _DClock()
+_dj4 = _DJournal()
+_dph4 = GPS.Phone('127.0.0.1:9', stale_after=20.0, clock=_dc4)
+_drows4 = SP.DriveRows(_dph4, _dj4, held=lambda: False,
+                       wall=lambda: 300.0 * 5900000 + 157.0 + (_dc4.now - 5000.0), mono=_dc4)
+_dat4 = []
+for _t in range(0, 200):
+    _dc4.now = 5000.0 + _t
+    _dph4.take(_dfix(15.0 * _t, 15.0))
+    if _drows4.tick() is not None:
+        _dat4.append(_t)
+eq('[drive rows] a mark between two reads of the note closes the window on the pass after it (143 s), '
+   'not at the next read', (_dat4, _dj4.rows and _dj4.rows[0]['at'] - _dj4.rows[0]['from']),
+   ([143], 143000))
+
 # A window in which no fix arrived is not written.
 _dc2 = _DClock()
 _dj2 = _DJournal()

@@ -2901,9 +2901,14 @@ class DriveRows(object):
     """The scan loop's side of the drive tally: tick() on every pass.
 
     Every DRIVE_HELD_EVERY it tells the tally whether an order is held, and
-    when the wall clock has passed one of gps.DRIVE_EVERY's five-minute marks
-    it closes the window and appends its row — so a window falls inside one
-    hour block and the reports can split by hour without apportioning. Twice
+    on the first pass after the wall clock passes one of gps.DRIVE_EVERY's
+    five-minute marks it closes the window and appends its row — so a window
+    falls inside one hour block, to within one pass of the loop, and the
+    reports can split by hour without apportioning. The mark is asked on
+    every pass (one clock read); only the note is held to DRIVE_HELD_EVERY,
+    which once let a window run up to 15 s past :00 into the next hour's
+    block (review, Dec 2026). The first window opens at the start, not on a
+    mark, and ends on the next one, so it too sits inside one block. Twice
     DRIVE_EVERY on the monotonic clock closes it anyway, for a wall clock
     stepped back or stuck. A window in which not one fix arrived is not
     written: the receiver unplugged for a shift would otherwise leave twelve
@@ -2932,17 +2937,22 @@ class DriveRows(object):
     def tick(self, force=False):
         """The row written on this pass, or None. `force` closes the window
         now (a clean stop)."""
-        now = self._mono()
-        if self.phone is None or (not force and now - self.asked < DRIVE_HELD_EVERY):
+        if self.phone is None:
             return None
+        now = self._mono()
+        mark = int(self._wall() // GPS.DRIVE_EVERY)
+        due = force or mark != self.mark or now - self.opened >= 2 * GPS.DRIVE_EVERY
+        if not due and now - self.asked < DRIVE_HELD_EVERY:
+            return None
+        # The note is read before a close too, so the window's held seconds
+        # run to the mark on what the note says then.
         self.asked = now
         try:
             held = bool(self._held())
         except Exception:              # noqa: BLE001 - no order, as order_held says
             held = False
         self.phone.tally_held(held)
-        mark = int(self._wall() // GPS.DRIVE_EVERY)
-        if not force and mark == self.mark and now - self.opened < 2 * GPS.DRIVE_EVERY:
+        if not due:
             return None
         self.mark, self.opened = mark, now
         fig = self.phone.tally_close()
