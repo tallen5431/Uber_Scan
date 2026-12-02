@@ -777,8 +777,13 @@
     var t = /^(\d\d):(\d\d)$/.exec(c);
     if (!d || !t) return null;
     var h = parseInt(t[1], 10);
-    var at = new Date(+d[1], +d[2] - 1, +d[3], h, +t[2]).getTime();
-    return h < DAY_STARTS_AT ? at + 86400000 : at;
+    // The small hours are built on the next calendar day, not as the
+    // heading's day plus 86,400,000 ms: the night the clocks go forward that
+    // day is 23 hours long and the night they go back 25, so 03:30 on 7 Mar
+    // 2026's heading came out 04:30 and 02:30 on 31 Oct's came out 01:30 —
+    // an hour off, past the matcher's start gates, filed "no order on file".
+    // Date carries d + 1 over a month's end.
+    return new Date(+d[1], +d[2] - 1, +d[3] + (h < DAY_STARTS_AT ? 1 : 0), h, +t[2]).getTime();
   }
   function endMs(e) {
     var s = startMs(e);
@@ -1513,7 +1518,9 @@
    *
    *   COVERAGE, per app. Orders taken: order records whose Took stands
    *   (`times.took`, not taken back by the panel or the offers page's
-   *   untick). SILENCE IS NOT AN ACCEPT (AUDITS.md, Settled): a card never
+   *   untick), and, where `opts.runs` is given, the runs rebuilt from
+   *   took/drop rows that no record covers (a day before the records).
+   *   SILENCE IS NOT AN ACCEPT (AUDITS.md, Settled): a card never
    *   Took'd is not an order taken here, even where Uber's screen paid for
    *   it; such a trip is counted on its own (`noTook`, "accepted on the
    *   phone, no Took") and never added to the orders taken. Of the orders
@@ -1645,6 +1652,31 @@
       taken.push({ offer: r.offer, at: at, app: appKey(r.app), paired: false });
       bump(appKey(r.app), 'taken');
     });
+    // ...and, for a day before the order records, the runs the report
+    // rebuilds from took/drop rows (`opts.runs`, /api/journal's takenRuns)
+    // that no record covers, the way ordersFrom offers them to the matcher.
+    // Counted from matches alone, only the runs a trip matched were ever
+    // taken, so a pre-record week read 5 of 5 where it was 5 of 20 and
+    // COVER_THIN could never say thin there. A record of the same offer
+    // within RECORD_MATCH_MS covers a run whatever its `how`: a Took taken
+    // back stays out, as its record already says. Without runs, as before.
+    var recTook = [];
+    (records || []).forEach(function (r) {
+      var at = r && r.kind === 'order' && typeof r.offer === 'string' ? num((r.times || {}).took) : null;
+      if (at !== null) recTook.push({ offer: r.offer, at: at });
+    });
+    var fromRuns = Array.isArray(o.runs);
+    (fromRuns ? o.runs : []).forEach(function (u) {
+      if (!u || typeof u.id !== 'string') return;
+      var at = num(u.tookAt);
+      if (at === null || !inRange(at)) return;
+      var covered = recTook.some(function (c) {
+        return c.offer === u.id && Math.abs(c.at - at) <= RECORD_MATCH_MS;
+      }) || taken.some(function (t) { return t.offer === u.id && Math.abs(t.at - at) <= RECORD_MATCH_MS; });
+      if (covered) return;
+      taken.push({ offer: u.id, at: at, app: appKey(u.app), paired: false, rebuilt: true });
+      bump(appKey(u.app), 'taken');
+    });
 
     var weeks = {}, checks = [];
     (entries || []).forEach(function (e) {
@@ -1662,8 +1694,12 @@
       }
       if (own) { own.paired = true; bump(own.app, 'takenMatched'); }
       // A run rebuilt from took rows (a day before the order records) is a
-      // Took that stood: an order taken, and matched.
-      else if (m.source === 'rebuilt' && mt !== null) { bump(app, 'taken'); bump(app, 'takenMatched'); }
+      // Took that stood: an order taken, and matched. Where the runs were
+      // handed in it was counted above and paired just now; only a run the
+      // caller did not hand in is counted here, so none counts twice.
+      else if (m.source === 'rebuilt' && mt !== null && !(fromRuns && taken.some(function (t) {
+        return t.rebuilt && t.offer === m.offer && Math.abs(t.at - mt) <= RECORD_MATCH_MS;
+      }))) { bump(app, 'taken'); bump(app, 'takenMatched'); }
       else bump(app, 'noTook');
 
       var c = compareOf(e);

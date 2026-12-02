@@ -506,6 +506,28 @@ eq('[match] ...a run a record already covers is not offered twice',
 
 eq('[match] a trip at 12:30 AM under Sat\'s heading is the small hours of Sunday',
    new Date(E.startMs({ date: NOV7, startedAt: '00:30' })).getDate(), 8);
+// The nights the clocks change (run under TZ=America/New_York, as
+// tools/test.sh does): a small-hours time is on the next calendar day, not
+// the heading's day plus 24 hours, which is an hour off when that night is
+// 23 or 25 hours long (7 Mar 2026: 03:30 had read 04:30; 31 Oct: 02:30 had
+// read 01:30). 02:30 on 8 Mar does not exist and is what Date makes of it.
+eq('[match] the small hours of both 2026 clock-change nights are built on the next day, to the minute',
+   [['2026-03-07', 2, 8], ['2026-10-31', 9, 1]].map(function (n) {
+     var p = n[0].split('-').map(Number);
+     return ['01:30', '02:30', '03:30'].map(function (c) {
+       var hm = c.split(':').map(Number);
+       return E.startMs({ date: n[0], startedAt: c }) === new Date(p[0], p[1] - 1, p[2] + 1, hm[0], hm[1]).getTime();
+     });
+   }), [[true, true, true], [true, true, true]]);
+eq('[match] ...03:30 on the spring-forward night is 03:30, and Uber\'s finish follows it',
+   [new Date(E.startMs({ date: '2026-03-07', startedAt: '03:30' })).getHours(),
+    new Date(E.endMs({ date: '2026-03-07', startedAt: '03:30', minutes: 20 })).getHours(),
+    new Date(E.startMs({ date: '2026-10-31', startedAt: '02:30' })).getHours()], [3, 3, 2]);
+eq('[match] ...an ordinary night and an evening are as they were, and a month\'s end carries over',
+   [E.startMs({ date: '2026-11-21', startedAt: '01:30' }) === new Date(2026, 10, 22, 1, 30).getTime(),
+    E.startMs({ date: '2026-03-07', startedAt: '22:15' }) === new Date(2026, 2, 7, 22, 15).getTime(),
+    E.startMs({ date: '2026-11-30', startedAt: '00:45' }) === new Date(2026, 11, 1, 0, 45).getTime()],
+   [true, true, true]);
 eq('[match] a row an earlier build wrote (`finishedAt`) is read as the same start and keeps its key',
    [E.startMs({ date: NOV7, finishedAt: '17:40' }) === E.startMs({ date: NOV7, startedAt: '17:40' }),
     E.keyOf(trip({ startedAt: undefined, finishedAt: '17:40' })) === E.keyOf(trip())], [true, true]);
@@ -726,6 +748,29 @@ eq('[range] a run rebuilt from took rows (before the order records) is an order 
      var g = E.rangeSummary([rEnt('e1', nov(3, 18), 8, 8, { match: { source: 'rebuilt' } })], [], {}).apps.uber;
      return [g.taken, g.takenMatched, g.noTook, g.even];
    }()), [1, 1, 0, 1]);
+// A pre-record week: 20 Tooks rebuilt from took/drop rows, 5 with a trip
+// matched. Counted from the matches alone it read 5 of 5 and never thin;
+// with the runs handed in it is 5 of 20, and thin. A run a record covers,
+// one outside the range and one handed in twice are not counted again.
+var PR = [], PE = [];
+for (var pi = 0; pi < 20; pi++) PR.push({ id: 'p' + pi, app: 'uber', tookAt: nov(4, 10, pi * 2) });
+for (var pj = 0; pj < 5; pj++) {
+  PE.push(rEnt('e' + pj, nov(4, 10, pj * 2), 8, 8 + pj, { match: { offer: 'p' + pj, source: 'rebuilt' } }));
+}
+eq('[range] the runs rebuilt from took rows are the orders taken: 20 Tooks, 5 matched, said thin '
+   + '(without the runs, 5 of 5 as before)',
+   (function () {
+     var g = E.rangeSummary(PE, [], { runs: PR }).apps.uber, bare = E.rangeSummary(PE, [], {}).apps.uber;
+     return [g.taken, g.takenMatched, g.noTook, g.thin, g.thinWhy[0], bare.taken, bare.takenMatched, bare.thin];
+   }()), [20, 5, 0, true, '5 of 20 orders taken have a trip matched', 5, 5, false]);
+eq('[range] ...a run a record covers, a run outside the range and a run handed in twice are not counted again',
+   (function () {
+     var more = PR.concat([{ id: 'p0', app: 'uber', tookAt: nov(4, 10, 0) },
+                           { id: 'pc', app: 'uber', tookAt: nov(4, 12) + 30000 },
+                           { id: 'px', app: 'uber', tookAt: nov(9, 10) }]);
+     var g = E.rangeSummary(PE, [rRec('pc', nov(4, 12))], { to: nov(5, 4), runs: more }).apps.uber;
+     return [g.taken, g.takenMatched];
+   }()), [21, 5]);
 eq('[range] -1¢ is as carded too, and a cent past the band either way is not',
    (function () {
      var g = E.rangeSummary([rEnt('e1', nov(3, 18), 5, 4.99), rEnt('e2', nov(3, 19), 5, 4.98),
