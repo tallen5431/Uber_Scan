@@ -209,6 +209,11 @@ ever on while driving never meets that, and the three commands above are still
 how it updates. A change to this installer's package list is always left for
 them (README.md, "Updating itself").
 
+After an update the card loads the new version of itself, once, when it has
+shown no verdict for half a minute and the car is not moving — never under a
+card. Until then, or if it already tried once for that version, the status
+line says **camera ok · new version — reload**; a restart of the Pi does it.
+
 ## Coming
 
 - **Read-only filesystem and a watchdog** (milestone 2): so cutting the

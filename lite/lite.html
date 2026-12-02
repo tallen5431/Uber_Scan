@@ -34,7 +34,9 @@
   stream and /card-words.js. That one is the words and the two raw figures
   this card shares with live.html (CHECK THE PHONE and its reasons, raw $/hr,
   $/mi), from the same local server: a copy of them here is how lite came to
-  say "camera ok · no card" over a card whose pay the box cut off.
+  say "camera ok · no card" over a card whose pay the box cut off. And
+  /build-watch.js, a few lines that say when an update may reload this card
+  (never under one), shared with live.html for the same reason.
 
   The phone setup (▣ Set box on live.html, the settings on index.html) is on
   the same server for a phone on the same Wi-Fi; the two links in the corner
@@ -278,6 +280,9 @@
 </footer>
 
 <script src="/card-words.js"></script>
+<!-- Which build this card came from, so an update reloads it once nothing is
+     on it: live.html's rule, one copy (build-watch.js). -->
+<script src="/build-watch.js"></script>
 <script>
 (function () {
   'use strict';
@@ -316,6 +321,26 @@
   var scanner = null;     // /api/status's scanner block, at load
   var beat = { blind: null, tooBright: false, tooDim: false, notSaving: null,
                heatGuard: false, throttled: null, cpuC: null };
+
+  /* A newer build on the server than this card (live.html's buildReload has
+   * the reasons; build-watch.js the rules). The kiosk has no keyboard to
+   * reload it with, and lite/install.sh restarts it with the server only in
+   * its cage mode. Leaner than live.html's: no timer of its own and no poll —
+   * the build rides the /api/status that seed() already asks on every
+   * reconnect, and the check rides the one-second tick below. Idle here is
+   * the stream up, no verdict read in the last BUILD_QUIET_MS, and the car
+   * not being driven (gps.py's `driving`, held for its `drivingFor`); there
+   * is nothing to press and no order drawn on this card. */
+  var BUILD_QUIET_MS = 30000;
+  var builds = window.BuildWatch
+    ? window.BuildWatch.watch((function () { try { return window.sessionStorage; } catch (e) { return null; } }()))
+    : null;
+  var cardAt = 0;          // the last reading with a verdict, on this clock
+  var drivingUntil = 0;    // gps.py's driving state, while it holds
+  function buildIdle() {
+    var now = Date.now();
+    return socketUp && now - cardAt >= BUILD_QUIET_MS && now >= drivingUntil;
+  }
 
   function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 
@@ -393,6 +418,12 @@
 
   function render() {
     var s = statusLine();
+    // A newer build waiting (buildIdle), said only on a line with nothing
+    // wrong to say: every fault outranks it, and its remedy can wait. In
+    // place of "no card", which a card on screen says anyway: the line has
+    // room for about forty characters, and both would be forty-two.
+    var nb = builds && s[1] === 'ok' ? builds.note() : null;
+    if (nb) s = ['camera ok \u00b7 ' + nb, s[1]];
     setText(el.status, s[0]);
     el.status.className = s[1] === 'ok' ? '' : s[1];
     el.dot.className = s[1];
@@ -498,11 +529,19 @@
     if (msg.heatGuard !== undefined) beat.heatGuard = !!msg.heatGuard;
     if (msg.throttled !== undefined) beat.throttled = msg.throttled || null;
     if (msg.cpuC !== undefined) beat.cpuC = typeof msg.cpuC === 'number' ? msg.cpuC : null;
+    // Only for the build reload's idle test: a beat with a fix says whether
+    // the car is being driven and for how long that holds.
+    if (msg.gps && typeof msg.gps === 'object') {
+      var f = msg.gps.fix;
+      drivingUntil = f && f.driving === true && typeof f.drivingFor === 'number'
+        ? Date.now() + f.drivingFor * 1000 : 0;
+    }
     if (msg.ready !== undefined) {
       last = msg;
       // A replay is the last reading sent again to a new socket, with its
       // age: never re-stamped as freshly read.
       readAt = msg.replay ? Date.now() - age(msg.ageMs) : Date.now();
+      if (msg.ready) cardAt = Math.max(cardAt, readAt);
     }
     if (scanner && !msg.replay && scanner.enabled) { scanner.running = true; scanner.error = null; }
     render();
@@ -518,6 +557,9 @@
         // Whether a scanner runs at all, and its error: the stream only
         // carries what a running one says. Its liveness is the stream's.
         scanner = s.scanner || null;
+        // ...and the build (buildIdle above): a restart is a reconnect, and
+        // a reconnect is this.
+        if (builds) builds.seen(s.build);
       } catch (e) { /* the stream says the rest */ }
       render();
     };
@@ -543,6 +585,9 @@
   setInterval(function () {
     ticks++;
     if (socketUp && Date.now() - seenAt > STALE_MS && ticks % 10 === 0) seed();
+    // A newer build: one load, once nothing is on the card. `behind` first,
+    // so on every other tick this is one comparison.
+    if (builds && builds.behind() && builds.due(buildIdle())) { location.reload(); return; }
     render();
   }, 1000);
   render();

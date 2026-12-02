@@ -34,9 +34,9 @@
  *   - map.html: a page that is nothing but the NucBox's answers.
  *   - the owner's special days (/api/specialdays): a reading aid for the
  *     Trends tab, which lite never loads.
- *   - the Trends tab itself (/api/trends). server.js also refuses it inline,
- *     from before this list could take it; the list answers first now, and
- *     the inline check is left for the round that owns server.js to remove.
+ *   - the Trends tab itself (/api/trends). server.js refused it inline, from
+ *     before this list could take it; the list answered first, so the inline
+ *     check could not be reached, and it was taken out (Dec 2026).
  *   - the config backup (/api/config/backup): the copy machine's other door,
  *     beside the ingest above — sync.py's send_config posts the calibration
  *     to it, and a lite rig is never the copy. It was open: a backup posted

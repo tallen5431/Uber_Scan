@@ -11620,7 +11620,11 @@ function statusNow() {
     // younger than the settle is a server that fell over and was restarted.
     upMs: Math.round(process.uptime() * 1000),
     // ...and what the last night's update did (updateStatusOut).
-    update: updateStatusOut(Date.now())
+    update: updateStatusOut(Date.now()),
+    // ...and which build this process loaded (BUILD_ID), which an open panel
+    // compares with the one it came from (build-watch.js). Asked again by
+    // each panel whenever its stream comes back, which a restart makes it do.
+    build: BUILD_ID
   };
 }
 
@@ -11706,6 +11710,74 @@ function buildInfo() {
   }
   return buildRead;
 }
+/* The build this process serves, stamped once at boot, for /api/status's
+ * `build` and the two panels' reload (build-watch.js).
+ *
+ * Not buildInfo above. That one asks git, lazily, the first time a snap
+ * wants it, so a checkout pulled under a running server would be stamped
+ * with code the process never loaded; and it spawns. This is read at load
+ * from the checkout's own files, which is a few small reads: .git (a folder,
+ * or a worktree's "gitdir:" file and its commondir), HEAD, and the ref it
+ * names, loose or in packed-refs. The first twelve hex of the commit.
+ *
+ * No git there (a copy, an SD image made without it): the served pages'
+ * names, sizes and mtimes, hashed, so a copy of new files still reads as a
+ * new build. Neither readable: null, which every page reads as nothing to
+ * compare — never a reload. */
+function gitCommitAt(root) {
+  try {
+    var dotgit = path.join(root, '.git');
+    var gitdir = dotgit;
+    if (fs.statSync(dotgit).isFile()) {
+      var gm = /^gitdir:\s*(.+?)\s*$/m.exec(fs.readFileSync(dotgit, 'utf8'));
+      if (!gm) return null;
+      gitdir = path.resolve(root, gm[1]);
+    }
+    var common = gitdir;
+    try {
+      common = path.resolve(gitdir, fs.readFileSync(path.join(gitdir, 'commondir'), 'utf8').trim());
+    } catch (e) { /* an ordinary checkout: no commondir */ }
+    var head = fs.readFileSync(path.join(gitdir, 'HEAD'), 'utf8').trim();
+    var ref = /^ref:\s*(refs\/[^\s]+)$/.exec(head);
+    var sha = ref ? null : head;
+    if (ref && ref[1].indexOf('..') < 0) {
+      [gitdir, common].some(function (dir) {
+        try { sha = fs.readFileSync(path.join(dir, ref[1]), 'utf8').trim(); return true; }
+        catch (e) { return false; }
+      });
+      if (!sha) {
+        var packed = '';
+        try { packed = fs.readFileSync(path.join(common, 'packed-refs'), 'utf8'); } catch (e) { /* none */ }
+        packed.split('\n').some(function (line) {
+          var two = line.trim().split(/\s+/);
+          if (two[1] === ref[1]) { sha = two[0]; return true; }
+          return false;
+        });
+      }
+    }
+    return /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(sha || '') ? sha.slice(0, 12) : null;
+  } catch (e) {
+    return null;
+  }
+}
+function filesStampAt(root) {
+  try {
+    var seen = [];
+    ['.', 'lite'].forEach(function (dir) {
+      fs.readdirSync(path.join(root, dir)).sort().forEach(function (name) {
+        if (!/\.(html|js|css|webmanifest)$/.test(name)) return;
+        var st = fs.statSync(path.join(root, dir, name));
+        if (st.isFile()) seen.push(dir + '/' + name + ' ' + st.size + ' ' + Math.round(st.mtimeMs));
+      });
+    });
+    if (!seen.length) return null;
+    return 'f' + require('crypto').createHash('sha1').update(seen.join('\n')).digest('hex').slice(0, 11);
+  } catch (e) {
+    return null;
+  }
+}
+var BUILD_ID = gitCommitAt(ROOT) || filesStampAt(ROOT);
+
 function buildNow(now) {
   var b = buildInfo();
   var out = { v: 1, commit: b.commit, subject: b.subject, startedAt: serverStartedAt,
@@ -15457,14 +15529,8 @@ function journalRoute(req, res, p) {
   // in the window as a few short columns, and the runs of scanning. See
   // trendsOut for what is sent and why the cap is not applied.
   if (p === '/api/trends') {
-    // Asked here rather than in lite/lite.js's list of shut doors, which
-    // another round was changing when this landed; the answer is lite's own
-    // shape (404, `lite: true`), so the page hides the tab exactly as it
-    // would on a door that list shut. Moving it into that list is one line.
-    if (LITE) {
-      return sendJson(res, 404, { ok: false, lite: true,
-                                  error: 'trends: not part of the lite edition' });
-    }
+    // Shut under lite by lite/lite.js's list, which handler() asks before
+    // route(); rpi/test_lite.py holds the 404 (`lite: true`) the tab hides on.
     var tq2 = url.parse(req.url, true).query || {};
     var tdays = clampNumber(tq2.days, 0, 3650, 30);
     var tsince = clampNumber(tq2.since, 0, CLOCK_BELIEVABLE_UNTIL, 0);

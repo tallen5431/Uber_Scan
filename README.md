@@ -602,6 +602,7 @@ used. A one-line key across the map's foot names the marks on it.
 | `offer-parser.js` | Turns the text off a card into pay, minutes and miles — one corpus, shared with the Pi's port |
 | `vendor/` | The OCR engine the phone's scanner runs, kept here so the page works with no signal |
 | `card-words.js` | What the offer card says, shared by the driving panel and the lite card: CHECK THE PHONE and its reasons when a card has no payout to price, and the raw $/hr and $/mi (pay over the card's time and over its miles, nothing taken off, `--` where either is unknown or the verdict was withheld). Display only — nothing in it decides an offer |
+| `build-watch.js` | Which build an open panel came from, shared by the driving panel and the lite card: the server stamps its build at boot (`build` on /api/status), and a page that sees a newer one loads itself again once, only when nothing is on it, and otherwise says "new version — reload". Nothing in it decides an offer |
 | `advice.js` | What target the offers themselves argue for — shared, and tested on its own |
 | `trends.js` | The offers page's Trends tab: the server packs every offer in the range, the page sums it — shared, and tested on its own |
 | `earnings.js` | What the app actually paid, read off screenshots of its earnings screen, and which order on file each trip was: the reader (Uber's Earnings Activity; DoorDash's has a place and no reader yet — no screenshot of it has been seen), one trip however often it is uploaded, and the match. No I/O; `server.js` keeps the pictures and the rows. Tested on its own over `tests/fixtures/earnings.json`, and on drawn screenshots through the real tesseract |
@@ -1299,7 +1300,12 @@ hand pull still works exactly as before (`git pull`, then `sudo systemctl
 restart uberscan`). The restart is the cost: the panel and the scanner are gone
 while uberscan.service comes back (its server answers in under a tenth of a
 second on a desktop; the Pi's camera and reader take longer), which is why a
-quiet window and not a clock is what lets it act.
+quiet window and not a clock is what lets it act. An open panel (live.html or
+lite's card, on the rig or a phone) reconnects to the new server and loads its
+own new version once, when nothing is on it: no offer up or read in the last
+half minute, the car not moving, no order held and nothing being pressed
+(build-watch.js, on /api/status's `build`). Until then, or after one try for
+that version, its status row says "new version — reload".
 
 * **Never during a shift.** On the rig it asks its own server first and
   skips on an order held, an offer or a reading in the last `QUIET_MIN`

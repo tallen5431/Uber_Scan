@@ -36,6 +36,9 @@ var TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; char
 // worker's SHELL_WAIT_MS is the car wifi that opens and never answers.
 var holdLive = 0;
 var offline = false;
+// Which build the server's live.html is, marked at its end: a deploy, with
+// nothing else of the page changed.
+var stamp = 'A';
 
 function serve(req, res) {
   var u = new URL(req.url, 'http://x');
@@ -53,7 +56,9 @@ function serve(req, res) {
   var send = function () {
     res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream',
                          'Cache-Control': 'no-cache' });
-    res.end(fs.readFileSync(file));
+    var body = fs.readFileSync(file);
+    if (rel === 'live.html') body = Buffer.concat([body, Buffer.from('\n<script>window.__swBuild = "' + stamp + '";</script>\n')]);
+    res.end(body);
   };
   if (rel === 'live.html' && holdLive) setTimeout(send, holdLive);
   else send();
@@ -90,6 +95,21 @@ function serve(req, res) {
     await p.reload();
     check('...and is in control after a reload',
           await p.evaluate(function () { return !!navigator.serviceWorker.controller; }));
+
+    // A new build on the server, with the old live.html in the worker's
+    // cache: the reload a panel makes for it (build-watch.js, on /api/status's
+    // `build`) must come up on the new page, never the cached one, or the
+    // reload would load the old code again under the new build's name.
+    await p.goto(base + 'live.html', { waitUntil: 'domcontentloaded' });
+    var cachedA = await p.evaluate(function () {
+      return caches.match('live.html').then(function (r) { return r ? r.text() : ''; });
+    });
+    check('the worker holds build A\'s live.html', cachedA.indexOf('__swBuild = "A"') >= 0);
+    stamp = 'B';
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    var shown = await p.evaluate(function () { return window.__swBuild; });
+    check('a new build on the server: the reload is the new live.html, not the cached one',
+          shown === 'B', shown);
 
     async function open(addr) {
       var t0 = Date.now();
