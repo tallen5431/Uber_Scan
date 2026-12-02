@@ -88,6 +88,58 @@ eq('no miles', f['pairs'][0]['why'], 'no miles on the second')
 f = found(row('A', 1, 0, 0, 9.75, 14, 4.0), row('B', 1, 20, 20, 9.75, 14, 4.0))
 eq('identical', f['pairs'][0]['why'], 'identical')
 
+# A deadline card: the row's minutes are the verdict's, the time left until
+# "Deliver by", so they fall a minute as the clock moves, while the card itself
+# stated none and content (what _returning compares) holds None both times.
+# Rows shaped as journal.py row_for writes them; the first id read twice, the
+# second id first seen 62 s after the first was (32 s after its last reading).
+def dd(i, seq, at, first, minutes_left):
+    return row(i, seq, at, first, 18.00, minutes_left, 24.0, app='doordash',
+               content=[18.00, None, 24.0, None, False, False, '6:25 PM',
+                        [SHOP, DOOR]])
+
+
+f = found(dd('A', 1, 0, 0, 35), dd('A', 2, 30, 0, 35), dd('B', 1, 62, 62, 34))
+eq('a deadline card a minute later: one pair', len(f['pairs']), 1)
+eq('...not the minutes, which the card never stated', f['pairs'][0]['why'], 'identical')
+eq('...no minutes difference to report', f['pairs'][0]['minutes'], None)
+# backLater asks the same figures: the second id's later reading, the deadline
+# counted down again, is still the first's card.
+f = found(dd('A', 1, 0, 0, 35), dd('A', 2, 30, 0, 35), dd('B', 1, 62, 62, 34),
+          dd('B', 2, 125, 62, 33))
+eq('...and came back to the first\'s figures', f['pairs'][0]['backLater'], True)
+# The card's own minutes differing is still the minutes, from content.
+f = found(row('A', 1, 0, 0, 9.75, 14, 4.0, content=[9.75, 14, 4.0]),
+          row('B', 1, 20, 20, 9.75, 14, 4.0, content=[9.75, 15, 4.0]))
+eq('content\'s minutes decide', f['pairs'][0]['why'], 'minutes')
+# Believable is consider()'s question too, and asked of the same figures. The
+# deadline close, eight then seven minutes left: $18.00 over 24 mi in eight
+# minutes is 'speed' by the verdict's figures, but the card stated no minutes,
+# the journal doubted (18, None, 24), found nothing and remembered it.
+f = found(dd('A', 1, 0, 0, 8), dd('A', 2, 30, 0, 8), dd('B', 1, 62, 62, 7))
+eq('a deadline close: still the first id\'s card', f['pairs'][0]['why'], 'identical')
+eq('...and the second reading believable', f['pairs'][0]['bBelievable'], True)
+# A lost decimal rate() recovered, as it does only on a delivery card with no
+# stated time: the card read 24 mi, the verdict rated 2.4 over the time left.
+# Rated so on one row only, the card read the same, so not the miles, and
+# both readings are believable by the card's (None, 24).
+f = found(row('A', 1, 0, 0, 9.75, 30, 2.4, content=[9.75, None, 24.0]),
+          row('B', 1, 20, 20, 9.75, None, 24.0, content=[9.75, None, 24.0]))
+eq('a corrected distance is not the miles', f['pairs'][0]['why'], 'identical')
+eq('...the second believable as the first was', f['pairs'][0]['bBelievable'], True)
+# And the other way: a card that stated 14 min and read 24 mi is impossible to
+# the journal, which never remembered it, whatever the row's miles say.
+f = found(row('A', 1, 0, 0, 9.75, 14, 2.4, content=[9.75, 14, 24.0]),
+          row('B', 1, 20, 20, 9.75, 14, 2.4, content=[9.75, 14, 24.0]))
+eq('an impossible card was never on the recent list', f['pairs'][0]['why'],
+   'first id never believable')
+# A journal that spans content's arrival: an old row (no content) beside a new
+# one is held by the rows' own figures on both sides, not content's None
+# against the old row's 14.
+f = found(row('A', 1, 0, 0, 9.75, 14, 2.4),
+          row('B', 1, 20, 20, 9.75, 14, 2.4, content=[9.75, None, 24.0]))
+eq('an old row beside a new one, like with like', f['pairs'][0]['why'], 'identical')
+
 # Not a twin: another app, another door, too far apart, no places at all.
 eq('another app is not a twin', found(row('A', 1, 0, 0, 9.75, 14, 4.0),
                                       row('B', 1, 20, 20, 9.75, 14, 4.0, app='doordash'))['pairs'], [])
