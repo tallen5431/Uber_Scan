@@ -3038,6 +3038,16 @@
     "pay": 111.47,
     "minutes": 45
    }
+  },
+  {
+   "name": "a whole-dollar payout over its item count is not given the count as cents",
+   "_why": "Invented. PAY_CENTS_SPLIT refused a following `min` or `mi` and nothing else, so `$7 12 items` read $7.12: a figure the card never printed, and a second key for the same card beside the frames that read $7. Items, stops, units and orders after the figure are a count.",
+   "text": "$7 12 items (12 units) 34 min (3.6 mi) total",
+   "expect": {
+    "pay": 7,
+    "items": 12,
+    "minutes": 34
+   }
   }
  ],
  "rate": [

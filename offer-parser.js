@@ -249,10 +249,11 @@
      and nothing after them that makes them a number of their own: no decimal
      point, no third digit even a space away ("$1 1 1 5" is $11.15 cut three
      times), and no unit ("$12 68 min" is a payout beside a duration). The
-     Python twin, PAY_CENTS_SPLIT, has the measurements. */
+     Python twin, PAY_CENTS_SPLIT, has the measurements. Nor a count: "$7 12
+     items" is a whole-dollar card over its item line, not $7.12. */
   var PAY_CENTS_SPLIT = new RegExp(
     '\\$\\s*(' + DC + '{1,3})[.,]?\\s+(\\d)\\s?(\\d)(?![.,])(?!\\s?\\d)'
-    + '(?!\\s*m(?:i|[il1|]n))', 'gi');
+    + '(?!\\s*m(?:i|[il1|]n))(?!\\s*(?:items?|stops?|units?|orders?)\\b)', 'gi');
 
   /* ...and the cents the card printed and the reader did not: a decimal point
      with nothing after it ("$4. io 1" for $4.21), or a mark where the point

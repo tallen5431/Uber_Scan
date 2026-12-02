@@ -194,8 +194,15 @@ PAY_SPLIT = re.compile(
 # ($12 to $12.68 and $12.78, $11 to $11.35, $10 to $10.77, $6 to $6.15, $5 to
 # $5.50, $4 to $4.20), and every one of those offers was journalled at the
 # whole dollar: the cut reading won its window each time.
+#
+# ...nor a count: "$7 12 items (12 units)" is a whole-dollar card whose label
+# did not read, followed by its item line, and it was journalled at $7.12, a
+# figure the card never printed, while the next frame that read the label
+# keyed the same card at $7 (invented, both ports). Items, stops, units and
+# orders are what a card counts right after the money; none is cents.
 PAY_CENTS_SPLIT = re.compile(
-    r'\$\s*(' + DC + r'{1,3})[.,]?\s+(\d)\s?(\d)(?![.,])(?!\s?\d)(?!\s*m(?:i|[il1|]n))',
+    r'\$\s*(' + DC + r'{1,3})[.,]?\s+(\d)\s?(\d)(?![.,])(?!\s?\d)(?!\s*m(?:i|[il1|]n))'
+    r'(?!\s*(?:items?|stops?|units?|orders?)\b)',
     re.IGNORECASE | ASCII)
 
 # ...and the cents the card printed and the reader did not: a decimal point
