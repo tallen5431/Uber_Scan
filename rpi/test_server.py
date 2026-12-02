@@ -14392,10 +14392,11 @@ try:
     _few = get(_pmbase, '/api/journal?days=0')
 finally:
     stop(_pmproc)
-eq('[refigured] under 5 orders at the door an app is not re-figured, its count kept',
+eq('[refigured] under 5 orders at the door an app is not re-figured, its count kept (Uber\'s '
+   'three put down alone: pmu4 gone, and pmu0, carried with another, is not measured)',
    [(a.get('app'), a.get('runs'), a.get('ratio'), a.get('n'))
     for a in (_few.get('refigured') or {}).get('apps') or []],
-   [('doordash', 5, 0.9, 5), ('uber', 4, None, 0)])
+   [('doordash', 5, 0.9, 5), ('uber', 3, None, 0)])
 _pmproc, _pmbase = start({'SCANNER': '0'}, os.path.join(_pmd, 'none.jsonl'))
 try:
     _none = get(_pmbase, '/api/journal?days=0')
