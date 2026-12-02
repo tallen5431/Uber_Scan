@@ -2741,6 +2741,23 @@ class Scanner:
         has to mean the same thing every run.
         """
         whole = geom is not None and geom.whole
+        # An incomplete frame resets the counter only when the whole batch is
+        # incomplete. A read is two frames 33 ms apart, and _consider used to
+        # see each in turn, so a partner frame that lost its payout to glare or
+        # to the crop edge, or its journey, wiped the agreement its twin had
+        # just added. Measured with a real Scanner, settle() and read_the_money
+        # on invented parses: [good, good], [good, no journey], [good, good]
+        # published locked True, False, True — the verdict spoken and written
+        # a read late — and a steady [good, no payout] never locked at all, 5
+        # reads of 5, because the good frame only ever reached one agreement:
+        # never journaled, never spoken, the panel saying ACCEPT over it. The
+        # reset protected nothing there: an incomplete frame cannot agree with
+        # a wrong complete one, and a replacement card's first complete frame
+        # resets the count anyway, through its different signature. A batch
+        # with nothing complete in it — a navigation screen, the card gone —
+        # still resets, or a card coming back after a map would lock on one
+        # read.
+        some_complete = any(out['parsed'].get('complete') for out in outs)
         for out in outs:
             # ...and "two reads" means two reads of the CARD. A ⌖ press reads
             # the card plus the map or planner round it (Geometry.whole), which
@@ -2755,17 +2772,31 @@ class Scanner:
             # and landed in the journal off ONE read of the card box. Paired
             # reads confirm each other and hide both, until the partner frame
             # loses its payout — then it is the same thing.
-            if not whole:
+            if not whole and (out['parsed'].get('complete') or not some_complete):
                 self._consider(out['parsed'])
             # After, not during: _look runs before the agreement counter is
             # updated, so the copy it took is the state as of the *previous*
             # read. Reporting that would have said "not locked yet" on the very
             # read that locked, which is the read the spoken verdict waits for.
+            # Stamped again once the batch is folded, below.
             out['locked'] = self.locked
             self.dropped += out['dropped']
             self.recovered += out['recovered']
             self.rescued += out['rescued']
             self._remember_card_box(out, geom)
+        # Every frame of the batch carries the lock as the whole batch left it,
+        # because read_the_money publishes the LAST frame with a payout, and
+        # when that is the partner with the journey lost it would otherwise
+        # carry the state from before its twin was counted. But only a frame
+        # that is the locked reading: a complete frame of another signature
+        # does not, and an incomplete one carries it only over the locked
+        # payout. Without that, [good $16.05, $5.00 with no journey] — the
+        # glare misread unsure_payout's docstring measured — would publish the
+        # $5.00 frame as confirmed, and the journal gate (rate ready and
+        # locked) would write a figure no second frame ever read.
+        if not whole:
+            for out in outs:
+                out['locked'] = self._carries_lock(out['parsed'])
         # The two things a read measures rather than is given, brought back to
         # where the next read will look for them. (The counters above are per
         # read and added up here for the same reason: two frames read at once
@@ -3376,6 +3407,17 @@ class Scanner:
         self._sig = sig
         self.locked = self._agree >= self.agree_to_lock
         self.last = parsed
+
+    def _carries_lock(self, parsed):
+        """Whether one frame of a settled batch may say it is confirmed: the
+        lock stands, and the frame is the locked reading, or an incomplete
+        read of the locked payout (or of none)."""
+        if not self.locked or self._sig is None:
+            return False
+        if parsed.get('complete'):
+            return (parsed['pay'], parsed['minutes'], parsed['miles']) == self._sig
+        pay = parsed.get('pay')
+        return pay is None or pay == self._sig[0]
 
     # There was a `feed(frame)` here — gate, then read — and nothing called it.
     # The loop in scan_pi.py does the two steps itself, because between them it
