@@ -5244,8 +5244,8 @@ function storeWaitsPath() {
  * the car moved off), the press kept as `pressedAt` / `pressedBy`.
  *
  * NOT EVERY DROP ROW IS AN ORDER ENDED. Three kinds are left out, as the
- * order records and the shift report (tools/shift_report.py, _undone and
- * the final-mark rule) already leave them out:
+ * order records and the end-of-shift report (its _undone and the
+ * final-mark rule) already leave them out:
  *   - a press ↶ Undo took back: restoreDrop's undo row names it (its id and
  *     `dropAt`), as orderRecords reads it;
  *   - `by: 'offers'`, the offers page's ✓ taken back on an order still in
@@ -5322,7 +5322,7 @@ function takenRuns(rows, floor, offers) {
   // down, only A's row says 2. B is the order whose clock ran across A's
   // delivery, and it read as driven alone: on four such pairs of 20-minute
   // cards on 30-minute clocks, the four Bs still read 1.5x where the pairs
-  // were 1.0x. So, as tools/shift_report.py's _alongside reads it: an
+  // were 1.0x. So, as the end-of-shift report's _alongside reads it: an
   // order is together when its Took-to-end overlaps another order's, or
   // when its record names another carried with it (`with`, for a partner
   // whose Took fell before the window). Not against an expiry (its end is
