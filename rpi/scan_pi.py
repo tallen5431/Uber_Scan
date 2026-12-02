@@ -1765,7 +1765,7 @@ def pay_disagrees(offer_log, parsed):
     the panel went with whichever the last read held. Now the panel says
     CHECK THE PAY over such a read, every figure kept, and the driver, holding
     the card, can see the headline. The journal is not asked to choose either:
-    a payout no label vouches for corrects nothing (OfferLog._corrects), and a
+    a payout no label vouches for corrects nothing (OfferLog.on_record), and a
     journey re-offered a cent different is two offers, as it was. A read whose
     payout IS labelled is shown as read: it is the one that corrects the
     record.
@@ -1775,9 +1775,8 @@ def pay_disagrees(offer_log, parsed):
     pay = parsed.get('pay')
     if not isinstance(pay, (int, float)) or isinstance(pay, bool) or pay <= 0:
         return False
-    if offer_log.pay is None or pay == offer_log.pay:
-        return False
-    return offer_log.same_card(parsed)
+    # The journal's own word for it (OfferLog.on_record), not a copy of it.
+    return offer_log.on_record(parsed) == 'disputed'
 
 
 def card_box_episode(scanner, out, parsed, was):
@@ -7596,18 +7595,16 @@ def main():
             # journal's identity, not the accumulator's: the same payout as
             # the card that landed, or a payout that cannot be true, is that
             # card again.
-            impossible = OP.doubt(parsed.get('pay'), parsed.get('minutes'),
-                                  parsed.get('miles')) is not None
+            #
             # ...and the card on record read again with a labelled payout of
-            # its own (OfferLog.same_card): a read that corrects it, or one it
-            # counts towards correcting it, is not a card the rig saw and
-            # failed to keep. An unlabelled one is not asked: the journal
-            # files it as an offer of its own, as it always did.
+            # its own: a read that corrects it, or one it counts towards
+            # correcting it, is not a card the rig saw and failed to keep.
+            # Asked of the journal (OfferLog.on_record and keeps), which files
+            # it, rather than restated here: this was the third copy of that
+            # rule, and the copies had drifted (the Dec 2026 review).
             same_card = (offer_log is not None and offer_log.id is not None
                          and offer_log.landed_id == offer_log.id
-                         and (impossible or parsed.get('pay') == offer_log.pay
-                              or (parsed.get('payLabelled')
-                                  and offer_log.same_card(parsed))))
+                         and offer_log.keeps(offer_log.on_record(parsed)))
             if same_card:
                 seen_kept = True
             else:
@@ -7703,7 +7700,7 @@ def main():
                 # the line under the store's name after the row landed is a
                 # pin the map can now place, and untold it never gets there.
                 # ...and the payout, since a later reading of the same card
-                # can now correct it under the same id (OfferLog._corrects):
+                # can now correct it under the same id (OfferLog.on_record):
                 # $1.09 to $9.09 is a PASS either side of the target only
                 # sometimes, and the button names the pay it will mark.
                 reading = (offer_log.id, parsed.get('pay'), parsed.get('minutes'),

@@ -135,7 +135,7 @@ RECENT_CARDS = 8
 
 # How long after the card's last believable reading a reading of the SAME card
 # with another payout may still correct it, rather than be filed as an offer
-# of its own. See OfferLog._corrects.
+# of its own. See OfferLog.on_record.
 #
 # The 17 Nov Boost+ card is the shape (the owner's snaps, 19:00): the first
 # reads came while it slid up, and a read that misses or misreads the headline
@@ -724,7 +724,7 @@ class OfferLog:
         self.figures = None
         # How many believable readings of the card on screen held each payout,
         # in cents, and whether any of them held it over the card's label
-        # (OP's `payLabelled`). See _corrects: what lets a later read of the
+        # (OP's `payLabelled`). See on_record: what lets a later read of the
         # same card correct the first, and what keeps one stray read from
         # undoing that.
         self.pay_votes = {}
@@ -789,12 +789,12 @@ class OfferLog:
         # was left at None, and three things ask it. same_card() said False
         # for the card still on screen, so scan_pi's pay_disagrees stopped
         # guarding it and a labelled read could not correct its payout — a
-        # restart made it a second offer, the failure _corrects exists to
+        # restart made it a second offer, the failure on_record exists to
         # end. And with settled_written left False, the next identical read
         # wrote the settled upgrade again: seq 1, 2 settled, 3 settled.
         self.landed_id = self.id
         self.settled_written = bool(row.get('settled'))
-        # ...and what _corrects counts with, as far as one row can say it: its
+        # ...and what on_record counts with, as far as one row can say it: its
         # payout read once, over its label if the row says so. Left empty, a
         # labelled payout on record was "never labelled" after a restart, and
         # one stray labelled read replaced it at once, where the same card read
@@ -851,22 +851,22 @@ class OfferLog:
         # Four rows, one card, and a $1,985/hr entry in the middle of them.
         impossible = OP.doubt(parsed.get('pay'), parsed.get('minutes'),
                               parsed.get('miles')) is not None
-        # ...unless it is the same card read again, which is _corrects' call:
+        # ...unless it is the same card read again, which is on_record's call:
         # a later reading that holds the card's labelled headline replaces the
-        # first reading's payout under the same id (`switch`), and one that
+        # first reading's payout under the same id (`corrects`), and one that
         # disagrees with it and is no better evidence writes nothing at all
         # (`stray`) rather than opening a second offer for one card.
-        verdict = None if impossible else self._corrects(parsed, at)
+        verdict = self.on_record(parsed, at)
         if verdict == 'stray':
+            self._vote(parsed)
             self.last_at = at
             return None
-        if verdict == 'switch':
+        if verdict == 'corrects':
             self.corrected = {'from': self.pay, 'to': parsed.get('pay'),
                               'why': 'a later read of the card held its labelled headline'}
             self.episode = episode
             self.pay = None
-        elif (not impossible and self.pay is not None
-                and parsed.get('pay') != self.pay):
+        elif verdict in ('new', 'disputed'):
             self.episode = None
 
         if episode != self.episode:
@@ -908,9 +908,7 @@ class OfferLog:
             # every figure to a card on the recent list is that card back,
             # which is _returning's question and not this one.
             seen_at = self.last_at if self.last_at is not None else self.first_at
-            same_pay = (impossible or self.pay is None
-                        or parsed.get('pay') == self.pay)
-            same_card_again = (self.content is not None and same_pay
+            same_card_again = (self.content is not None and verdict == 'same'
                                and not parsed.get('newCard')
                                and seen_at is not None
                                and at - seen_at <= RESUME_WINDOW_MS)
@@ -1042,11 +1040,25 @@ class OfferLog:
         self.content, self.seq, self.settled_written = was
         return None
 
-    def _corrects(self, parsed, at):
-        """Whether this reading is the card on screen read again with another
-        payout: 'switch' when it should replace the payout on record under the
-        same id, 'stray' when it should be written nowhere, None when it is
-        not the same card (and the rules above decide, as before).
+    def on_record(self, parsed, at=None):
+        """What this reading is to the card on record, in one word. The one
+        place the question "is this the card on record?" is answered: consider()
+        acts on it, and scan_pi asks it for the health tally's seen and kept
+        (keep) and for the panel's CHECK THE PAY (pay_disagrees), which each
+        used to restate it — four copies that had already drifted apart (the
+        Dec 2026 review, identity-rule-copies). Asks; changes nothing.
+
+          'same'      the card on record: a reading that cannot be true (it is
+                      evidence of nothing, so it matches what is there), an
+                      anchor still empty, or the same payout to the cent.
+          'corrects'  the card on record read again with another payout, held
+                      over the card's label, that replaces the one on record
+                      under the same id.
+          'stray'     the same, outvoted so far: counted, written nowhere.
+          'disputed'  the card on record read again with another payout that
+                      no label vouches for. What becomes of it is consider()'s
+                      call (see there); the panel says CHECK THE PAY over it.
+          'new'       anything else: another card, or a card come back.
 
         THE SAME CARD is asked strictly, because the cost of a wrong yes is
         two offers filed as one, and the payout-is-identity rule above exists
@@ -1068,17 +1080,21 @@ class OfferLog:
         stray — counted, not written, so the readings that agree with it can
         overtake the record and one stray read cannot undo a correction.
         """
+        at = now_ms() if at is None else at
         pay = parsed.get('pay')
-        if pay is None or self.pay is None or pay == self.pay:
-            return None
-        # Not a labelled figure: the rules above decide, as they did. Two
-        # readings of one journey a cent apart with no label on either are
-        # Uber offering the trip again as often as a misread (test_repeats,
-        # "a re-offer a cent different"), and there is nothing on the card to
-        # say which; the panel says CHECK THE PAY over it (scan_pi.
-        # pay_disagrees) and the journal keeps both, as before.
-        if not parsed.get('payLabelled') or not self.same_card(parsed, at):
-            return None
+        if OP.doubt(pay, parsed.get('minutes'), parsed.get('miles')) is not None:
+            return 'same'
+        if self.pay is None or pay == self.pay:
+            return 'same'
+        if pay is None or not self.same_card(parsed, at):
+            return 'new'
+        # Not a labelled figure: corrects nothing. Two readings of one journey
+        # a cent apart with no label on either are Uber offering the trip
+        # again as often as a misread (test_repeats, "a re-offer a cent
+        # different"), and there is nothing on the card to say which; the
+        # panel says CHECK THE PAY over it (scan_pi.pay_disagrees).
+        if not parsed.get('payLabelled'):
+            return 'disputed'
         cents, held = _cents(pay), _cents(self.pay)
         # One more than the payout on record, not as many: a tie that went to
         # the newer figure would swing back and forth on a card whose reads
@@ -1100,20 +1116,34 @@ class OfferLog:
             # at least once, and that is the vote's call below.
             back = self._recent_match(parsed, at)
             if back is not None and back['id'] != self.id:
-                return None
-            return 'switch'
+                return 'new'
+            return 'corrects'
         if self.pay_votes.get(cents, 0) + 1 > self.pay_votes.get(held, 0):
-            return 'switch'
-        # A labelled figure outvoted so far: counted, not written, so the
-        # readings that agree with it can overtake the one on record.
-        self.pay_votes[cents] = self.pay_votes.get(cents, 0) + 1
-        self.pay_labelled.add(cents)
+            return 'corrects'
+        # A labelled figure outvoted so far: counted (consider, _vote), not
+        # written, so the readings that agree with it can overtake the one on
+        # record.
         return 'stray'
+
+    def _vote(self, parsed):
+        """Count a stray: the reading's payout one more vote, and labelled if
+        it was read over the card's label. Apart from on_record, which only
+        asks, so scan_pi can ask it as often as it likes."""
+        cents = _cents(parsed.get('pay'))
+        self.pay_votes[cents] = self.pay_votes.get(cents, 0) + 1
+        if parsed.get('payLabelled'):
+            self.pay_labelled.add(cents)
+
+    def keeps(self, verdict):
+        """Whether consider() files a reading on_record called `verdict` under
+        the card on record — so a reading of it is not a card the rig saw and
+        never kept (scan_pi's health tally)."""
+        return verdict in ('same', 'corrects', 'stray')
 
     def same_card(self, parsed, at=None):
         """Whether this reading is the card on screen — landed, read last
         inside CORRECT_WINDOW_MS, the same minutes and the same places — read
-        again, whatever payout it holds. See _corrects, which this is the
+        again, whatever payout it holds. See on_record, which this is the
         first half of; scan_pi asks it too, so a reading it corrects is not
         counted as a card seen and never recorded."""
         at = now_ms() if at is None else at
@@ -1186,7 +1216,7 @@ class OfferLog:
 
     def _recent_match(self, parsed, at):
         """The recent card this reading is identical to, left on the list —
-        _returning's test, asked without taking the card off it, so _corrects
+        _returning's test, asked without taking the card off it, so on_record
         can ask it too (see there)."""
         miles = parsed.get('miles')
         if miles is None:
