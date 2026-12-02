@@ -3229,6 +3229,75 @@ async function nucbox() {
          + 'pickup',
          [got.at, got.why].join(','), ',none');
 
+      // [store pins] DoorDash's OTHER stores on a card of two or more, for
+      // Map view's preview (NbxSearch.storePins; the AUDITS-DONE entry of
+      // the pill in the black mount, its last part): each by its door WITH
+      // its own name, each on its own. Invented stores on the fake's road.
+      var spAt = function (marks) {
+        return (marks || []).map(function (m) {
+          return m.at ? [m.at.lat, m.at.lon].concat(m.at.approx ? ['≈'] : []) : null;
+        });
+      };
+      var spFetch = function (into) {
+        return function (u, init) { into.push(u); return fetch(u, init); };
+      };
+      var spSent = [];
+      var sp = await new MV.NbxSearch({ base: named.base + '/api/nbx', fetch: spFetch(spSent) })
+        .storePins([{ n: 2, name: 'Example Wok', q: '77 Nowhere Rd, Harrowen' },
+                    { n: 3, name: 'Lark Owl Grill', q: WR }], ddDisc, { streets: true });
+      eq('[store pins] a store whose door finds nothing does not stop the next: the one after '
+         + 'it, its door printed short, is pinned by its own name along its street',
+         JSON.stringify([spAt(sp), sp.map(function (m) { return [m.n, m.name, m.q]; })]),
+         JSON.stringify([[null, [33.9612, -44.545]],
+                         [[2, 'Example Wok', '77 Nowhere Rd, Harrowen'],
+                          [3, 'Lark Owl Grill', WR]]]));
+      ok_('...its name asked of the NucBox beside its door (' + spSent.length + ' questions)',
+          spSent.some(function (u) { return /[?&]q=Lark%20Owl%20Grill&/.test(u); }));
+      sp = await nbxN.storePins([{ n: 2, name: 'Fable Pizza', q: '180 Wrenley Pkwy, Harrowen' },
+                                 { n: 3, name: 'Fable Pizza', q: '186 Wrenley Pkwy, Harrowen' }],
+                                ddDisc, { streets: true });
+      eq('[store pins] two branches of the name along the street: neither store is pinned by '
+         + 'its name', JSON.stringify(spAt(sp).map(function (a) { return !!a && a[2] !== '≈'; })),
+         JSON.stringify([false, false]));
+      sp = await nbxN.storePins([{ n: 2, name: 'Lark Owl Grill', q: WR }], ddDisc, {});
+      eq('[store pins] ...and without the street index set, the door\'s own refusal as before',
+         JSON.stringify(spAt(sp)), JSON.stringify([null]));
+      sp = await nbxN.storePins([{ n: 2, name: 'Lark Owl Grill', q: null },
+                                 { n: 3, name: 'Lark Owl Grill', q: WR }], null, { streets: true });
+      eq('[store pins] a store with no door read, or no disc, is never asked',
+         JSON.stringify(spAt(sp)), JSON.stringify([null, null]));
+      // Bounded: no more questions than each store's own search would ask
+      // alone, the street they share asked once, and none the second time.
+      var two = [{ n: 2, name: 'Lark Owl Grill', q: '170 Wrenley Pkwy, Harrowen' },
+                 { n: 3, name: 'Wren Hollow Deli', q: '200 Wrenley Pkwy, Harrowen' }];
+      var aloneN = 0;
+      for (var ai = 0; ai < two.length; ai++) {
+        var aloneSent = [];
+        await new MV.NbxSearch({ base: named.base + '/api/nbx', fetch: spFetch(aloneSent) })
+          .place(two[ai].q, ddDisc, { streets: true, store: two[ai].name });
+        aloneN += aloneSent.length;
+      }
+      var bothSent = [];
+      var spN = new MV.NbxSearch({ base: named.base + '/api/nbx', fetch: spFetch(bothSent) });
+      sp = await spN.storePins(two, ddDisc, { streets: true });
+      var bothN = bothSent.length;
+      await spN.storePins(two, ddDisc, { streets: true });
+      eq('[store pins] questions: fewer than the two stores alone (' + aloneN + '), both pinned '
+         + 'by name, and nothing asked again for the same card',
+         JSON.stringify([bothN > 0 && bothN < aloneN, spAt(sp), bothSent.length - bothN]),
+         JSON.stringify([true, [[33.9612, -44.545], [33.9603, -44.548]], 0]));
+      var deadSent = [];
+      sp = await new MV.NbxSearch({ base: named.base + '/api/nbx', gap: 0,
+                                    fetch: function (u) { deadSent.push(u);
+                                                          return Promise.reject(new Error('down')); } })
+        .storePins(two.concat([{ n: 4, name: 'Fable Pizza', q: '180 Wrenley Pkwy, Harrowen' }]),
+                   ddDisc, { streets: true });
+      eq('[store pins] a NucBox out of reach is asked once, not once a store',
+         JSON.stringify([deadSent.length, spAt(sp)]), JSON.stringify([1, [null, null, null]]));
+      var left = 0;
+      sp = await nbxN.storePins(two, ddDisc, { streets: true, gone: function () { return ++left > 1; } });
+      eq('[store pins] a walk left resolves null', sp, null);
+
       // ...and UBER's store, whose card prints "<Store> (<n> <street>)" on one
       // line (the owner's Uber offers of 2 Nov, invented here on the fake's
       // road): the name before the bracket is the store, the bracket its door,
