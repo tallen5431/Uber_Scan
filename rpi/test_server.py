@@ -2881,6 +2881,28 @@ try:
     eq('...and both are held', sorted(_both.keys()),
        ['Chipotle, Harrowen', 'Nowhere St', 'Zaxbys, Tellmoor'])
 
+    # THE FIRST ANSWER STANDS (AUDITS.md, Settled). map.html sends its whole
+    # local cache on its first write after opening, so a batch carries other
+    # browsers' keys; each was assigned, and the last browser to open the map
+    # replaced the others' answers, a null over a placed pin included.
+    _code5, _said5 = post(_pbase, '/api/places', {
+        'Chipotle, Harrowen': None,
+        'Zaxbys, Tellmoor': {'lat': 34.99, 'lon': -44.99},
+        'Quillon Bakery, Ruswold': {'lat': 34.05, 'lon': -44.62}})
+    _kept = get(_pbase, '/api/places')['places']
+    eq('[places] a batch carrying keys already held at other values: the held answers stand, '
+       'only the new key is added',
+       (_code5, _said5.get('added'), _said5.get('filled'), _kept.get('Chipotle, Harrowen'),
+        _kept.get('Zaxbys, Tellmoor'), _kept.get('Quillon Bakery, Ruswold')),
+       (200, 1, 0, {'lat': 34.02, 'lon': -44.58}, {'lat': 34.03, 'lon': -44.61},
+        {'lat': 34.05, 'lon': -44.62}))
+    _code6, _said6 = post(_pbase, '/api/places', {'Nowhere St': {'lat': 34.07, 'lon': -44.66}})
+    eq('[places] ...a coordinate may fill a stored null ("asked, nothing there"), alone in '
+       'its batch, and it is written',
+       (_said6.get('added'), _said6.get('filled'),
+        get(_pbase, '/api/places')['places'].get('Nowhere St')),
+       (0, 1, {'lat': 34.07, 'lon': -44.66}))
+
     # "Could not ask" is not an answer and must not be stored: one dead spot on
     # I-98 would otherwise become a permanent "this street does not exist".
     _code3, _said3 = post(_pbase, '/api/places', {'Asked But Nobody Home': 'nope'})

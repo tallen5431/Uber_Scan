@@ -15960,7 +15960,7 @@ function route(req, res) {
             try { held = JSON.parse(before) || {}; } catch (e) { held = {}; }
             if (typeof held !== 'object' || Array.isArray(held)) held = {};
           }
-          var added = 0;
+          var added = 0, filled = 0;
           Object.keys(sent).forEach(function (k) {
             var v = sent[k];
             // A coordinate, or null for "asked, nothing there" — which is worth
@@ -15972,11 +15972,27 @@ function route(req, res) {
                   && typeof v.lat === 'number' && isFinite(v.lat)
                   && typeof v.lon === 'number' && isFinite(v.lon));
             if (!ok) return;
-            if (!Object.prototype.hasOwnProperty.call(held, k)) added++;
+            // THE FIRST ANSWER STANDS (AUDITS.md, Settled: the geocode cache):
+            // a key already held is left as it is. This assigned every key it
+            // was sent and wrote whenever one of them was new, and map.html
+            // sends its whole local cache on its first write after opening
+            // (onServer is {} until loadPlaces answers) — so whichever browser
+            // opened the map last replaced the other's answers, and a phone's
+            // null for a street the laptop had placed took that pin off every
+            // browser until Forget lookups. The one exception: a coordinate
+            // may fill a stored null. "Asked, nothing there" is a place not
+            // found, not a rival answer, and a coordinate is the more that
+            // was learnt; never the other way, a null over a coordinate.
+            if (Object.prototype.hasOwnProperty.call(held, k)) {
+              if (held[k] !== null || v === null) return;
+              filled++;
+            } else {
+              added++;
+            }
             held[k] = v;
           });
-          if (!added) {
-            return done(200, { ok: true, added: 0,
+          if (!added && !filled) {
+            return done(200, { ok: true, added: 0, filled: 0,
                                 stored: Object.keys(held).length });
           }
           var body = JSON.stringify(held) + '\n';
@@ -16001,7 +16017,7 @@ function route(req, res) {
                   console.error('places: ' + renameErr.message);
                   return done(500, { ok: false, error: 'could not save' });
                 }
-                done(200, { ok: true, added: added,
+                done(200, { ok: true, added: added, filled: filled,
                              stored: Object.keys(held).length });
               });
             });
