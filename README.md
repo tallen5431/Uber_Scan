@@ -1321,7 +1321,11 @@ quiet window and not a clock is what lets it act.
   answer **from the new process** (`upMs` says how long it has been up) and,
   on the rig, for the scanner to stay up. If not, it resets to the exact
   commit it was at, restarts again, and records "rolled back" — and does not
-  try that commit again; the next one on the branch is taken as usual.
+  try that commit again; the next one on the branch is taken as usual. The
+  merge is marked pending in the status file before it is made, so a car
+  switched off before the check finishes is finished by the next run, at any
+  hour: kept if the server answers, rolled back if it does not. Just before
+  the merge it asks again whether a shift began during the fetch.
 * **No installs.** A change to a requirements file, `package.json`'s
   dependencies or `lite/install.sh`'s package list is skipped with "needs a
   manual update". A changed installer is taken and noted, to be re-run when

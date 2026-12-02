@@ -22,7 +22,11 @@
 #                answer, local changes, a branch that cannot fast-forward, the
 #                lock held, a dependency change, a commit rolled back before
 #   rolled back  the new code did not answer (or its scanner fell over): the
-#                checkout reset to the exact commit it was at, restarted again
+#                checkout reset to the exact commit it was at, restarted again.
+#                A run cut short between its merge and its health check (the
+#                car switched off) leaves the merge "pending" in the status
+#                file, and the next run finishes it: kept if the server
+#                answers, rolled back if it does not
 #
 # What it never does: stash, reset, clean or check out anything but a rollback
 # of its own merge; install a package; switch branches; touch the phone. A tree
@@ -182,12 +186,12 @@ short() { printf '%s' "${1:0:7}"; }
 # and the last real update are carried over from the file before, so a night
 # of "current" does not forget either.
 record() {
-    local outcome="$1" why="$2" from="${3:-}" to="${4:-}" note="${5:-}" refused="${6:-}"
+    local outcome="$1" why="$2" from="${3:-}" to="${4:-}" note="${5:-}" refused="${6:-}" drop="${7:-0}"
     say "$outcome${why:+: $why}${from:+ ($(short "$from")${to:+ -> $(short "$to")})}${note:+; $note}"
     [ "$DRY" = 1 ] && return 0
     as_owner mkdir -p "$(dirname "$STATUS_FILE")" 2>/dev/null
     OUTCOME="$outcome" WHY="$why" FROM="$from" TO="$to" NOTE="$note" REFUSED="$refused" \
-    BRANCH="$BRANCH" ROLE="$ROLE" COUNT="${COUNT:-}" NOW_S="$NOW" \
+    DROP="$drop" BRANCH="$BRANCH" ROLE="$ROLE" COUNT="${COUNT:-}" NOW_S="$NOW" \
     as_owner python3 - "$STATUS_FILE" <<'PY' || say "could not write the status file"
 import json, os, sys, time
 path = sys.argv[1]
@@ -230,6 +234,12 @@ if e['OUTCOME'] == 'updated':
     out['lastUpdate'] = {'at': out['at'], 'atMs': out['atMs'], 'from': out['from'], 'to': out['to']}
 elif isinstance(before.get('lastUpdate'), dict):
     out['lastUpdate'] = before['lastUpdate']
+# A merge whose health check has not answered yet (set_pending): kept through
+# any skip until an outcome settles it, so a run turned off or shut out by the
+# lock does not forget there is something to check.
+if e['OUTCOME'] not in ('updated', 'rolled back') and e.get('DROP') != '1' \
+        and isinstance(before.get('pending'), dict):
+    out['pending'] = before['pending']
 tmp = '%s.%d.part' % (path, os.getpid())
 with open(tmp, 'w', encoding='utf-8') as f:
     json.dump(out, f, indent=1)
@@ -237,6 +247,102 @@ with open(tmp, 'w', encoding='utf-8') as f:
 os.chmod(tmp, 0o644)
 os.replace(tmp, path)
 PY
+}
+
+# The merge about to be made, written into the status file before it is made
+# ("pending": from, to) and taken out by the outcome that settles it. Until
+# this, the rollback lived only inside the run that merged: merge, restart,
+# up to HEALTH_TIMEOUT + HEALTH_SETTLE (two minutes on the rig) waiting for
+# the server, then a reset if it never answered. The rig updates parked with
+# the engine running, and the car switched off is its normal shutdown; a key
+# turned in that window left the new commit checked out with nothing to say it
+# had never been checked, and if it could not serve, every later run skipped
+# on "the server did not answer" and nothing ever reset it. A marker that
+# cannot be written is no update: without it a power cut is the old blind spot.
+set_pending() {
+    [ "$DRY" = 1 ] && return 0
+    as_owner mkdir -p "$(dirname "$STATUS_FILE")" 2>/dev/null
+    PFROM="$1" PTO="$2" NOW_S="$NOW" as_owner python3 - "$STATUS_FILE" <<'PY' 2>/dev/null
+import json, os, sys
+path = sys.argv[1]
+e = os.environ
+try:
+    with open(path, encoding='utf-8') as f:
+        st = json.load(f)
+    if not isinstance(st, dict):
+        st = {}
+except (OSError, ValueError):
+    st = {}
+st['pending'] = {'from': e['PFROM'], 'to': e['PTO'], 'atMs': int(float(e['NOW_S']) * 1000)}
+tmp = '%s.%d.part' % (path, os.getpid())
+with open(tmp, 'w', encoding='utf-8') as f:
+    json.dump(st, f, indent=1)
+    f.write('\n')
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+PY
+}
+
+# The pending merge as "FROM TO" (two full shas), or nothing: an unreadable
+# file or a marker that is not two commit names is no marker.
+pending_of() {
+    python3 - "$STATUS_FILE" <<'PY' 2>/dev/null
+import json, re, sys
+try:
+    p = json.load(open(sys.argv[1], encoding='utf-8')).get('pending')
+except (OSError, ValueError, AttributeError):
+    p = None
+if isinstance(p, dict):
+    a, b = p.get('from'), p.get('to')
+    if all(isinstance(x, str) and re.fullmatch(r'[0-9a-f]{40}([0-9a-f]{24})?', x) for x in (a, b)):
+        print(a, b)
+PY
+}
+
+# The marker taken out and nothing else changed: the outcome it was waiting
+# for can no longer be told (the checkout is not at its commit).
+clear_pending() {
+    as_owner python3 - "$STATUS_FILE" <<'PY' 2>/dev/null || say "could not write the status file"
+import json, os, sys
+path = sys.argv[1]
+try:
+    with open(path, encoding='utf-8') as f:
+        st = json.load(f)
+except (OSError, ValueError):
+    raise SystemExit
+if not isinstance(st, dict) or 'pending' not in st:
+    raise SystemExit
+del st['pending']
+tmp = '%s.%d.part' % (path, os.getpid())
+with open(tmp, 'w', encoding='utf-8') as f:
+    json.dump(st, f, indent=1)
+    f.write('\n')
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+PY
+}
+
+# The lock: one of us at a time, and never beside the nightly report.
+# Opened to append, as places_nightly.sh opens it, and never touched: that
+# script reads the lock's mtime to tell a wedged run from a running one.
+# Made by the owner when it is not there, so a root-made lock cannot shut the
+# owner's cron job out of its own file. Taken once a run (a cut-short update
+# takes it before the clock's gates, the rest after them); on a refusal it is
+# recorded, and LOCK_RC is what main returns.
+take_lock() {
+    [ "${LOCKED:-0}" = 1 ] && return 0
+    [ -e "$LOCK" ] || as_owner touch "$LOCK" 2>/dev/null
+    if ! exec 9>> "$LOCK"; then
+        record skipped "cannot open the lock ($LOCK)"
+        LOCK_RC=1
+        return 1
+    fi
+    if ! flock -n 9; then
+        record skipped "the lock is held (an update, a sync or the nightly report is running)"
+        LOCK_RC=0
+        return 1
+    fi
+    LOCKED=1
 }
 
 # GET a path of the local server, the body on stdout; non-zero when it did
@@ -360,6 +466,80 @@ healthy() {
         fi
     fi
     return 0
+}
+
+# Does the server answer its status at all within HEALTH_TIMEOUT? No restart
+# came first, so no "new process" or settle test: any process answering will
+# do. Prints why not, on failure.
+answers_within() {
+    local deadline said
+    deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
+    while :; do
+        said="$(look 0 0 0)"
+        [ "$said" = ok ] && return 0
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            echo "$said after ${HEALTH_TIMEOUT}s"
+            return 1
+        fi
+        sleep 2
+    done
+}
+
+# A merge left pending by a run that never reached its outcome (set_pending):
+# finished now, the way that run would have finished it. Sets RECOVERED=1 when
+# main is to stop with this function's status; otherwise main carries on.
+#
+# It is asked before the clock's gates and the boot's, because the case it is
+# for is a rig that boots for a shift on code that cannot serve: waiting for
+# 22:00 or for half an hour of uptime is the shift lost. That does not break
+# "never during a shift": the one thing it does is restart a server that has
+# not answered for HEALTH_TIMEOUT, which has no card on screen to interrupt.
+# A server that answers is left alone whatever it is doing; whether its
+# scanner stays up is not asked here (that needs a restart to watch, and a
+# restart of a working rig is exactly what a shift must not get).
+recover_pending() {
+    local pend pfrom pto at on said since after
+    RECOVERED=0
+    pend="$(pending_of)"
+    [ -n "$pend" ] || return 0
+    read -r pfrom pto <<< "$pend"
+    if ! take_lock; then RECOVERED=1; return "$LOCK_RC"; fi
+    at="$(g rev-parse HEAD 2>/dev/null)"
+    if [ "$at" != "$pto" ] || ! g merge-base --is-ancestor "$pfrom" "$pto" 2>/dev/null; then
+        # Cut before the merge, cut after a rollback's reset, or moved by hand
+        # since: whichever, the checkout is not the commit that was waiting,
+        # and nothing here is ours to undo.
+        say "an update left pending ($(short "$pfrom") -> $(short "$pto")) is not what is checked out (${at:+$(short "$at")}): forgotten, nothing touched"
+        [ "$DRY" = 1 ] || clear_pending
+        return 0
+    fi
+    RECOVERED=1
+    if said="$(answers_within)"; then
+        COUNT="$(g rev-list --count "$pfrom..$pto" 2>/dev/null)"
+        record updated "" "$pfrom" "$pto" "the run that took it was cut short before its health check (the power?); it answered on a later run"
+        return 0
+    fi
+    on="$(g symbolic-ref --quiet --short HEAD 2>/dev/null)"
+    if [ "$on" != "$BRANCH" ] || [ -n "$(g status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        record skipped "the server does not answer at $(short "$pto"), an update cut short before its health check, but the checkout is not as that update left it (nothing touched)" "$pfrom" "$pto"
+        return 0
+    fi
+    if [ "$DRY" = 1 ]; then
+        say "would roll back $(short "$pto") -> $(short "$pfrom"), an update cut short whose server does not answer ($said); nothing changed (--dry-run)"
+        return 0
+    fi
+    # --- the rollback the cut-short run would have made: to the exact commit.
+    g reset --quiet --hard "$pfrom"
+    since="$(date +%s)"
+    if ! restart > /dev/null 2>&1; then
+        after="; the restart after the rollback failed too"
+    elif ! after="$(healthy "$since" 0)"; then
+        after="; and after the rollback: $after"
+    else
+        after=""
+    fi
+    record "rolled back" "an update cut short before its health check, and its server did not answer ($said)$after" "$pfrom" "$pto" "" "$pto"
+    return 3
 }
 
 restart() {
@@ -515,6 +695,11 @@ main() {
         fi
     done
 
+    # --- a merge an earlier run made and never saw answer (recover_pending).
+    local rc
+    recover_pending; rc=$?
+    [ "$RECOVERED" = 1 ] && return "$rc"
+
     # --- the clock's two gates, the rig's hourly runs. Said in the journal
     # only: the status file keeps what last happened.
     if [ -n "$UPDATE_HOURS" ]; then
@@ -536,20 +721,8 @@ main() {
         fi
     fi
 
-    # --- the lock: one of us at a time, and never beside the nightly report.
-    # Opened to append, as places_nightly.sh opens it, and never touched: that
-    # script reads the lock's mtime to tell a wedged run from a running one.
-    # Made by the owner when it is not there, so a root-made lock cannot shut
-    # the owner's cron job out of its own file.
-    [ -e "$LOCK" ] || as_owner touch "$LOCK" 2>/dev/null
-    if ! exec 9>> "$LOCK"; then
-        record skipped "cannot open the lock ($LOCK)"
-        return 1
-    fi
-    if ! flock -n 9; then
-        record skipped "the lock is held (an update, a sync or the nightly report is running)"
-        return 0
-    fi
+    # --- the lock (take_lock).
+    take_lock || return "$LOCK_RC"
 
     if [ "$ROLE" = rig ]; then
         if [ -n "$SYNC_UNIT" ] \
@@ -648,6 +821,29 @@ except Exception: print("")' "$STATUS_FILE" 2>/dev/null)"
         record skipped "$(short "$to") is not signed by a key this account trusts (VERIFY_SIGNED=1)" "$from" "$to"
         return 0
     fi
+    # --- a shift, asked again. The first look came before a fetch that may
+    # take FETCH_TIMEOUT (two minutes over a weak link): a driver who went
+    # online in it would have the server and scanner restarted under the
+    # shift's first card, the verdict lost and HEALTH_SETTLE on top. So the
+    # same question, the same judge, just before the merge; anything but a
+    # plain "idle" is still no.
+    if [ "$ROLE" = rig ]; then
+        if ! status="$(ask /api/status 10)"; then
+            record skipped "the server on port $PORT stopped answering during the fetch" "$from" "$to"
+            return 0
+        fi
+        newest="$(ask /api/journal/newest 30 || true)"
+        verdict="$(judge "$status" "$newest")"
+        case "$verdict" in
+            idle*) ;;
+            busy*) record skipped "a shift began during the fetch: $(sed -n '1s/^busy //p' <<< "$verdict")" "$from" "$to"
+                   return 0 ;;
+            *) record skipped "could not tell whether a shift began during the fetch" "$from" "$to"
+               return 0 ;;
+        esac
+        scanner_was=0
+        grep -qx 'scanner 1' <<< "$verdict" && scanner_was=1
+    fi
     count="$(g rev-list --count "$from..$to")"
     COUNT="$count"
     if [ "$DRY" = 1 ]; then
@@ -667,10 +863,14 @@ except Exception: print("")' "$STATUS_FILE" 2>/dev/null)"
 
     # --- the update itself.
     local said
+    if ! set_pending "$from" "$to"; then
+        record skipped "could not mark the update pending in $STATUS_FILE (nothing would roll it back after a power cut)" "$from" "$to"
+        return 0
+    fi
     if ! said="$(g merge --ff-only --quiet "$to" 2>&1)"; then
         # A refused fast-forward moves nothing (git checks before it writes),
         # so there is nothing of ours to undo, and nothing else is ours to.
-        record skipped "the fast-forward was refused: $(head -n 1 <<< "$said")" "$from" "$to"
+        record skipped "the fast-forward was refused: $(head -n 1 <<< "$said")" "$from" "$to" "" "" 1
         return 0
     fi
     local since why

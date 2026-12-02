@@ -9495,13 +9495,15 @@ python3 rpi/test_loop.py        # 401 on the scan loop re-telling a card once
                                 #     the rest of it arrives, going quiet when
                                 #     a read never returns, and saying so when
                                 #     a button press is refused
-python3 tools/test_autoupdate.py    # 136 on the update on a real git: a shift,
+python3 tools/test_autoupdate.py    # 155 on the update on a real git: a shift,
                                     #     a dirty tree, a diverged branch, the
                                     #     lock and a dependency change each a
-                                    #     skip; the rig's hours and its one
-                                    #     update a driver day, across the 4am
-                                    #     turn; a bad build rolled back to the
-                                    #     exact commit; and the nightly's
+                                    #     skip, and a shift begun in the fetch;
+                                    #     the rig's hours and its one update a
+                                    #     driver day, across the 4am turn; a bad
+                                    #     build rolled back to the exact commit,
+                                    #     in the run after a power cut too; and
+                                    #     the nightly's
                                     #     diagnostics never failing the night
 python3 tools/test_gpslog_tidy.py   #  45 on tidying the GPS logs unattended
 python3 tools/test_shift_report.py  # 267 on what each order really took and

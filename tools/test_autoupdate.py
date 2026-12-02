@@ -143,6 +143,14 @@ class Stub(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
+        # A shift that begins mid-run: 'then' becomes the mode once 'after'
+        # status answers have gone out (the first look, then the fetch).
+        if self.path.startswith('/api/status') and 'then' in state:
+            if state['after'] <= 0:
+                state['mode'] = state.pop('then')
+                state.pop('after')
+            else:
+                state['after'] -= 1
         mode = state['mode']
         if mode == 'down' or os.path.exists(os.path.join(clone, 'BROKEN')):
             return self.answer(500, {'error': 'broken'})
@@ -525,6 +533,7 @@ try:
         outcome()[0] == 'skipped' and 'refused' in (outcome()[1] or '') and head() == v14)
     eq('...and the file kept as it was', open(os.path.join(clone, 'notes.txt')).read(),
        'the owner\'s own notes\n')
+    eq('...and the merge it marked pending, refused, is not left pending', 'pending' in status(), False)
     os.remove(os.path.join(clone, 'notes.txt'))
 
     # --- VERIFY_SIGNED: an unsigned commit is not taken ----------------------------
@@ -617,7 +626,84 @@ try:
                      'AUTOUPDATE_NOW': at(24, 12, 30)})
     eq('the NucBox has neither gate: 12:30, a second update that driver day, taken',
        (outcome()[0], head()), ('updated', v19))
-    latest = v19
+
+    # --- a shift that begins during the fetch -----------------------------------
+    # The first look says idle; by the time the fetch is done an offer is on
+    # screen. The judge is asked again before the merge.
+    v20s = push('v20s', {'server.txt': 'v20s\n'})
+    n = len(restarts())
+    state.update(then='offer', after=1)
+    got = run()
+    eq('idle at the first look, an offer by the merge: skipped, nothing moved, no restart',
+       (outcome(), head(), len(restarts())),
+       (('skipped', 'a shift began during the fetch: an offer 5 min ago'), v19, n))
+    ok_('...said with the commit it left (%r)' % (status().get('to'),), status().get('to') == v20s
+        and 'pending' not in status())
+    reset_state()
+    state.update(then='down', after=1)
+    got = run()
+    eq('...and a server that stops answering in the fetch: skipped, the cautious side',
+       (outcome(), head()), (('skipped', 'the server on port %d stopped answering during the fetch'
+                              % PORT), v19))
+    reset_state()
+
+    # --- a power cut between the merge and the health check ---------------------
+    # The restart command kills the script right after it restarts the server
+    # (bash -c's parent is the script), as the key turned off would: no
+    # outcome, the new code checked out, and only the marker to say so.
+    cut_cmd = 'sh "%s"; kill -9 $PPID' % restart_sh
+    cut = push('v21 cannot serve', {'BROKEN': 'this build cannot serve\n'})
+    got = run(extra={'RESTART_CMD': cut_cmd})
+    eq('the power cut after the restart: the script gone, the broken commit checked out',
+       (got.returncode, head(), restarts()[-1]), (-9, cut, cut))
+    eq('...and the status file holds the merge still pending',
+       {k: (status().get('pending') or {}).get(k) for k in ('from', 'to')}, {'from': v19, 'to': cut})
+    # The next run lands in the dinner rush, outside the rig's hours: a rig on
+    # code that cannot serve is rescued anyway, the shift is what it is for.
+    got = run(extra={'UPDATE_HOURS': None, 'DAILY_CAP': None, 'AUTOUPDATE_NOW': at(25, 18, 40)})
+    eq('the next run, the server not answering at the pending commit: rolled back, exit 3',
+       (got.returncode, outcome()[0], head()), (3, 'rolled back', v19))
+    ok_('...said why (%r)' % (outcome()[1],), 'cut short' in (outcome()[1] or '')
+        and 'after 4s' in (outcome()[1] or ''))
+    eq('...restarted at the commit it went back to, the marker gone, the commit refused',
+       (restarts()[-1], 'pending' in status(), status().get('refused')), (v19, False, cut))
+    eq('...and the tree clean', git(clone, 'status', '--porcelain'), '')
+    got = run()
+    ok_('...and that commit is not taken again (%r)' % (outcome(),),
+        outcome()[0] == 'skipped' and 'rolled back before' in (outcome()[1] or '') and head() == v19)
+
+    # ...and when the new code does serve, the cut-short update is kept.
+    good = push('v22', {'server.txt': 'v22\n'}, remove=['BROKEN'])
+    got = run(extra={'RESTART_CMD': cut_cmd})
+    eq('a power cut after a good commit\'s restart: pending', (head(), (status().get('pending') or {}).get('to')),
+       (good, good))
+    n = len(restarts())
+    got = run()
+    eq('the next run, the server answering: updated, kept, no restart, the marker gone',
+       (outcome()[0], status().get('from'), status().get('to'), head(), len(restarts()),
+        'pending' in status()), ('updated', v19, good, good, n, False))
+    ok_('...noted as finished late (%r)' % status().get('note'), 'cut short' in (status().get('note') or ''))
+
+    # ...a marker for a commit no longer checked out is forgotten, nothing touched.
+    st = status()
+    st['pending'] = {'from': v19, 'to': v20s, 'atMs': 0}
+    write(STATUS, json.dumps(st))
+    got = run()
+    eq('a pending merge the checkout has moved off: forgotten, the run goes on (current)',
+       (outcome(), head(), len(restarts()), 'pending' in status()), (('current', None), good, n, False))
+    # ...and kept through a skip that settles nothing (the lock held).
+    write(STATUS, json.dumps(dict(status(), pending={'from': v19, 'to': good, 'atMs': 0})))
+    fd = held(LOCK)
+    try:
+        got = run()
+    finally:
+        os.close(fd)
+    eq('a pending merge and the lock held: skipped, the marker kept for the next run',
+       (outcome()[0], (status().get('pending') or {}).get('to')), ('skipped', good))
+    got = run()
+    eq('...which finds the server answering and settles it', (outcome()[0], 'pending' in status(), head()),
+       ('updated', False, good))
+    latest = good
 
     # --- the installer ------------------------------------------------------------
     # A copy of the two scripts inside the clone (as they are in a checkout),
