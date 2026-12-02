@@ -202,12 +202,15 @@ class QuadTracker:
         # and then `wander` read 0.0 before the split and 241.9 after.
         #
         # Deliberately lopsided, because two fields holding a reference is two
-        # copies of a rule and copies drift. `adopted` has exactly ONE reader —
-        # same_size in looks_like_the_screen — and two writers: the two
-        # recovery paths. Anything else that reaches for a
-        # reference wants `calibrated`. A second reader here needs the question
-        # asked out loud in a comment: does this want the size that moved, or
-        # the screen that was calibrated?
+        # copies of a rule and copies drift. `adopted` has exactly ONE reader
+        # that judges anything — same_size in looks_like_the_screen — and one
+        # that only carries it: adopted_record, which hands it to config.json
+        # and never weighs a candidate. Its writers are the two recovery paths
+        # and, at start-up only, the constructor's `adopted=`, which is fed
+        # nothing but what adopted_to_resume passed. Anything else that reaches
+        # for a reference wants `calibrated`. Another reader here needs the
+        # question asked out loud in a comment: does this want the size that
+        # moved, or the screen that was calibrated?
         #
         # `adopted=` is the size a recovery took last run, handed back at
         # start-up (scan_pi.py keeps it beside trackedQuad, as quadAdopted).

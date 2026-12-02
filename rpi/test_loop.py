@@ -1567,6 +1567,100 @@ ok_('...over a run that did lose the phone for them (%r)'
     any('not visible' in l for l in _ph60['logs']))
 
 
+# --- the size a recovery adopted, through config.json and back --------------
+#
+# test_track holds adopted_record, adopted_to_resume and QuadTracker(adopted=)
+# one at a time. What made a re-seated phone stick again on every restart was
+# none of those: it was that nothing carried the size across the file. The
+# carrying is two hunks of main() — the loop writing quadAdopted and
+# quadAdoptedFor when a recovery moves the size, start-up handing them back —
+# and with both reverted, or a key spelt differently on one side, or the
+# centre rule's count left out of the write, every suite here stayed green.
+#
+# So the real thing, end to end. The calibration is the phone's own outline
+# at 0.6x and off to the upper left, the shape unchanged: the real tracker,
+# over the real frames, sees the screen holding the middle where the corners
+# do not, and the centre rule adopts it in two checks — a recovery a run can
+# reach in a second or two, where the re-baseline's is 30.
+_rs_offer = TC.mount(TC.uberx_screen(), 1200)
+_rs_true = PL.detect_screen_quad(_rs_offer).astype(np.float64)
+_rs_mid = _rs_true.mean(axis=0)
+_rs_cal = ((_rs_true - _rs_mid) * 0.6 + _rs_mid + np.array([-500.0, -250.0])).tolist()
+
+
+def _rs_saved(path):
+    try:
+        with open(path) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+# Stopped a moment after the re-lock is said: the save is in the same step of
+# the loop as the log line, before anything sleeps.
+_rs = run(lambda n, k: WHOLE, seconds=10.0, offer=_rs_offer,
+          config_extra={'quad': _rs_cal},
+          until=after(lambda rows, ann, calls, seen:
+                      any('re-locked' in l for l in seen['logs']), tail=0.3))
+_rs_cfg = _rs_saved(_rs['config'])
+ok_('a phone the centre rule re-locks onto is a recovery the run made (%r)'
+    % [l for l in _rs['logs'] if 'corners' in l][-1:],
+    any('re-locked' in l for l in _rs['logs']))
+ok_('...and config.json keeps the size it adopted, the screen and not the '
+    'calibration (%r)' % (_rs_cfg.get('quadAdopted'),),
+    _rs_cfg.get('quadAdopted') is not None
+    and np.allclose(_rs_cfg['quadAdopted'], _rs_true, atol=20)
+    and not np.allclose(_rs_cfg['quadAdopted'], _rs_cal, atol=20))
+# Not byte for byte: the tracker holds corners as float32, so 303.7 comes back
+# 303.70001 — the very slack RESUME_MATCH exists for.
+ok_('...beside the calibration it was adopted against, which is `quad` as the '
+    'file has it (%r against %r)' % (_rs_cfg.get('quadAdoptedFor'), _rs_cfg.get('quad')),
+    _rs_cfg.get('quadAdoptedFor') is not None
+    and np.allclose(_rs_cfg['quadAdoptedFor'], _rs_cfg['quad'], atol=0.01))
+
+# ...and the next start takes it back. Asked of the tracker main() builds,
+# through a subclass that keeps what it was handed: the log line alone would
+# pass over a start-up that said so and built the tracker without it.
+_rs_built = []
+_rs_was = SP.TR.QuadTracker
+
+
+class _RsSpy(_rs_was):
+    def __init__(self, *a, **k):
+        _rs_built.append(k.get('adopted'))
+        _rs_was.__init__(self, *a, **k)
+
+
+def _rs_start(extra):
+    del _rs_built[:]
+    SP.TR.QuadTracker = _RsSpy
+    try:
+        return run(lambda n, k: WHOLE, seconds=4.0, offer=_rs_offer, config_extra=extra,
+                   until=lambda rows, ann, calls: bool(_rs_built))
+    finally:
+        SP.TR.QuadTracker = _rs_was
+
+
+_rs_keep = dict((k, _rs_cfg[k]) for k in ('quad', 'trackedQuad', 'quadAdopted',
+                                          'quadAdoptedFor') if k in _rs_cfg)
+_rs2 = _rs_start(_rs_keep)
+ok_('the next start builds its tracker with the size the last run adopted (%r)'
+    % (_rs_built,),
+    len(_rs_built) == 1 and _rs_built[0] is not None
+    and np.allclose(_rs_built[0], _rs_cfg.get('quadAdopted'), atol=0.01))
+ok_('...and says so at start-up',
+    any('the last run adopted' in l for l in _rs2['logs']))
+# ...and a calibration since — any writer of `quad`, none of which knows these
+# keys exist — leaves it behind. 40px is far less than a real recalibration
+# moves; RESUME_MATCH is half a pixel.
+_rs_moved = dict(_rs_keep, quad=[[x + 40.0, y] for x, y in _rs_keep['quad']])
+_rs3 = _rs_start(_rs_moved)
+eq('a `quad` written since the size was adopted starts from the calibration '
+   'again, the saved size ignored', _rs_built, [None])
+ok_('...without the start-up line',
+    not any('the last run adopted' in l for l in _rs3['logs']))
+
+
 # --- a camera that hands over one picture for ever ---------------------------
 #
 # The owner's rig read once in 9.4 days with the heartbeat beating every four

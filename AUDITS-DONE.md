@@ -2745,7 +2745,16 @@ round-trips through JSON and is resumed; without it a restart refuses the
 nudged phone and with it follows it; the calibration untouched; refused against
 a changed calibration, with either half missing, three malformed values; no
 `adopted=` starts from the calibration). With `adopted=` ignored the resume and
-the follow checks fail. Left as it was: a phone put back in its ORIGINAL seat
+the follow checks fail. Those hold the pieces, not the carrying, and a review
+found every suite green with both scan_pi.py hunks reverted; so
+rpi/test_loop.py now drives the real main() and the real tracker over a
+calibration at 0.6x and off-centre, which the centre rule re-locks in a couple
+of checks, and asks config.json for `quadAdopted` (the screen, not the
+calibration) and `quadAdoptedFor` (the `quad` on disk, to float32 rounding),
+then starts main() again on that file and asks the tracker it built for the
+size, and once more with `quad` moved 40 px and finds it ignored, with no
+start-up line. With the hunks reverted four of the seven fail; with only the
+centre rule's count dropped from the write, the same four. Left as it was: a phone put back in its ORIGINAL seat
 after a remembered re-seat is now the one refused until a recovery, the same 30 s
 or a couple of checks on the centre, until the box is redrawn.
 
