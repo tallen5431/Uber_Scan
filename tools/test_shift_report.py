@@ -1590,6 +1590,34 @@ ok_('[card vs actual] the text: the day\'s totals, the counts in the card\'s own
     and '#4 (7:00 PM) -$2.00' in _cvt and '1 canceled on the phone' in _cvt)
 ok_('[card vs actual] ...descriptive: no line says what should have been taken',
     not re.search(r'should|declin|accept', _cvt, re.I))
+# An amount read without its decimal point (earnings.js amountGuessed: an
+# invented "S2210" guessed as $22.10 on a $10.00 card, the real line $2.10)
+# is shown, never compared: the evidence day's figures do not move, and it
+# is counted and said apart, as earnings.js rangeSummary counts it.
+_cvg = SR.card_vs_actual(_evo + [_ev(10.0, 20, 22.10, 21, 0, '23:10', amountGuessed=True)])
+eq('[card vs actual] a guessed amount is left out of compared, the totals, the flag and the widest gaps, and counted',
+   (_cvg['compared'], _cvg['card'], _cvg['paid'], _cvg['diff'], _cvg['flagged'], len(_cvg['biggest']),
+    _cvg['biggest'][0]['diff'], _cvg['guessed']),
+   (6, 117.5, 118.61, 1.11, 2, 3, 3.0, 1))
+ok_('[card vs actual] ...and the text says so',
+    '1 amount read without the decimal point, left out' in '\n'.join(SR.card_vs_actual_text(_cvg)))
+ok_('[card vs actual] ...a day whose only match is a guess still prints the section, saying why nothing was compared',
+    '1 amount read without the decimal point, left out'
+    in '\n'.join(SR.card_vs_actual_text(SR.card_vs_actual([_ev(10.0, 20, 22.10, 21, 0, '23:10',
+                                                                  amountGuessed=True)]))))
+eq('[paid] ...paid_cells prints a guessed amount and leaves paid less card blank',
+   SR.paid_cells({'pay': 10.0, 'paid': {'amount': 22.10, 'tipStatus': 'none', 'amountGuessed': True}}),
+   ('22.10', '', 'none', ''))
+_gco = {'id': 'g1', 'app': 'uber', 'took': None, 'end': None, 'how': 'no Took', 'pay': 10.0,
+        'cardMinutes': 20, 'cardMiles': 4.0, 'alongside': '?', 'reliable': False, 'notes': [],
+        'paid': {'amount': 22.10, 'tipStatus': 'none', 'amountGuessed': True}}
+_gcr = dict(zip(SR.RECORD_COLUMNS, SR.record_cells(_gco)))
+eq('[paid] ...and the records CSV row says why in its notes',
+   (_gcr['paid_total'], _gcr['paid_minus_card'], SR.GUESSED_NOTE in _gcr['notes']), ('22.10', '', True))
+with open(os.path.join(ROOT, 'journal.html'), encoding='utf-8') as fh:
+    _jpc = re.search(r'function paidCells\(rec\) \{.*?\n  \}', fh.read(), re.S)
+ok_('[paid] ...and the offers page\'s paidCells, which this is held to word for word, does the same',
+    _jpc and "card !== null && !e.amountGuessed ? f2(" in _jpc.group(0))
 eq('[card vs actual] the records CSV\'s Uber side: status, start, finish, minutes, miles, extras, and the card '
    'against it in its own words',
    SR.uber_cells({'cardMinutes': 40, 'cardMiles': 11, 'paid': {

@@ -526,7 +526,14 @@ def paid_cells(o):
     """The records CSV's paid columns for one order: the total the app paid,
     the tip where it has settled, the tip's status ('settled', 'pending' or
     'none'), and the total less the card's pay. Blank where no screenshot was
-    matched. The offers page's paidCells, word for word."""
+    matched. The offers page's paidCells, word for word.
+
+    An amount read without its decimal point (earnings.js `amountGuessed`:
+    "S2210" taken for $22.10) is printed and NOT set against the card: the
+    real line may have been $2.10 behind a stray glyph, and paid-less-card
+    would then say the trip paid $12 more than carded. earnings.js keeps such
+    an amount "shown, never compared" (compareOf, rangeSummary), and the row's
+    notes say why the column is blank (GUESSED_NOTE)."""
     e = o.get('paid')
     if not e or _num(e.get('amount')) is None:
         return ('', '', '', '')
@@ -534,7 +541,12 @@ def paid_cells(o):
     tip = _num(e.get('tip')) if status == 'settled' else None
     pay = o.get('pay')
     return ('%.2f' % e['amount'], '' if tip is None else '%.2f' % tip, status,
-            '' if _num(pay) is None else '%.2f' % _cents(e['amount'] - pay))
+            '' if _num(pay) is None or e.get('amountGuessed')
+            else '%.2f' % _cents(e['amount'] - pay))
+
+
+# The records CSV's note on a paid total that is a guess (paid_cells).
+GUESSED_NOTE = 'the paid total was read without its decimal point: a guess, so paid less card is blank'
 
 
 def orders(rows):
@@ -1986,8 +1998,15 @@ def card_vs_actual(orders_):
     Uber's minutes less the card's, the median of the rig's less Uber's over
     the orders the rig timed itself, and the BIGGEST_GAPS widest pay gaps by
     order number and start. Numbers and order numbers; no place. DESCRIPTIVE
-    ONLY: nothing reads it, and no line says what should have been taken."""
-    out = {'compared': 0, 'pending': 0, 'canceled': 0, 'card': 0.0, 'paid': 0.0, 'diff': 0.0,
+    ONLY: nothing reads it, and no line says what should have been taken.
+
+    An amount read without its decimal point (`amountGuessed`) is left out
+    and counted in `guessed`, as earnings.js compareOf and rangeSummary leave
+    it out. Until 2 Dec 2026 it went into the totals, `flagged` and the
+    widest gaps, so one "S2210" guessed as $22.10 against a $10 card printed
+    a +$12 gap here that the Money tab, over the same trip, did not."""
+    out = {'compared': 0, 'pending': 0, 'canceled': 0, 'guessed': 0, 'card': 0.0, 'paid': 0.0,
+           'diff': 0.0,
            'faster': 0, 'onTime': 0, 'slower': 0, 'untimed': 0, 'medianMinutes': None,
            'rigMinusUber': None, 'rigN': 0, 'flagged': 0, 'biggest': []}
     gaps, rig, pays = [], [], []
@@ -1997,6 +2016,9 @@ def card_vs_actual(orders_):
             continue
         if e.get('status') == 'canceled':
             out['canceled'] += 1
+            continue
+        if e.get('amountGuessed'):
+            out['guessed'] += 1
             continue
         if e.get('tipStatus') == 'pending' or e.get('tip') == 'processing' or _num(o.get('pay')) is None:
             out['pending'] += 1 if e.get('tipStatus') == 'pending' or e.get('tip') == 'processing' else 0
@@ -2029,7 +2051,7 @@ def card_vs_actual(orders_):
 
 def card_vs_actual_text(c):
     """The section's lines, or none where no trip was matched."""
-    if not c or not (c['compared'] or c['pending'] or c['canceled']):
+    if not c or not (c['compared'] or c['pending'] or c['canceled'] or c.get('guessed')):
         return []
     hm = lambda s: s and time.strftime('%I:%M %p', time.strptime(s, '%H:%M')).lstrip('0')
     out = ['', "Card vs actual (the cards as read against Uber's earnings screenshots; descriptive, "
@@ -2054,6 +2076,9 @@ def card_vs_actual_text(c):
     more = []
     if c['pending']:
         more.append('%d with a tip still processing, left out' % c['pending'])
+    if c.get('guessed'):
+        more.append('%d amount%s read without the decimal point, left out'
+                    % (c['guessed'], '' if c['guessed'] == 1 else 's'))
     if c['canceled']:
         more.append('%d canceled on the phone' % c['canceled'])
     if more:
@@ -2449,7 +2474,9 @@ def record_cells(o):
             pl.get('pickupName') or '', pl.get('pickup') or '', pl.get('dropoff') or '',
             o['alongside'], 'yes' if o['reliable'] else 'no', o.get('source') or '',
             '; '.join(o['notes'] + (['places withheld: keepPlaces was off'] if pl.get('withheld')
-                                    else []))) + paid_cells(o) + (o.get('timedBy') or '',) + uber_cells(o) \
+                                    else [])
+                      + ([GUESSED_NOTE] if (o.get('paid') or {}).get('amountGuessed') else []))) \
+        + paid_cells(o) + (o.get('timedBy') or '',) + uber_cells(o) \
         + (trip_kind(o),)
 
 
