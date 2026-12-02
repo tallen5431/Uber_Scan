@@ -1088,17 +1088,34 @@ eq('...and says nothing when the second card named nowhere', blind.ends, null);
  * With one order in the car stackMany IS stack: the same fields, the same
  * values, the same order, to the byte. Held against stack() AS IT STOOD before
  * there was a stackMany (bf6c403, copied below with its comments taken out and
- * nothing else changed), over every pair the parser's own corpus makes: each
- * card tests/fixtures/cases.json holds that rate() scores, against every other
- * as the order in the car, at three points into the held job and with and
- * without a running cost. A frozen copy and not the live one, because "stack()
- * equals stackMany([a])" is true by construction once one calls the other —
- * the question is whether either moved. */
+ * nothing else changed but the one switch said below), over every pair the
+ * parser's own corpus makes: each card tests/fixtures/cases.json holds that
+ * rate() scores, against every other as the order in the car, at three
+ * points into the held job and with and without a running cost. A frozen
+ * copy and not the live one, because "stack() equals stackMany([a])" is true
+ * by construction once one calls the other — the question is whether either
+ * moved.
+ *
+ * Save one line on one kind of card. An Uber add-on's minutes are what the
+ * trip grows by, so with one order in the car its shortest time is the held
+ * order's left plus those, which is also the longest: the frozen copy drew
+ * it as an ordinary offer that might ride along, with a best end no trip
+ * could reach. So the copy takes one switch, `asAddOn`, and that one line
+ * (the shortest time) is all it changes: every field after it, `state`
+ * included, is worked out by the frozen arithmetic and not copied off the
+ * live answer, which an earlier draft did (a live 'go' that should have
+ * been 'no' would have passed beside a copy that also said 'go'). Against
+ * an add-on the live answer is held to the copy with the switch on; and the
+ * switch may only move `minMinutes` and `best` to `maxMinutes` and `worst`,
+ * and `state` only DOWN, from a CLOSE CALL the unreachable best end earned
+ * to a pass: never up, never off a 'go', a 'warn' left only where the money
+ * is a ceiling (the uncosted cap, which is decided on `worst`). How many
+ * pairs move is said in the lines' names. */
 (function () {
   var P = require('../offer-parser.js');
   var C = require('./fixtures/cases.json');
   function num(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
-  function stackAsItStood(active, offer, settings, now) {
+  function stackAsItStood(active, offer, settings, now, asAddOn) {
     if (!active || !offer) return null;
     var target = (settings && typeof settings.target === 'number')
       ? settings.target : 0;
@@ -1124,7 +1141,7 @@ eq('...and says nothing when the second card named nowhere', blind.ends, null);
     var uncosted = costPerMile > 0 && (costA === 0 || costB === 0);
     var offerGross = costPerMile > 0 && costB === 0;
     var maxMinutes = left + minB;
-    var minMinutes = Math.max(left, minB);
+    var minMinutes = asAddOn ? left + minB : Math.max(left, minB);
     var worst = money / (maxMinutes / 60);
     var best = money / (minMinutes / 60);
     var alone = netA / (left / 60);
@@ -1165,7 +1182,18 @@ eq('...and says nothing when the second card named nowhere', blind.ends, null);
     });
   });
   var T0 = 1700000000000;
-  var compared = 0, said = 0, differ = [], addOns = 0;
+  var compared = 0, said = 0, differ = [], addOns = 0, moved = 0, stepped = 0, badStep = [];
+  // What the switch may move, and how: the two optimistic fields to the
+  // pessimistic ones, `state` down only, nothing else at all.
+  function stepOk(was, now) {
+    if (!was || !now) return was === now;
+    var rest = Object.assign({}, now, { minMinutes: was.minMinutes, best: was.best,
+                                        state: was.state });
+    if (JSON.stringify(rest) !== JSON.stringify(was)) return false;
+    if (now.minMinutes !== now.maxMinutes || now.best !== now.worst) return false;
+    if (now.state === 'warn' && !now.uncosted) return false;
+    return now.state === was.state || (was.state === 'warn' && now.state === 'no');
+  }
   cards.forEach(function (some, i) {
     some.forEach(function (h) {
       some.forEach(function (o) {
@@ -1174,7 +1202,17 @@ eq('...and says nothing when the second card named nowhere', blind.ends, null);
         [0, 7, 25].forEach(function (into) {
           var held = Object.assign({}, h, { acceptedAt: T0 });
           var now = T0 + into * 60000;
-          var was = JSON.stringify(stackAsItStood(held, o, sets[i], now));
+          var frozen = stackAsItStood(held, o, sets[i], now);
+          var was = JSON.stringify(frozen);
+          if (o.screen === 'uber.addon') {
+            var carded = stackAsItStood(held, o, sets[i], now, true);
+            was = JSON.stringify(carded);
+            if (was !== JSON.stringify(frozen)) moved++;
+            if (frozen && carded && carded.state !== frozen.state) stepped++;
+            if (!stepOk(frozen, carded)) {
+              badStep.push(JSON.stringify(frozen) + ' / ' + was);
+            }
+          }
           var one = JSON.stringify(A.stack(held, o, sets[i], now));
           var many = JSON.stringify(A.stackMany([held], o, sets[i], now));
           compared++;
@@ -1184,13 +1222,42 @@ eq('...and says nothing when the second card named nowhere', blind.ends, null);
       });
     });
   });
-  eq('stackMany of one held is stack, every field, over the corpus pairs',
+  eq('stackMany of one held is stack, every field, over the corpus pairs (' + moved
+     + ' against an add-on with best brought down to worst)',
      differ.length + ' of ' + compared + (differ.length ? ': ' + differ[0] : ''),
      '0 of ' + compared);
+  eq('...and against an add-on the verdict only ever steps down, warn to no (' + stepped
+     + ' stepped)', badStep.length ? badStep[0] : 'none up', 'none up');
   // ...and the corpus is a test of something: tens of thousands of pairs
   // with a range, the add-on card among the offers, and both kinds of money.
   ok_('...over enough pairs that say something (' + said + ' of ' + compared
-      + ', ' + addOns + ' against an add-on card)', said > 50000 && addOns > 0);
+      + ', ' + addOns + ' against an add-on card)', said > 50000 && addOns > 0 && moved > 0 && stepped > 0);
+})();
+
+/* One order in the car and Uber's add-on. Held: $12, 30 min, taken just
+   now, so 30 min left and all $12 of it. The popup: "+$8.00, +10 min" —
+   the trip grows from 30 to 40 min, stated, and there is no sharing to hope
+   for. The money is $20 over 40 min, $30/hr, at both ends; drawn as an
+   ordinary offer it was $20 over 30, $40/hr, a best end a third too high
+   on the line the add-on is decided on. An ordinary card with the same
+   figures keeps its range: it might ride along inside the held trip. */
+(function () {
+  var SET = { target: 25, band: 15 };
+  var T0 = 1700000000000;
+  var held = { pay: 12, minutes: 30, acceptedAt: T0 };
+  var plain = A.stack(held, { pay: 8, minutes: 10 }, SET, T0);
+  var shapes = [{ screen: 'uber.addon' }, { addon: true }, { addOn: true }].map(function (t) {
+    var s = A.stack(held, Object.assign({ pay: 8, minutes: 10 }, t), SET, T0);
+    return [s.minMinutes, s.maxMinutes, s.worst, s.best];
+  });
+  eq('one held and an add-on: best is worst, over the trip it grows to, however it is typed',
+     JSON.stringify(shapes), JSON.stringify([[40, 40, 30, 30], [40, 40, 30, 30], [40, 40, 30, 30]]));
+  eq('...and stackMany of one says the same as stack',
+     JSON.stringify(A.stackMany([held], { pay: 8, minutes: 10, screen: 'uber.addon' }, SET, T0)),
+     JSON.stringify(A.stack(held, { pay: 8, minutes: 10, screen: 'uber.addon' }, SET, T0)));
+  eq('...where an ordinary card with the same figures keeps its range',
+     JSON.stringify([plain.minMinutes, plain.maxMinutes, plain.worst, plain.best]),
+     JSON.stringify([30, 40, 30, 40]));
 })();
 
 /* Two in the car and a third card offered. A taken at T0, 30 min, $12 less
