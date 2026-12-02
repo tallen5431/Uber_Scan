@@ -9361,6 +9361,11 @@ python3 rpi/test_earnings.py    #  17 on the same screen drawn at the phone's
                                 #     the server runs it: PNG, JPEG, the time on
                                 #     either line, a scroll past the top
 python3 rpi/test_parser.py      # 1603 — the same corpus, plus the Pi's own
+python3 rpi/test_twin_parity.py # 27212 on both parsers' WHOLE answers being
+                                #     the same: every corpus text and 1,500
+                                #     fixed-seed misreads of them, parse(),
+                                #     rate() and the screen readers, not only
+                                #     the keys a case names
 python3 rpi/test_accumulate.py  # 322 on merging readings across frames, on a
                                 #     recovered leg staying recovered, and on
                                 #     one address read twice staying one place
