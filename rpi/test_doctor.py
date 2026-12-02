@@ -616,6 +616,28 @@ ok_('...and that the file cannot be put right, being append-only',
 _clean = _clock_journal('clean.jsonl', [_crow(i, _cnow + i * 20000) for i in range(30)])
 eq('an ordinary shift\'s stamps run forwards',
    findings(run(JOURNAL=_clean).stdout).get("the journal's stamps run forwards"), True)
+# Rows from two writers landing seconds out of order (the owner's rig, 2 Dec:
+# "16 rows stamped before a row written earlier, by up to 0.0 hours", blocking,
+# its clock synchronised) are not a clock stepped back: said with their kinds,
+# not blocking. A step past STAMP_SLACK_MS still blocks.
+_nudge = _clock_journal('nudge.jsonl',
+                        [_crow(i, _cnow + i * 20000) for i in range(10)]
+                        + [{'v': 1, 'kind': 'took', 'id': 'c5', 'at': _cnow + 9 * 20000 - 45000}]
+                        + [_crow(20 + i, _cnow + 200000 + i * 20000) for i in range(3)])
+_nu = run(JOURNAL=_nudge)
+_nuline = [l for l in _nu.stdout.splitlines() if 'stamps run forwards' in l]
+eq('rows landing 45 s out of order are not a clock correction (%r)' % _nuline[:1],
+   findings(_nu.stdout).get("the journal's stamps run forwards"), True)
+ok_('...said, with the kind of row, so a pattern can be seen',
+    any('1 within it' in l and 'took 1' in l for l in _nuline))
+_step3 = _clock_journal('step3.jsonl',
+                        [_crow(i, _cnow + i * 20000) for i in range(10)]
+                        + [_crow(30 + i, _cnow + 9 * 20000 - 180000 + i * 20000) for i in range(3)])
+_s3 = run(JOURNAL=_step3)
+eq('a three-minute step back still blocks',
+   findings(_s3.stdout).get("the journal's stamps run forwards"), False)
+ok_('...naming the kind of row stepped back',
+    any('offer 3' in l for l in _s3.stdout.splitlines() if 'stamps run forwards' in l))
 # A row from before the clock was set is a DIFFERENT fault with its own
 # handling, and every one of them would otherwise read as a step backwards.
 _prentp = _clock_journal('prentp.jsonl',

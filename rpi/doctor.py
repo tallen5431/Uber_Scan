@@ -21,6 +21,11 @@ results = []
 # weeks of driving at journal.WEEK_BYTES. See the free-space check in main().
 FREE_WEEKS = 4
 
+# How far a row may be stamped behind one written before it and still be read
+# as rows landing out of order rather than the clock stepped back. See the
+# stamps-forward check in main().
+STAMP_SLACK_MS = 120000
+
 
 def check(name, ok, detail='', fix=''):
     results.append((name, ok, detail, fix))
@@ -308,6 +313,7 @@ def main():
         if not log.unreadable:
             import sync as _SY
             peak, back, worst = 0, 0, 0.0
+            nudged, nudged_kinds, back_kinds = 0, {}, {}
             for r in rows:
                 at = r.get('at') if isinstance(r, dict) else None
                 if not isinstance(at, (int, float)) or isinstance(at, bool):
@@ -350,14 +356,34 @@ def main():
                         or r.get('browser') is True):
                     continue
                 if peak and at < peak - 1000:
-                    back += 1
-                    worst = max(worst, (peak - at) / 3600000.0)
+                    kind = str(r.get('kind') or 'offer')
+                    if peak - at <= STAMP_SLACK_MS:
+                        nudged += 1
+                        nudged_kinds[kind] = nudged_kinds.get(kind, 0) + 1
+                    else:
+                        back += 1
+                        back_kinds[kind] = back_kinds.get(kind, 0) + 1
+                        worst = max(worst, (peak - at) / 3600000.0)
                 peak = max(peak, at)
+            # SECONDS ARE NOT A CLOCK CORRECTION (the owner's rig, 2 Dec 2026,
+            # before a shift: "16 rows stamped before a row written earlier,
+            # by up to 0.0 hours", blocking, with the clock synchronised). Under
+            # STAMP_SLACK_MS the step is rows from two writers landing a few
+            # seconds out of order, not NTP pulling a wrong clock back: the
+            # fault this check is for (a +7 hours clock, a wrong GO on a
+            # deadline card) is hours, and a two-minute step moves no verdict
+            # a driver would see. Those are said, with their kinds, and do not
+            # block; a step past it still does.
+            def _kinds(d):
+                return ', '.join('%s %d' % (k, d[k]) for k in sorted(d, key=lambda k: (-d[k], k)))
             check('the journal\'s stamps run forwards', back == 0,
-                  'no row is stamped before one written earlier'
+                  ('no row is stamped before one written earlier'
+                   + ('' if not nudged else
+                      ' by more than %d s (%d within it, rows landing out of order: %s)'
+                      % (STAMP_SLACK_MS // 1000, nudged, _kinds(nudged_kinds))))
                   if not back else
                   '%d row%s stamped before a row written earlier, by up to '
-                  '%.1f hours' % (back, '' if back == 1 else 's', worst),
+                  '%.1f hours (%s)' % (back, '' if back == 1 else 's', worst, _kinds(back_kinds)),
                   'the clock was corrected while the rig was scanning, so the '
                   'offers written BEFORE that moment carry a time up to %.1f '
                   'hours away from when they were really read. Nothing can put '
