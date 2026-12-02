@@ -9793,6 +9793,33 @@ try:
        (_after_re, [x.get('pay') for x in _orders(_rb2)],
         [(r.get('id'), r.get('by')) for r in _rows(_rj, 'drop')]),
        ([13.15], [13.15, 7.80], [('r-1', 'replaced')]))
+    # ...and the shift line counts that job once. Nothing withdrew r-1's ✓, so
+    # the fold kept both cards taken and /api/today said took 2 and both
+    # payouts for one delivery. The replaced row now names the card that took
+    # its place; the first card's mark is left as the driver made it. The
+    # offer rows are the scanner's to write: put in here as it would.
+    write(_rj, [offer(0, int(time.time() * 1000) - 5000, id='r-1', pay=12.40, cost=1.5),
+                offer(0, int(time.time() * 1000) - 4000, id='r-2', pay=13.15, cost=1.5)],
+          mode='a')
+    _rtoday = get(_rb2, '/api/today?since=%d' % (int(time.time() * 1000) - 3600000))
+    eq('[re-offer] the replaced row says it was a re-offer and for which card, no mark '
+       'withdraws the first card, and the shift line counts the job once at its last pay',
+       ([(r.get('id'), r.get('reoffer'), r.get('for')) for r in _rows(_rj, 'drop')],
+        [r.get('accepted') for r in _rows(_rj, 'mark') if r.get('id') == 'r-1'],
+        _rtoday.get('took'), round(_rtoday.get('earned') or 0, 2),
+        round(_rtoday.get('earnedCost') or 0, 2)),
+       ([('r-1', True, 'r-2')], [True], 1, round(13.15 - 1.5, 2), 1.5))
+    _rjo = {o.get('id'): o for o in get(_rb2, '/api/journal?days=0').get('offers') or []}
+    eq('[re-offer] ...both cards still read taken on the offers page, the first marked '
+       'superseded by the second',
+       [(i, (_rjo.get(i) or {}).get('accepted'), (_rjo.get(i) or {}).get('supersededBy'))
+        for i in ('r-1', 'r-2')], [('r-1', True, 'r-2'), ('r-2', True, None)])
+    # A ✓ taken back from the second card leaves the first one counted.
+    post(_rb2, '/api/offers/mark', {'id': 'r-2', 'accepted': None, 'via': 'offers'})
+    time.sleep(0.3)
+    _rtoday = get(_rb2, '/api/today?since=%d' % (int(time.time() * 1000) - 3600000))
+    eq('[re-offer] ...and with the second card\'s ✓ taken back, the first is counted again',
+       (_rtoday.get('took'), round(_rtoday.get('earned') or 0, 2)), (1, round(12.40 - 1.5, 2)))
     post(_rb2, '/api/delivered', {'holdIds': [x['holdId'] for x in _orders(_rb2)]})
 
     # The add-on: Uber's "+N min" card onto the Uber trip in the car.
@@ -9831,6 +9858,29 @@ try:
     _say(_plan(['Mara T.', 'Jules K.', 'Ines V.']))
     eq('a planner that grows with no Took adds no order',
        [x.get('pay') for x in _orders(_rb2)], [21.0, 9.10])
+finally:
+    stop(_rp)
+
+# ...and with carrying two off, where every Took replaces the trip in the car:
+# a replaced order is ordinarily one that finished with no Drop, and counted
+# with the next, rightly. Only a card the re-offer rule matches is tagged.
+_rp, _rb2, _rj, _rh = _cserver('reoffer-off')
+try:
+    _X = dict(minutes=35.0, miles=6.2, pickup='Wren Street Noodles', dropoff='12 Oak St, Harrowen')
+    _took2(_rb2, _card('ro-1', 12.40, **_X))
+    _took2(_rb2, _card('ro-2', 14.90, **_X))
+    _took2(_rb2, _card('ro-3', 7.80, minutes=22.0, miles=3.1, pickup='Larkspur Tacos',
+                       dropoff='9 Elm Ct, Pyrnel'))
+    write(_rj, [offer(0, int(time.time() * 1000) - 6000 + k * 1000, id=i, pay=p, cost=1.5)
+                for k, (i, p) in enumerate((('ro-1', 12.40), ('ro-2', 14.90), ('ro-3', 7.80)))],
+          mode='a')
+    _rtoday = get(_rb2, '/api/today?since=%d' % (int(time.time() * 1000) - 3600000))
+    eq('[re-offer] carrying two off: the re-offer\'s replaced row is tagged, a different card\'s '
+       'is not, and the shift line counts two jobs, the re-offered one at its last pay',
+       ([(r.get('id'), r.get('by'), r.get('reoffer'), r.get('for')) for r in _rows(_rj, 'drop')],
+        _rtoday.get('took'), round(_rtoday.get('earned') or 0, 2)),
+       ([('ro-1', 'replaced', True, 'ro-2'), ('ro-2', 'replaced', None, None)], 2,
+        round(14.90 + 7.80 - 3.0, 2)))
 finally:
     stop(_rp)
 

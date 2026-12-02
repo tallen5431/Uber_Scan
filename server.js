@@ -2637,7 +2637,10 @@ function placeTook(took, marked, inCar, now) {
 }
 
 function placeTookIn(took, marked, inCar, now) {
-  var out = { replaced: [], added: false, putDownPay: null };
+  // `reoffer`: the order put down because this card is ITS card offered again
+  // (Assemble.reOffer), else null. Its drop row says so (markRoute), so the
+  // fold can tell one job paid once from two jobs (supersededBy).
+  var out = { replaced: [], added: false, putDownPay: null, reoffer: null };
   var same = inCar.filter(function (o) { return o.id === took.id; })[0] || null;
   var base = null;
   if (isAddOnCard(marked)) {
@@ -2681,6 +2684,15 @@ function placeTookIn(took, marked, inCar, now) {
     if (before.length) {
       out.replaced = before;
       shadows = before.slice();
+      // The hold is the same either way; only the drop row is told. With
+      // carrying two off a replaced trip is ordinarily one that finished
+      // without a Drop, and both are counted, rightly. The re-offer rule is
+      // strict (both ends read and the same, the same miles and minutes, a
+      // new pay, inside HELD_CARD_MS of the Took), so a match here is the
+      // same job sent again, not a second job.
+      out.reoffer = before.filter(function (o) {
+        return Assemble.reOffer(o, marked, now, HELD_CARD_MS);
+      })[0] || null;
     }
     placed(inCar.filter(function (o) { return before.indexOf(o) === -1; }).concat([took]));
     return out;
@@ -2690,6 +2702,7 @@ function placeTookIn(took, marked, inCar, now) {
   })[0];
   if (again) {
     out.replaced = [again];
+    out.reoffer = again;
     placed(inCar.map(function (o) { return o === again ? took : o; }));
     return out;
   }
@@ -9802,9 +9815,11 @@ function inWindow(r, floor) {
   return at >= floor || at < CLOCK_BELIEVABLE_AFTER;
 }
 
-// A kind row the fold reads, for this floor: see above.
+// A kind row the fold reads, for this floor: see above. A re-offer's drop
+// row (supersededBy) at any age, as a mark is: it names a card, not a moment.
 function foldReads(r, floor) {
   if (r.kind === 'mark' || r.kind === 'rule') return true;
+  if (r.kind === 'drop' && r.reoffer === true) return true;
   return (r.kind === 'seen' || r.kind === 'pair') && (r.at || 0) >= floor;
 }
 
@@ -10208,6 +10223,7 @@ function latestPerOfferUncached(rows) {
   // and a clock — and folding it into either card would lose the other.
   var pairs = [];
   var readings = Object.create(null);
+  var superseded = Object.create(null);
 
   rows.forEach(function (r) {
     if (!r || typeof r !== 'object') return;
@@ -10305,6 +10321,18 @@ function latestPerOfferUncached(rows) {
     // pairing saying "passed" for as long as the process ran — measured
     // through this server: pass, withdraw, and the pair still read false.
     if (r.kind === 'pair') { pairs.push(Object.assign({}, r)); return; }
+    // An order put down because its card was offered again and taken again
+    // (markRoute's replaced drop row, `reoffer`): the card that took its
+    // place, written onto the first card below as `supersededBy`. Both stay
+    // taken, as the driver marked them; a count of what was taken counts
+    // the newest card of the chain only (shiftSummary).
+    if (r.kind === 'drop') {
+      if (r.reoffer === true && r.by === 'replaced' && typeof r.id === 'string'
+          && typeof r['for'] === 'string' && r['for'] && r['for'] !== r.id) {
+        superseded[r.id] = r['for'];
+      }
+      return;
+    }
     if (r.kind) return;                       // something newer than this reader
     // Copies, because `hidden` and `accepted` are written onto these below
     // and the rows readJournal hands over now live across requests.
@@ -10363,6 +10391,7 @@ function latestPerOfferUncached(rows) {
       }
     });
     if (winner) o.hidden = winner.hidden;
+    if (o.id && superseded[o.id]) o.supersededBy = superseded[o.id];
     var mark = o.id && marks[o.id];
     if (mark) {
       // Three answers, and the page needs all three kept apart: `true` taken,
@@ -11101,6 +11130,16 @@ function shiftSummary(rows, since) {
   });
   var rates = counted.map(function (o) { return o.perHour; })
     .sort(function (a, b) { return a - b; });
+  // What was taken: each job once. A card offered again at a new pay and
+  // ticked again is one job (the fold's supersededBy, off the replaced drop
+  // row); only the newest card of the chain is counted, and only while that
+  // card is itself still taken, so a ✓ withdrawn from the second card leaves
+  // the first counted. Its pay is the pay the job was finally taken at.
+  var takenIds = {};
+  counted.forEach(function (o) { if (o.accepted === true) takenIds[o.id] = true; });
+  var taken = counted.filter(function (o) {
+    return o.accepted && !(o.supersededBy && takenIds[o.supersededBy]);
+  });
   return {
     // Offers, not readings. latestPerOffer folds the four-to-fourteen readings
     // one card produces down to the one row that card became — counting rows
@@ -11113,19 +11152,19 @@ function shiftSummary(rows, since) {
     // Counted FIRST, then accepted — the same order journal.html uses. Taking
     // it off the raw window instead would put a bigger number on the driving
     // screen than the offers page shows for the same day.
-    took: counted.filter(function (o) { return o.accepted; }).length,
+    took: taken.length,
     // ...and what those were worth, net, off the SAME rows the count comes
     // from. journal.html's netTotal, line for line: pay less the running cost
     // the row itself recorded, and the cost carried separately so the panel
     // can say "after costs" only when something was actually taken off. The
     // driving screen said "took 3" all shift and never what the three were
     // worth, which is the one number a driver wants at nine at night.
-    earned: counted.filter(function (o) { return o.accepted; })
+    earned: taken
       .reduce(function (t, o) {
         var c = (typeof o.cost === 'number' && isFinite(o.cost)) ? o.cost : 0;
         return t + (o.pay || 0) - c;
       }, 0),
-    earnedCost: counted.filter(function (o) { return o.accepted; })
+    earnedCost: taken
       .reduce(function (t, o) {
         return t + ((typeof o.cost === 'number' && isFinite(o.cost)) ? o.cost : 0);
       }, 0),
@@ -14595,6 +14634,9 @@ function markRoute(req, res) {
       // the pay of an order a Took past MAX_HELD put down (said).
       var addedHold = null;
       var putDownPay = null;
+      // ...and the order of those put down whose card this Took's card is,
+      // offered again (placeTook's `reoffer`), and the id it was taken under.
+      var reofferHold = null, reofferFor = null;
       var carriedAtTook = 0;
       var joinedAtTook = false;
       if (marked) {
@@ -14762,6 +14804,8 @@ function markRoute(req, res) {
           var placed = placeTook(took, marked, inCar, tookAt);
           replacedHold = placed.replaced;
           putDownPay = placed.putDownPay;
+          reofferHold = placed.reoffer;
+          reofferFor = took.id;
           if (placed.added) addedHold = took;
           // ...and the assembler told: its pool of planner pages is retried
           // against this hold, where everything read before the Took is
@@ -14827,6 +14871,18 @@ function markRoute(req, res) {
                           by: 'replaced' };
           // ...with two in the car at the press, as putDown says it.
           if (carriedAtTook >= 2) dropRow.carried = carriedAtTook;
+          // ...and, when this Took's card is the order's own card sent again
+          // at a new pay, which card took its place. Nothing withdrew the
+          // first card's ✓, so the fold kept both taken and the driving
+          // screen's shift line added both payouts into `earned`: one $14.90
+          // delivery, re-sent from $12.40 and ticked twice, read took 2 and
+          // $27.30. The row now says it was a re-offer (the fold's
+          // supersededBy), and no mark is ever written for the first card:
+          // the driver's ✓ stands as they made it.
+          if (r === reofferHold && reofferFor) {
+            dropRow.reoffer = true;
+            dropRow['for'] = reofferFor;
+          }
           return JSON.stringify(asAddOnRow(withOutcome(dropRow, r), r)) + '\n'
             // ...and its record (orderRow), ended by this Took.
             + orderLine(orderRow(r, 'replaced', dropNow, { carried: carriedAtTook }));
