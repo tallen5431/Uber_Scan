@@ -24,6 +24,9 @@
      edition's (CHECK THE PHONE and its reasons, raw $/hr, $/mi): one copy,
      both pages ask. See card-words.js. -->
 <script src="card-words.js"></script>
+<!-- ...and which build this page came from, so an update reloads it when
+     nothing is on it (build-watch.js, one copy with lite's card). -->
+<script src="build-watch.js"></script>
 <style>
   /* Read at arm's length, in a car, at a glance. Nothing subtle here. */
   #app { justify-content: center; }
@@ -2359,7 +2362,20 @@
     if (toOffers) toOffers.parentNode.insertBefore(toShift, toOffers.nextSibling);
   }
 
+  /* Every press goes through ask() (a POST), and how many are still out is
+   * one of the things the build reload waits for (buildIdle): a page loaded
+   * again with a Drop or a Took half sent would draw its answer nowhere. */
+  var pressesOut = 0;
   function ask(url, opts) {
+    if (!opts || String(opts.method || 'GET').toUpperCase() === 'GET') return askNow(url, opts);
+    pressesOut += 1;
+    var p = askNow(url, opts);
+    var done = function () { pressesOut = Math.max(0, pressesOut - 1); };
+    p.then(done, done);
+    return p;
+  }
+
+  function askNow(url, opts) {
     opts = opts || {};
     if (ROUTE_VIEW && String(opts.method || 'GET').toUpperCase() !== 'GET') {
       return Promise.reject(new Error('the route view writes nothing'));
@@ -6282,6 +6298,10 @@
       bits.push(replacedPay !== null ? 'put down ' + money(replacedPay, 2)
                                      : 'previous order put down');
     }
+    // ...and a newer build on the server than this page (buildReload), last:
+    // it waits for the next stop, as everything on this row does.
+    var nb = builds && builds.note();
+    if (nb) bits.push(nb);
     return bits;
   }
 
@@ -6517,6 +6537,9 @@
   function reseedRecord() {
     var seq = recordSeq;
     fetch('/api/status').then(function (r) { return r.json(); }).then(function (s) {
+      // The build first: a restart is a reconnect, and this is where it is
+      // told (buildReload), whatever the record says.
+      buildSeen(s);
       if (seq !== recordSeq || !s || !s.offer || !s.offer.id) return;
       var newCard = !onRecord || onRecord.id !== s.offer.id;
       if (newCard) {
@@ -6907,6 +6930,8 @@
   // has no real-time clock and subtracting its idea of now from this browser's
   // is exactly the arithmetic the message handler below already refuses to do.
   fetch('/api/status').then(function (r) { return r.json(); }).then(function (s) {
+    // The build this page came from (buildReload).
+    buildSeen(s);
     if (s.last) {
       last = s.last;
       readAt = Date.now() - age(s.lastAgeMs);
@@ -11002,6 +11027,58 @@
   }
 
   connect();
+  /* ---------- a new build on the server -------------------------------------
+   *
+   * After tools/autoupdate.sh pulls and restarts the server, this page went on
+   * running the old live.html, map-view.js and card-words.js against the new
+   * server until somebody reloaded it by hand, which a panel with no keyboard
+   * never gets (the codebase review, Dec 2026). /api/status carries the
+   * server's build (server.js BUILD_ID), asked at load and again whenever
+   * the stream comes back (reseedRecord), which a restart always makes it do;
+   * build-watch.js keeps the first one as this page's own and says when a
+   * newer one may load — once per build, never a loop.
+   *
+   * WHEN: only with nothing on the page and nothing under way, asked on the
+   * tick this page already runs, so a build that lands mid-shift waits for a
+   * quiet moment rather than taking one. Not idle while: the stream is down
+   * (a reload then would open on a server that is not answering); an offer
+   * is up, or one was read in the last BUILD_QUIET_MS (a card the driver is
+   * still deciding on, and the reading flickering between frames); the car
+   * is being driven (gps.py's `driving`, drivingNow); an order is in the car
+   * or a chooser open; a press is out (pressesOut); the screen was touched
+   * in the last BUILD_QUIET_MS; a box is being drawn, a sheet is open, or a
+   * box has the keyboard. autoupdate.sh itself never restarts during a shift
+   * (its judge), so normally this is the minute after it, with the car
+   * parked; the rule here is for a restart that came some other way.
+   *
+   * Thirty seconds, chosen rather than measured: longer than an offer card
+   * stays on the phone, short enough that a panel parked after an update is
+   * on the new code before anybody looks at it. Until it reloads, and after
+   * it gave up, the status row says "new version — reload" (healthNote). */
+  var BUILD_QUIET_MS = 30000;
+  var builds = window.BuildWatch
+    ? window.BuildWatch.watch((function () { try { return window.sessionStorage; } catch (e) { return null; } }()))
+    : null;
+  var touchedAt = 0;
+  ['pointerdown', 'keydown'].forEach(function (k) {
+    document.addEventListener(k, function () { touchedAt = Date.now(); }, true);
+  });
+  function buildSeen(s) { if (builds && s) builds.seen(s.build); }
+  function buildIdle() {
+    var now = Date.now();
+    if (!socketUp || offerUp() || now - cardReadAt < BUILD_QUIET_MS) return false;
+    if (drivingNow() || holdingNow || choosing || pressesOut > 0) return false;
+    if (now - touchedAt < BUILD_QUIET_MS) return false;
+    if (document.querySelector('.drawing, [aria-expanded="true"]')) return false;
+    var f = document.activeElement;
+    return !(f && /^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName));
+  }
+  function buildReload() {
+    // `due` is asked only when behind, and writes the try down before it
+    // says yes; the idle test is the cheap half, asked only then.
+    if (builds && builds.behind() && builds.due(buildIdle())) location.reload();
+  }
+
   // Each step of the tick on its own, so one that throws costs that step and
   // not the rest. They were one function, and a throw in the first of them
   // took every one after it down for that second and every second after:
@@ -11042,6 +11119,8 @@
     step(function () {
       if (!document.hidden && Date.now() - shiftAt >= SHIFT_EVERY_MS) loadShift();
     });
+    // ...and a newer build on the server, loaded once the page is idle.
+    step(buildReload);
   }, 1000);
   loadShift();
 

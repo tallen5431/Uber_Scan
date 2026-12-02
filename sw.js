@@ -24,7 +24,7 @@
  * install would not have put it back: a phone with no signal would have lost
  * the scanner entirely, in the name of shipping a scanner fix.
  */
-var SHELL = 'uberscan-shell-v56';   // v56: a lite rig's shut pages left out (shellList)
+var SHELL = 'uberscan-shell-v57';   // v57: build-watch.js, both panels' reload on a new build
 
 /* Bumped only when the vendored engine itself changes, which is rare and
  * deliberate. Held apart from the shell so that shipping app code never costs
@@ -56,6 +56,11 @@ var ASSETS = [
   // that came up from the shell with no signal would show no raw $/hr or
   // $/mi at all.
   'card-words.js',
+  // ...and the build watch both panels load (build-watch.js): which build
+  // the page came from, and when it may load the new one. A panel up from
+  // the shell without it reloads nothing, and says nothing, which is the
+  // old behaviour rather than a broken page; listed so it is never that.
+  'build-watch.js',
   // ...and the page that file was split out of. It was the only .html this
   // server serves that was not in the shell, and the navigate fallback below
   // used to answer for it with index.html — so offline, "Map check" opened the
