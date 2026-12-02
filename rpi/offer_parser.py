@@ -1352,6 +1352,17 @@ def find_pay(text, where=None, printed=None, figures=None, labelled=None,
     for m in PAY_SPLIT.finditer(text):
         if in_chip(m):
             continue
+        # ...nor a join whose first half is a chip's own figure. in_chip asks
+        # for the WHOLE match inside a chip, and a join runs past the chip
+        # into the headline: "Peak Pay +$1 12.50 Guaranteed" matched PAY_PART
+        # on "Peak Pay +$1", and the split took that $1 and the $12.50 after
+        # it for $112.50, green at $110/hr over an hour (invented, both
+        # ports). A figure that is part of the pay is never half of the pay.
+        # A lone `$1` with no chip around it ("$1 11.47 Guaranteed") is still
+        # joined: a headline genuinely cut there reads the same, and refusing
+        # every join over $100 would undercount that card instead.
+        if any(start <= m.start(1) < end for start, end in chips):
+            continue
         # Both halves, because joining two guessed halves is the same two
         # guesses stacked with an extra step in between.
         if not (HAS_DIGIT.search(m.group(1)) and HAS_DIGIT.search(m.group(2))):

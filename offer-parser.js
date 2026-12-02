@@ -407,6 +407,15 @@
           inChip = true;
           break;
         }
+        // ...nor a join whose first half is a chip's own figure: "Peak Pay
+        // +$1 12.50 Guaranteed" joined the chip's $1 to the headline for
+        // $112.50. A lone `$1` with no chip ("$1 11.47") is still joined.
+        // See the Python twin.
+        if (all[i].split && chips[c].index <= all[i].first
+            && all[i].first < chips[c].index + chips[c].match.length) {
+          inChip = true;
+          break;
+        }
       }
       if (inChip) continue;
       // ...and a figure that is really a duration or a distance is not a
@@ -769,8 +778,11 @@
       // Both halves kept beside the joined value: the real-digit rule has to
       // see them separately, or "$1 O.SO" passes on the strength of the 1 and
       // joins a confirmed digit to a guessed one.
+      // `first` is where the first half starts: m[0] opens with the `$` and
+      // spaces, and the half starts with a digit or its stand-in.
       out.push({ value: m[1].trim() + m[2].trim(), index: m.index, match: m[0],
-                 halves: [m[1].trim(), m[2].trim()], split: true });
+                 halves: [m[1].trim(), m[2].trim()], split: true,
+                 first: m.index + m[0].indexOf(m[1]) });
       if (m.index === re.lastIndex) re.lastIndex++;
     }
     return out;

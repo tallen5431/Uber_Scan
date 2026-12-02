@@ -3019,6 +3019,25 @@
     "miles": 9,
     "milesUncertain": false
    }
+  },
+  {
+   "name": "a chip's +$1 is never the first half of a cut headline",
+   "_why": "Invented. PAY_PART takes `Peak Pay +$1` as a part of the pay, but in_chip asked for the whole PAY_SPLIT match inside a chip, and the join ran past it into the headline: $1 and 12.50 made $112.50, `go` at $110.16/hr over an hour. A join whose first half starts inside a chip is refused. The headline lost its own `$`, so the card has no payout and the panel says to check the pay.",
+   "text": "Peak Pay +$1 12.50 Guaranteed (incl. tips) 3 stops (7.8 mi) · 60 min",
+   "expect": {
+    "pay": null,
+    "minutes": 60,
+    "miles": 7.8
+   }
+  },
+  {
+   "name": "...while a headline cut after its first digit, with no chip, is still put back together",
+   "_why": "Invented. `$1 11.47` is what a $111.47 headline cut by the reader looks like, and also what a stray `$1` glyph one space before an $11.47 headline whose `$` was lost looks like. Nothing on the card tells them apart, so the join stands (a rule refusing every second half over $10 would undercount the real card); this pins that the chip rule above did not reach it.",
+   "text": "$1 11.47 Guaranteed (incl. tip) 45 min (12.0 mi) total",
+   "expect": {
+    "pay": 111.47,
+    "minutes": 45
+   }
   }
  ],
  "rate": [
