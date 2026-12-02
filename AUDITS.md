@@ -22,7 +22,7 @@ reasoning lives there too and this file only points at it.
 ## Settled — do not re-propose
 
 
-**With two orders in the car the pair line weighed an offer against the first alone, and the detour measured the first's run alone (Stage 6).** `Advice.stackMany(held[], offer)` replaces `stack()`, now `stackMany([a])`, held identical to `stack()` as at bf6c403 over 527,472 corpus pairs and over the 12 Oct shift's 1,179 pair rows replayed. With two held: each order's net pro-rated by its own minutes left; the range from the larger of the longest order's minutes left and the offer's to the sum of all; `alone` over the longest single order; an Uber add-on's share is its card's extension; `ends` 'elsewhere' if any held end is; no minutes from distance. The panel says "with ① + ②" whole where "vs ① only" was (cut to "with ①" at 800x480 when it rode the words that give way). Pair rows gain `stack.over`. Detour: car → unvisited pickups → both ends, in the Trip Planner's order when one planner places both (`planAt`); otherwise both orderings, a figure only where they give one answer by the street-stretch rule, else "order of stops unknown — no figure". 33 mutations, each killed by name. Open: an Uber add-on against one held order is still drawn as an ordinary offer (6,780 of 527,472 corpus pairs would change); a two-order pair row's leftMinutes is the longest order's.
+**With two orders in the car the pair line weighed an offer against the first alone, and the detour measured the first's run alone (Stage 6).** `Advice.stackMany(held[], offer)` replaces `stack()`, now `stackMany([a])`, held identical to `stack()` as at bf6c403 over 527,472 corpus pairs and over the 12 Oct shift's 1,179 pair rows replayed. With two held: each order's net pro-rated by its own minutes left; the range from the larger of the longest order's minutes left and the offer's to the sum of all; `alone` over the longest single order; an Uber add-on's share is its card's extension; `ends` 'elsewhere' if any held end is; no minutes from distance. The panel says "with ① + ②" whole where "vs ① only" was (cut to "with ①" at 800x480 when it rode the words that give way). Pair rows gain `stack.over`. Detour: car → unvisited pickups → both ends, in the Trip Planner's order when one planner places both (`planAt`); otherwise both orderings, a figure only where they give one answer by the street-stretch rule, else "order of stops unknown — no figure". 33 mutations, each killed by name. Open: a two-order pair row's leftMinutes is the longest order's. (An Uber add-on against one held order, once open here, now takes its card's extension too: AUDITS-DONE, 2 Dec.)
 
 ### The clock
 
@@ -572,23 +572,16 @@ store line and the destination line as one place when no bracket or town
 splits them. Not changed there: the split is shared with the dropoff and the
 corpus, and is not a small change. Tests: tools/test_shift_report.py `[waits]`.
 
-**Slow reads at no heat are OCR on a black frame (29 Oct, 30 Oct 2026).**
-20:04-20:25 and 21:32-21:37: the `seen` rows show 3-7 reads per two minutes
-at a median 15.9-25.0 s (1.5-2.6 s either side), cpuC 67-74, no throttle bit,
-saw 1 kept 0, and the camera's `up` rows flip dark (bright 1-7) and seeing
-through both windows. The seven frames kept as unparsed scans in them
-(ep37-ep40, ep46-ep48) read mean 1.0-2.5 and max 7-9 of 255 (ep40: 12.8/46),
-against 71-190 mean for every other unparsed frame that day, and their OCR
-texts are 1.2-2.3 KB of noise words against 50-230 bytes elsewhere: the
-phone's screen was off or black, the timer reads (verify, resample, screen_auto
-with an order held) went out anyway, and tesseract spent 15-25 s each making
-words of sensor noise. The car was driving in both windows (67 % and 92 % of
-fixes moving, as in the windows either side), and nothing was queued: the
-reader takes one read at a time (queue of 1) and reads per window fell, not
-rose. Not fixed: a floor on the frame's brightest pixels before OCR (a black
-screen's max is under 10, a dark-mode card's text is far over) is the shape,
-but where to put it against exposure.LIT_ENOUGH's own record of a lit card
-reading 4-6 needs a dark-mode card frame measured, and it touches the loop.
+**What is left of the black-frame reads is a cloth over the lens (moved
+2 Dec 2026).** The 29 Oct slow reads, tesseract spending 15-25 s on a phone
+screen that was off, are done: `DARK_SKIP_BELOW` in rpi/pipeline.py, measured
+and recorded in AUDITS-DONE ("A black screen cost 16-25 s a read in
+tesseract"). Still open from that entry: a cloth over the lens (75 of the
+18 Oct entry's 100 kept pictures) reads 9-70 at the crop's 99.5th percentile
+and is still handed to tesseract. The floor cannot be raised to take it
+without taking the dimmest real cards too (one on file at 23, testcards'
+dimmed card still read at 13-14), so whatever takes it is not a brightness
+floor.
 
 **Targets: what to aim for, described — on the offers page and the places
 report (30 Oct 2026).** The owner, verbatim: *"It would be helpful to know in

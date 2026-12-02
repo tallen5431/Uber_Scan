@@ -971,7 +971,9 @@
   /* The pair line with ONE order in the car: stackMany with a list of one,
    * which is the function this was until two orders could be carried and
    * gives every field it gave, to the byte (tests/advice.test.js holds it
-   * against this function as it stood, over every pair the corpus makes). */
+   * against this function as it stood, over every pair the corpus makes) —
+   * save the one thing that was wrong in it: an Uber add-on's shortest time
+   * (see stackMany's `add-on`). */
   function stack(active, offer, settings, now) {
     return stackMany(active ? [active] : [], offer, settings, now);
   }
@@ -993,7 +995,7 @@
   /* Every order in the car at once, first-taken first, and the offer against
    * all of them. Stage 6 of the multi-order design: with one order this is
    * stack() above, field for field; what follows is what changes with two,
-   * and only with two.
+   * and only with two — but for `add-on`, which was wrong with one as well.
    *
    *   money   each order's net, pro-rated by the share of ITS OWN minutes
    *           still left, as the one order always was, and summed.
@@ -1010,9 +1012,20 @@
    *           the two orders' own sharing on the offer's side of the claim.
    *   add-on  an Uber add-on (addOnCard) adds exactly its stated minutes, so
    *           the shortest time is the longest order's plus that and not the
-   *           larger of the two. With ONE order it is left as stack() always
-   *           drew it — an add-on's range there was never worked out apart
-   *           and changing it is not this stage's to do; see AUDITS.md, Open.
+   *           larger of the two — with one order in the car as with two. With
+   *           one, that makes the shortest time the longest, and `best` the
+   *           same figure as `worst`: the card says how much longer the trip
+   *           gets, so there is no sharing left to hope for. stack() drew it
+   *           as an ordinary offer that might ride along inside the held one,
+   *           and the optimistic end it drew can never happen: held order 30
+   *           min left, "+$8.00, +10 min" read as best over 30 min where the
+   *           truth is the same money over 40, a third too high on the line
+   *           the add-on is decided on. 20,636 of the 1,001,232 corpus pairs
+   *           tests/advice.test.js replays moved (2 Dec 2026), every one an
+   *           add-on, every one in `minMinutes` and `best`; 7,699 of them in
+   *           `state` too, a CLOSE CALL that only the unreachable best end
+   *           had earned, now a pass. `state` is the pair row's record, not
+   *           a colour on the panel (live.html, NO VERDICT COLOUR).
    *   ends    'elsewhere' when any order in the car ends elsewhere than the
    *           offer; a same-* answer only when every order gives the SAME
    *           one; anything else is null — "near one of them" is not near.
@@ -1124,7 +1137,7 @@
 
     var two = list.length > 1;
     var maxMinutes = sumLeft + minB;                     // nothing shared
-    var minMinutes = (two && addOnCard(offer))
+    var minMinutes = addOnCard(offer)
       ? longest + minB                                   // the card's own extension
       : Math.max(longest, minB);                         // the new one rides along
     var worst = money / (maxMinutes / 60);
