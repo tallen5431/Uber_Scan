@@ -695,6 +695,79 @@ for _n, _rows in (('one.jsonl', [_crow(0, _cnow)]), ('none.jsonl', [])):
        findings(run(JOURNAL=_clock_journal(_n, _rows)).stdout)
        .get("the journal's stamps run forwards"), True)
 
+# --- how much of the recent journal carries a usable fix ----------------------
+#
+# The places report and When & where are worth the share of offer rows with
+# `gpsOk` true, and nothing said when it fell: a GPS app that died mid-week was
+# found weeks later in a report. The doctor now counts it, split by
+# gps.usable()'s own refusals, over the seven days up to the newest offer.
+_FIX = 'share of offers with a usable fix'
+
+
+def _grow(i, at, ok, why=None):
+    row = _crow(i, at)
+    if ok is not None:
+        row.update(lat=40.1, lon=-75.2, gpsOk=ok, gpsWhy=why)
+    return row
+
+
+_gps = _clock_journal(
+    'gps.jsonl',
+    # Ten from a fortnight ago with no position: outside the week, left out.
+    [_grow(i, _cnow - 14 * 86400000 + i * 60000, None) for i in range(10)]
+    + [_grow(100 + i, _cnow - 3 * 86400000 + i * 60000, True) for i in range(16)]
+    + [_grow(200, _cnow - 2 * 86400000, False, 'rough'),
+       _grow(201, _cnow - 2 * 86400000 + 60000, False, 'rough'),
+       _grow(202, _cnow - 86400000, False, 'frozen'),
+       _grow(203, _cnow - 3600000, None),
+       # ...and rows that carry no fix of the rig's, which are not counted.
+       dict(_grow(204, _cnow - 1800000, None), typed=True),
+       dict(_grow(205, _cnow - 1700000, None), browser=True),
+       {'v': 1, 'kind': 'mark', 'at': _cnow - 1600000, 'id': 'c100',
+        'accepted': True},
+       _uprow('5e1f0a2b3c4d', 1, _cnow - 1500000, 'gps', 'ok')])
+_gp = run(JOURNAL=_gps)
+_gpline = [l for l in _gp.stdout.splitlines() if _FIX in l]
+ok_('the report says how much of the last week carries a usable fix (%r)' % _gpline[:1],
+    _FIX in findings(_gp.stdout))
+ok_('...counting the scanner\'s offers in the week only, split by refusal',
+    any('20 offers, 80% with a usable fix (refused: 10% rough, 5% frozen; '
+        '5% with no position)' in l for l in _gpline))
+eq('...as figures, not a verdict: a rig with no GPS still reads every card',
+   findings(_gp.stdout).get(_FIX), True)
+eq('...and it adds nothing to the blocking count',
+   blocking_count(_gp.stdout), blocking_count(run(JOURNAL=_clean).stdout))
+_nogps = run(JOURNAL=_clock_journal('nogps.jsonl', [_crow(i, _cnow + i * 20000)
+                                                    for i in range(4)]))
+ok_('a week of offers with no GPS at all says so, rather than a refusal',
+    any(_FIX in l and '4 offers, 0% with a usable fix (100% with no position)' in l
+        for l in _nogps.stdout.splitlines()))
+ok_('an empty journal still prints the line',
+    any(_FIX in l and 'no offers' in l for l in
+        run(JOURNAL=_clock_journal('none2.jsonl', [])).stdout.splitlines()))
+# The whole live file was parsed twice, once for the torn-line count and again
+# for the stamps. It is read once now, and every question asks the same rows.
+_counter = os.path.join(_clock_dir, 'counted.py')
+with open(_counter, 'w') as _fh:
+    _fh.write(
+        'import sys, io, contextlib\n'
+        'sys.path.insert(0, %r)\n'
+        'import journal as JR\n'
+        'calls = []\n'
+        '_orig = JR.Journal.rows\n'
+        'def rows(self, *a, **k):\n'
+        '    calls.append(1)\n'
+        '    return _orig(self, *a, **k)\n'
+        'JR.Journal.rows = rows\n'
+        'import doctor\n'
+        'with contextlib.redirect_stdout(io.StringIO()):\n'
+        '    doctor.main()\n'
+        'print("rows() read %%d time(s)" %% len(calls))\n' % HERE)
+_cnt = subprocess.run([sys.executable, _counter], capture_output=True, text=True,
+                      timeout=300, env=dict(os.environ, JOURNAL=_gps))
+eq('the journal is parsed once for every check that reads it',
+   _cnt.stdout.strip().splitlines()[-1:], ['rows() read 1 time(s)'])
+
 # --- whether the camera can see, by the rig's own last word -------------------
 #
 # The owner's rig read once in 9.4 days, beating all the while, and nothing on

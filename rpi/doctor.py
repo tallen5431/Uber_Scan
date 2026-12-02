@@ -239,7 +239,11 @@ def main():
         import journal as JR
         journal_path = os.environ.get('JOURNAL') or JR.DEFAULT_PATH
         log = JR.Journal(journal_path)
-        kept = len(log.rows())
+        # Read once, for every question below. It was read twice, here and
+        # again for the stamps, and rows() parses the whole live file each
+        # time: on a Pi Zero 2 W that is the slow part of this script.
+        rows = log.rows()
+        kept = len(rows)
         if log.unreadable:
             # Nothing may be concluded from a count of zero here. This branch
             # exists because the count IS zero and the two previous readers of
@@ -303,7 +307,6 @@ def main():
         # holds newer rows appends older ones after them, legitimately.
         if not log.unreadable:
             import sync as _SY
-            rows = log.rows()
             peak, back, worst = 0, 0, 0.0
             for r in rows:
                 at = r.get('at') if isinstance(r, dict) else None
@@ -362,6 +365,72 @@ def main():
                   'identifiable: everything stamped later than the row that '
                   'follows it. Give the Pi a network before a shift and let NTP '
                   'land before scanning starts.' % worst)
+
+            # ...and how many of the recent offers carry a position anything
+            # may be drawn or compared from.
+            #
+            # The places report, When & where, Offers around you and every
+            # GPS-timed figure are worth exactly the share of offer rows with
+            # `gpsOk` true, and nothing says when that share falls: a GPS app
+            # that dies mid-week, a receiver that freezes, a backoff that
+            # never came back (gps-backoff-never-resets). The panel shows the
+            # live fix, which nobody reviews afterwards; the hole was found
+            # weeks later, in a report, when the next shift's could still
+            # have been kept. This is the count, split by gps.usable()'s own
+            # one-word refusals, so a week gone rough reads differently from
+            # a week with no position at all.
+            #
+            # The scanner's offers only — kindless, not typed, not from a
+            # browser, which carry no fix of the rig's — over the seven days
+            # up to the NEWEST of them rather than up to now: on a clock not
+            # yet set, or a rig parked for a fortnight, "the last week" from
+            # now is empty and says nothing. A row with no answer at all is
+            # "no position": no --gps, no reply, or `keepPlaces` off, which
+            # is a choice and cannot be told from the rest here. So the line
+            # gives figures, not a verdict, and its name claims nothing; not
+            # blocking either way, as a rig with no GPS still reads every card.
+            try:
+                offers = [r for r in rows
+                          if isinstance(r, dict) and not r.get('kind')
+                          and r.get('typed') is not True
+                          and r.get('browser') is not True
+                          and isinstance(r.get('at'), (int, float))
+                          and not isinstance(r.get('at'), bool)
+                          and r['at'] >= _SY.CLOCK_BELIEVABLE_AFTER]
+                if not offers:
+                    check('share of offers with a usable fix', True,
+                          'no offers on a set clock in this journal yet')
+                else:
+                    newest = max(r['at'] for r in offers)
+                    week = [r for r in offers if r['at'] >= newest - 7 * 86400000]
+                    usable, refused, none = 0, {}, 0
+                    for r in week:
+                        if r.get('gpsOk') is True:
+                            usable += 1
+                        elif r.get('gpsOk') is False:
+                            why = r.get('gpsWhy') or 'unjudged'
+                            refused[why] = refused.get(why, 0) + 1
+                        else:
+                            none += 1
+                    n = len(week)
+
+                    def pct(k):
+                        return '%d%%' % round(100.0 * k / n)
+                    parts = ['%s %s' % (pct(k), why) for why, k in
+                             sorted(refused.items(), key=lambda kv: (-kv[1], kv[0]))]
+                    tail = []
+                    if parts:
+                        tail.append('refused: ' + ', '.join(parts))
+                    if none:
+                        tail.append('%s with no position' % pct(none))
+                    check('share of offers with a usable fix', True,
+                          'the 7 days to the newest offer: {:,} offer{}, {} with '
+                          'a usable fix{}'.format(
+                              n, '' if n == 1 else 's', pct(usable),
+                              ' (%s)' % '; '.join(tail) if tail else ''))
+            except Exception as e:                            # noqa: BLE001
+                check('share of offers with a usable fix', False,
+                      'could not be counted (%s: %s)' % (type(e).__name__, e))
 
             # ...and whether the camera can see, by the rig's own last word.
             #
@@ -679,12 +748,13 @@ def main():
     # Focus by hand still works, so a missing AF algorithm is not blocking.
     # Slower is not broken. A rig spawning a tesseract per read still reads
     # every card correctly, and one with no RAM disk still scans — both are
-    # worth knowing and neither is a reason to refuse to start.
+    # worth knowing and neither is a reason to refuse to start. Nor is a
+    # count of fixes: a rig with no GPS reads every card.
     blocking = [r for r in failed
                 if 'espeak' not in r[0] and 'calibration' not in r[0] and 'focus' not in r[0]
                 and 'autofocus' not in r[0] and 'reading engine' not in r[0]
                 and 'scratch space' not in r[0] and 'backed up' not in r[0]
-                and 'can see' not in r[0]]
+                and 'can see' not in r[0] and 'usable fix' not in r[0]]
 
     print()
     # The next step is the autopilot, which aims, calibrates and scans on its
