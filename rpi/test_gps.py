@@ -1060,6 +1060,86 @@ for _rule in (20.0, 5.0):
 eq('...and is never more than the fix\'s freshFor, so the page needs no other '
    'clock (25 s at every quarter second, under a 20 s and a 5 s rule)', _over, [])
 
+# The reconnect backoff, read off the waits themselves. A session that read
+# fixes and then lost the phone raises exactly as one that never connected —
+# a session returns only on stop() — and the reset sat on the return, so it
+# never ran: a stand-in socket handing one TPV a session and then closing
+# waited 2, 4, 8, 15, 30 s, every session with a fix in it. Five drops in a
+# shift and every later one cost half a minute with no fix, where an offer is
+# as likely to land as anywhere. Driven with a stand-in socket and a stop
+# Event that writes the wait down instead of spending it, so the climb to 30
+# costs nothing.
+
+class _Waits(threading.Event):
+    """The reader's stop flag, keeping each backoff instead of sleeping it."""
+
+    def __init__(self, upto):
+        super().__init__()
+        self.upto = upto
+        self.seen = []
+
+    def wait(self, timeout=None):
+        self.seen.append(timeout)
+        if len(self.seen) >= self.upto:
+            self.set()
+        return self.is_set()
+
+
+class _OneSession(object):
+    """A socket that says its lines, in order, and then closes."""
+
+    def __init__(self, lines):
+        self.chunks = [(l + '\r\n').encode() for l in lines]
+
+    def settimeout(self, t):
+        pass
+
+    def sendall(self, data):
+        pass
+
+    def recv(self, n):
+        return self.chunks.pop(0) if self.chunks else b''
+
+    def close(self):
+        pass
+
+
+def backoffs(sessions, upto):
+    """The waits a Phone takes over `sessions`, a list of line lists or None
+    for a refused connect, repeating its last entry once it runs out."""
+    left = list(sessions)
+
+    def connect(h, p):
+        lines = left.pop(0) if len(left) > 1 else left[0]
+        if lines is None:
+            raise ConnectionRefusedError('nobody listening')
+        return _OneSession(lines)
+
+    it = G.Phone('127.0.0.1:9', connect=connect)
+    it._stop = _Waits(upto)
+    it.start()
+    thread = it._thread
+    thread.join(5.0)
+    alive = thread.is_alive()
+    it.stop()
+    return None if alive else it._stop.seen
+
+
+eq('a session that gave a fix and then closed is retried after BACKOFF[0], '
+   'every time, however many times the phone drops',
+   backoffs([[tpv(mode=3, eph=8.0)]], 6), [G.BACKOFF[0]] * 6)
+eq('...where a phone that is not there climbs from BACKOFF[0] to the ceiling '
+   'and stays',
+   backoffs([None], 8), [1.0, 2.0, 4.0, 8.0, 15.0, 30.0, 30.0, 30.0])
+eq('...as do sessions that connect and say nothing usable: a banner, a mode-1 '
+   'TPV, a satellite report',
+   backoffs([['{"class":"VERSION","release":"3.25"}', tpv(mode=1),
+              '{"class":"SKY","satellites":[]}']], 4), [1.0, 2.0, 4.0, 8.0])
+eq('...and a fix after a run of failures starts the climb over: two refused, '
+   'one with a fix, then refused again',
+   backoffs([None, None, [tpv(mode=3, eph=8.0)], None], 6),
+   [1.0, 2.0, 1.0, 2.0, 4.0, 8.0])
+
 # The wall clock leaping, as NTP makes it do at the start of every shift on a
 # Pi that booted in 1970. Every other check here hands Phone a clock; this one
 # leaves it the default, because the default is what the rig runs on and the
