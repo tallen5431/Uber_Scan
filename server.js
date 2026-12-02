@@ -5272,6 +5272,8 @@ function takenRuns(rows, floor, offers) {
   // The newest word on `accepted` per offer id, folded as latestPerOffer
   // folds it (by `at`, the later row winning a tie): taken only if a tick.
   var said = {};
+  // Offer ids whose order record names another order carried with it.
+  var withOthers = {};
   (rows || []).forEach(function (r) {
     if (r && r.kind === 'undo' && r.undoes === 'drop' && typeof r.id === 'string'
         && typeof r.dropAt === 'number') undone[JSON.stringify([r.id, r.dropAt])] = true;
@@ -5284,6 +5286,8 @@ function takenRuns(rows, floor, offers) {
         && (r.how === 'door' || r.how === 'area' || r.how === 'stop')) {
       finished[JSON.stringify([r.id, r.dropAt])] = r;
     }
+    if (r && r.kind === 'order' && typeof r.offer === 'string'
+        && Array.isArray(r['with']) && r['with'].length) withOthers[r.offer] = true;
   });
   var out = [];
   (rows || []).forEach(function (r) {
@@ -5308,7 +5312,29 @@ function takenRuns(rows, floor, offers) {
       run.endedAt = f.at;
       run.by = 'finished-' + f.how;
     }
+    if (r.reoffer === true) run.reoffer = true;
+    run.together = run.carried >= 2 || withOthers[r.id] === true;
     out.push(run);
+  });
+  // ...and BOTH orders of a pair are together, not only the one put down
+  // first. `carried` is how many were in the car at the moment of the drop
+  // (putDown), so of A taken, B taken ten minutes later, A put down, B put
+  // down, only A's row says 2. B is the order whose clock ran across A's
+  // delivery, and it read as driven alone: on four such pairs of 20-minute
+  // cards on 30-minute clocks, the four Bs still read 1.5x where the pairs
+  // were 1.0x. So, as tools/shift_report.py's _alongside reads it: an
+  // order is together when its Took-to-end overlaps another order's, or
+  // when its record names another carried with it (`with`, for a partner
+  // whose Took fell before the window). Not against an expiry (its end is
+  // the card's clock run out, a bound and not a measurement: _alongside's
+  // '?') nor a re-offer put down by its own card sent again (the same job,
+  // its end that Took).
+  var ends = out.filter(function (p) { return p.by !== 'expiry' && p.reoffer !== true; });
+  out.forEach(function (run) {
+    if (run.together) return;
+    run.together = ends.some(function (p) {
+      return p !== run && p.id !== run.id && run.tookAt < p.endedAt && p.tookAt < run.endedAt;
+    });
   });
   return out;
 }
@@ -5390,7 +5416,9 @@ function storeWaitsOut() {
  *                (`addons`): its card's minutes are only what it adds to the
  *                trip ("+8 min"), and its real time is the trip's. An order
  *                carried with another is left out too and counted beside
- *                (`together`, from its drop row's `carried`). Its clock was
+ *                (`together`: takenRuns, both orders of a pair, by its drop
+ *                row's `carried`, its record's `with` or a Took-to-end that
+ *                overlaps another order's). Its clock was
  *                once called its own, and it is not: an order taken while
  *                another was in the car runs Took to put-down across the
  *                other's delivery as well, so two clocks that overlap count
@@ -5404,7 +5432,7 @@ function storeWaitsOut() {
  *                GPS logs, one day per run, and nothing on this route has
  *                them; `miles` says so rather than inventing a figure.
  *   realByPerMile  for the same door-measured orders (carried together left
- *                out and counted, as above), pay over the real
+ *                out and counted, those with a $/mi, as above), pay over the real
  *                hours (gross, as takenRuns carries the pay) grouped by the
  *                card's $/mi band, with n and the median.
  *   refigured    each counted offer's $/hr with its card minutes scaled by
@@ -5499,7 +5527,8 @@ function doorRuns(taken) {
   }).map(function (t) {
     var real = (t.endedAt - t.tookAt) / 60000;
     return { app: t.app || 'other', card: t.minutes, real: real, pay: t.pay,
-             ppm: ppmOf(t), ratio: real / t.minutes, together: t.carried >= 2 };
+             ppm: ppmOf(t), ratio: real / t.minutes,
+             together: t.together === true || t.carried >= 2 };
   });
 }
 
@@ -5509,8 +5538,12 @@ function aloneRuns(taken) {
   return doorRuns(taken).filter(function (r) { return !r.together; });
 }
 
-function togetherRuns(taken) {
-  return doorRuns(taken).filter(function (r) { return r.together; }).length;
+// How many door runs were left out for that: of those with a $/mi when
+// `perMile`, so realByPerMile's count is over the same orders as its `n`.
+function togetherRuns(taken, perMile) {
+  return doorRuns(taken).filter(function (r) {
+    return r.together && (!perMile || r.ppm !== null);
+  }).length;
 }
 
 function cardVsReal(taken) {
@@ -5546,7 +5579,7 @@ function realByPerMile(taken) {
   var runs = aloneRuns(taken).filter(function (r) { return r.ppm !== null; });
   return {
     n: runs.length,
-    together: togetherRuns(taken),
+    together: togetherRuns(taken, true),
     bands: PER_MILE_RATES.map(function (b) {
       var rates = runs.filter(function (r) { return r.ppm >= b[0] && r.ppm < b[1]; })
         .map(function (r) { return r.pay / (r.real / 60); }).sort(function (a, b2) { return a - b2; });
@@ -11151,7 +11184,10 @@ function shiftSummary(rows, since) {
     setAside: window.length - counted.length,
     // Counted FIRST, then accepted — the same order journal.html uses. Taking
     // it off the raw window instead would put a bigger number on the driving
-    // screen than the offers page shows for the same day.
+    // screen than the offers page shows for the same day. ONE DIFFERENCE
+    // until journal.html reads it too: a card superseded by its own re-offer,
+    // both ticked, is one take here and still two in the offers page's
+    // counted/netTotal (its own package; this one fixed the driving screen).
     took: taken.length,
     // ...and what those were worth, net, off the SAME rows the count comes
     // from. journal.html's netTotal, line for line: pay less the running cost

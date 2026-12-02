@@ -14193,7 +14193,10 @@ shutil.rmtree(_ud2, ignore_errors=True)
 # down by the GPS at 22..30 min against a 20-min card (the first with another
 # order in the car), one by a Drop press, one replaced, and one an add-on put
 # down by the GPS an hour after its Took. DoorDash: five 5-mile cards, all taken and put down by the
-# app's screen at 24..33 min against a 30-min card.
+# app's screen at 24..33 min against a 30-min card. Each order's Took is on a
+# day of its own at the same evening hour (_pm_drop's `day`): takenRuns reads
+# two orders whose Took-to-end overlap as carried together, and thirteen runs
+# of 22 to 60 minutes a minute apart would be one car of thirteen.
 import datetime as _pmdt
 _pmday = _pmdt.datetime.now().replace(hour=19, minute=5, second=0, microsecond=0) \
     - _pmdt.timedelta(days=1)
@@ -14205,8 +14208,8 @@ def _pm_offer(oid, app, pay, miles, minutes, per_hour, k):
                  minutes=minutes, billedMinutes=minutes, perHour=per_hour)
 
 
-def _pm_drop(oid, by, real_min, k):
-    took = _PM0 + k * 60000 + 30000
+def _pm_drop(oid, by, real_min, k, day=0):
+    took = _PM0 - day * 86400000 + k * 60000 + 30000
     return {'v': 1, 'kind': 'drop', 'id': oid, 'seq': 1, 'by': by,
             'acceptedAt': took, 'at': took + int(real_min * 60000)}
 
@@ -14222,13 +14225,13 @@ for _j, _pay in enumerate([10.0, 15.0, 20.0]):
 for _i, _ph in enumerate([23, 24, 20, 30, 10]):
     _pm_rows.append(_pm_offer('pmd%d' % _i, 'doordash', 10.0, 5.0, 30.0, _ph, 20 + _i))
 for _i, _real in enumerate([22, 24, 24, 26, 30]):
-    _pm_rows.append(_pm_drop('pmu%d' % _i, 'gps', _real, _i))
+    _pm_rows.append(_pm_drop('pmu%d' % _i, 'gps', _real, _i, day=_i))
 _pm_rows[-5]['carried'] = 2
-_pm_rows.append(_pm_drop('pmu5', 'drop', 12, 5))
-_pm_rows.append(_pm_drop('pmu6', 'replaced', 3, 6))
-_pm_rows.append(dict(_pm_drop('pmu7', 'gps', 60, 7), addon=True))
+_pm_rows.append(_pm_drop('pmu5', 'drop', 12, 5, day=5))
+_pm_rows.append(_pm_drop('pmu6', 'replaced', 3, 6, day=6))
+_pm_rows.append(dict(_pm_drop('pmu7', 'gps', 60, 7, day=7), addon=True))
 for _i, _real in enumerate([24, 24, 27, 30, 33]):
-    _pm_rows.append(_pm_drop('pmd%d' % _i, 'screen', _real, 20 + _i))
+    _pm_rows.append(_pm_drop('pmd%d' % _i, 'screen', _real, 20 + _i, day=8 + _i))
 _pmd = tempfile.mkdtemp()
 write(os.path.join(_pmd, 'j.jsonl'), _pm_rows)
 _pmproc, _pmbase = start({'SCANNER': '0'}, os.path.join(_pmd, 'j.jsonl'))
@@ -14301,23 +14304,41 @@ no_('[per mile] ...and no id, place or coordinate in the four fields',
 
 # Orders carried together, by hand: four invented pairs of 20-minute $15 Uber
 # cards, each order on a 30-minute clock, the second taken 10 minutes after
-# the first, so a pair took 40 minutes for its 40 card minutes. Both of each
-# pair carry `carried: 2` (each was put down with the other in the car, as
-# when the first is dropped with the second still in it and the second is
-# marked by the overlap). Kept in, the eight read 1.5x and $30/hr; the honest
-# figures for the pairs are 1.0x and $45/hr. Five orders driven alone at 24
-# minutes against 20 are what the ratio is taken from: 1.2x.
+# the first, so a pair took 40 minutes for its 40 card minutes. The rows are
+# the ones putDown writes: the first of each pair is put down with the second
+# still in the car (`carried: 2`), the second after the first has gone, with
+# no `carried` at all. Kept in, the eight read 1.5x and $30/hr; with only the
+# first of each left out (as the drop row alone said), the four seconds, the
+# orders whose clocks ran across the other's delivery, still read 1.5x. Both
+# are together: the second by its Took-to-end overlapping the first's. One
+# more order, timed alone, is together by its record's `with` (a partner taken
+# before the window). Five orders driven alone at 24 minutes against 20 are
+# what the ratio is taken from: 1.2x. Beside them, an order that ran out on its
+# own clock and a card put down by its own re-offer overlap two of the five
+# and mark neither: an expiry's end is a bound, and a re-offer is the same job.
 _tg_rows = []
 for _p in range(4):
     for _q in range(2):
         _k = _p * 2 + _q
         _tg_rows.append(_pm_offer('tgu%d' % _k, 'uber', 15.0, 4.0, 20.0, 40, _p * 50 + _q * 10))
         _took = _PM0 + (_p * 50 + _q * 10) * 60000
-        _tg_rows.append({'v': 1, 'kind': 'drop', 'id': 'tgu%d' % _k, 'seq': 1, 'by': 'gps',
-                         'acceptedAt': _took, 'at': _took + 30 * 60000, 'carried': 2})
+        _tgdrop = {'v': 1, 'kind': 'drop', 'id': 'tgu%d' % _k, 'seq': 1, 'by': 'gps',
+                   'acceptedAt': _took, 'at': _took + 30 * 60000}
+        if _q == 0:
+            _tgdrop['carried'] = 2
+        _tg_rows.append(_tgdrop)
 for _a in range(5):
     _tg_rows.append(_pm_offer('tga%d' % _a, 'uber', 15.0, 4.0, 20.0, 40, 300 + _a * 30))
     _tg_rows.append(_pm_drop('tga%d' % _a, 'gps', 24, 300 + _a * 30))
+_tg_rows.append(_pm_offer('tgw', 'uber', 15.0, 4.0, 20.0, 40, 500))
+_tg_rows.append(_pm_drop('tgw', 'gps', 24, 500))
+_tg_rows.append({'v': 1, 'kind': 'order', 'id': 'tgw@%d' % _tg_rows[-1]['acceptedAt'],
+                 'offer': 'tgw', 'seq': 1, 'at': _tg_rows[-1]['at'],
+                 'times': {'took': _tg_rows[-1]['acceptedAt']}, 'with': ['tgv@%d' % _PM0]})
+_tg_rows.append(_pm_offer('tgx', 'uber', 15.0, 4.0, 20.0, 40, 302))
+_tg_rows.append(_pm_drop('tgx', 'expiry', 40, 302))
+_tg_rows.append(_pm_offer('tgr', 'uber', 12.0, 4.0, 20.0, 40, 325))
+_tg_rows.append(dict(_pm_drop('tgr', 'replaced', 5, 325), reoffer=True, **{'for': 'tga1'}))
 _tgd = tempfile.mkdtemp()
 write(os.path.join(_tgd, 'j.jsonl'), _tg_rows)
 _tgproc, _tgbase = start({'SCANNER': '0'}, os.path.join(_tgd, 'j.jsonl'))
@@ -14327,17 +14348,45 @@ finally:
     stop(_tgproc)
 shutil.rmtree(_tgd, ignore_errors=True)
 _tgc = _tgj.get('cardVsReal') or {}
-eq('[card vs real] orders carried together are not timed against their cards: the ratio and '
-   'the minutes over are the five driven alone, and the eight are counted beside',
+eq('[card vs real] orders carried together are not timed against their cards: both of each '
+   'pair (the second, put down alone, by the overlap) and the one whose record names another; '
+   'the ratio and the minutes over are the five driven alone',
    (_tgc.get('n'), _tgc.get('together'),
     [(a.get('app'), a.get('n'), a.get('ratio'), a.get('overMin')) for a in _tgc.get('apps') or []]),
-   (5, 8, [('uber', 5, 1.2, 4.0)]))
-eq('[real by $/mi] ...and the real $/hr by band the five alone, $15 over 24 minutes',
-   [(b.get('band'), b.get('n'), b.get('median')) for b in (_tgj.get('realByPerMile') or {})
-    .get('bands') or [] if b.get('n')], [('$2+/mi', 5, 37.5)])
+   (5, 9, [('uber', 5, 1.2, 4.0)]))
+eq('[card vs real] ...each order taken says whether it was together: the pairs and the one by '
+   '`with`, and not the five an expiry and a re-offer overlap',
+   sorted(t.get('id') for t in _tgj.get('taken') or [] if t.get('together') is True
+          and t.get('by') == 'gps'),
+   ['tgu%d' % _k for _k in range(8)] + ['tgw'])
+_tgr = _tgj.get('realByPerMile') or {}
+eq('[real by $/mi] ...and the real $/hr by band the five alone, $15 over 24 minutes, the nine '
+   'together counted beside',
+   ([(b.get('band'), b.get('n'), b.get('median')) for b in _tgr.get('bands') or [] if b.get('n')],
+    _tgr.get('n'), _tgr.get('together')),
+   ([('$2+/mi', 5, 37.5)], 5, 9))
 eq('[refigured] ...and the ratio the offers are refigured with is the alone runs\' 1.2',
    [(a.get('app'), a.get('runs'), a.get('ratio')) for a in (_tgj.get('refigured') or {})
     .get('apps') or []], [('uber', 5, 1.2)])
+# realByPerMile counts together only those with a $/mi, as its `n` is: a
+# together order on a card with no miles is in cardVsReal's count, not here.
+_tgm = [r for r in _tg_rows if r.get('id') != 'tgw']
+for _r in _tgm:
+    if _r.get('id') == 'tgu7' and 'kind' not in _r:
+        _r['miles'] = None
+_tgd = tempfile.mkdtemp()
+write(os.path.join(_tgd, 'j.jsonl'), _tgm)
+_tgproc, _tgbase = start({'SCANNER': '0'}, os.path.join(_tgd, 'j.jsonl'))
+try:
+    _tgj2 = get(_tgbase, '/api/journal?days=0')
+finally:
+    stop(_tgproc)
+shutil.rmtree(_tgd, ignore_errors=True)
+eq('[real by $/mi] ...a together order with no $/mi counted on card against real and not '
+   'beside the $/mi bands, whose n is over orders with one',
+   ((_tgj2.get('cardVsReal') or {}).get('together'),
+    (_tgj2.get('realByPerMile') or {}).get('together')),
+   (8, 7))
 
 # --- what to aim for, the offers page's Targets box (30 Oct 2026) -----------
 # The owner: "the best areas to work in and realistic $/hr and $/mile to
@@ -14931,12 +14980,13 @@ _frun = [_pm_offer('frn1', 'uber', 10.0, 4.0, 20.0, 30, 0),
          _pm_offer('frn2', 'uber', 10.0, 4.0, 20.0, 30, 1),
          _pm_offer('frn3', 'uber', 10.0, 4.0, 20.0, 30, 2),
          _pm_offer('frn4', 'uber', 10.0, 4.0, 20.0, 30, 3)]
+# A day each, so no two overlap (takenRuns reads an overlap as two in the car).
 _fd1 = _pm_drop('frn1', None, 5, 0)
 del _fd1['by']
-_fd2 = _pm_drop('frn2', 'chooser', 4, 1)
-_fd3 = _pm_drop('frn3', None, 6, 2)
+_fd2 = _pm_drop('frn2', 'chooser', 4, 1, day=1)
+_fd3 = _pm_drop('frn3', None, 6, 2, day=2)
 del _fd3['by']
-_fd4 = _pm_drop('frn4', 'gps', 22, 3)
+_fd4 = _pm_drop('frn4', 'gps', 22, 3, day=3)
 _frun += [_fd1, _fd2, _fd3, _fd4]
 for _dr, _how, _end in ((_fd1, 'door', 23), (_fd2, 'stop', 21), (_fd4, 'door', 30)):
     _t = _dr['acceptedAt'] + _end * 60000
@@ -14995,7 +15045,8 @@ del _tkd3['by']
 _tk.append(_tkd3)
 _tk.append({'v': 1, 'kind': 'mark', 'id': 'tku3', 'accepted': None, 'via': 'offers',
             'at': _tkd3['at'] + 60000})
-_tk.append(_pm_drop('tku4', 'screen', 27, 3))
+# The day before, so it is not read as in the car with tku1.
+_tk.append(_pm_drop('tku4', 'screen', 27, 3, day=1))
 _tkdir = tempfile.mkdtemp()
 write(os.path.join(_tkdir, 'runs.jsonl'), _tk)
 _fp, _fb = start({'SCANNER': '0'}, os.path.join(_tkdir, 'runs.jsonl'))
