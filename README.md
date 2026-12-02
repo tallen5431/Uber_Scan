@@ -821,7 +821,12 @@ So the Pi scanner keeps one line per offer it was confident about, in
   after, each naming that day and how many it still has unlabelled (*‹ Sat,
   Sep 19 · 86 unlabelled*), and the section stays on the day you stepped to
   while you answer. "Ticked" is the same count as the ✓ on that day's header
-  in the list, a PASS card you took included.
+  in the list, a PASS card you took included. Once that day's Uber earnings
+  screenshots are in, it first asks about the cards Uber says you took with no
+  Took on record (*Uber paid $11.25* under each, a PASS card included), with
+  the same Took and Passed: Took counts it as taken in every earned figure;
+  Passed is your word only and leaves the earnings match as it is. Nothing is
+  counted until you press.
 * **hide the ones that were not offers.** The test card you present to check the
   rig still works is not a job you were given, and left in it drags every median
   toward whatever that card says. Hide one, or hide *every* reading of that card

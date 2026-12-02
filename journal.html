@@ -127,6 +127,10 @@
   .review .ask button[data-review="took"][aria-pressed="true"] {
     color: var(--go); border-color: var(--go); }
   .review .ask button:disabled { opacity: .5; }
+  /* The heading over each group: the cards Uber's earnings screen says were
+     taken (asked first), then the panel's own. */
+  .review .group { margin: 8px 14px 6px; font-size: 13px; line-height: 1.5;
+                   color: var(--muted); }
   .advice #adviceCost p { margin-top: 10px; }
   /* The wait table. Small, tabular numerals, and the driver's own line picked
      out — the row that is theirs should not have to be counted to. It has to
@@ -728,7 +732,7 @@
        its rows name the same cards and are read from the same distance. */
     .review > summary, .review .ask .what, .review .ask button,
     .review .days button { font-size: 17px; }
-    .review > .note { font-size: 16px; }
+    .review > .note, .review .group { font-size: 16px; }
     .review .ask .what em { font-size: 15px; }
     /* The tables under the orders taken (the waits, the $/mi ones), the
        same: their headings were 11px, which rpi/test_layout.py named once
@@ -4230,20 +4234,34 @@
   // says was taken ("accepted on the phone, no Took", earnings.js): a
   // record of it for the list and the CSV, made here from the trip's match
   // and marked so. Nothing is written for it; the journal holds no order.
+  //
+  // Its card carries the offer row's legs and shop chip as well as its pay,
+  // minutes and miles: the records CSV's trip_kind (tripKindOf) reads them,
+  // and earnings.js ridesVsDeliveries reads the same two off the same row
+  // for a trip with no order record. Without them a phone-accepted ride
+  // whose trip printed no ride word was 'delivery' in the CSV and 'ride' in
+  // Rides vs deliveries, one trip two ways on one page.
   function phoneRecords(recs) {
     var have = {};
     recs.forEach(function (r) { have[r.offer] = true; });
+    var rows = {};
+    ((lastData && lastData.offers) || []).forEach(function (o) {
+      if (o && typeof o.id === 'string') rows[o.id] = o;
+    });
     return earningsList.filter(function (e) {
       var m = e.match || {};
       return (m.status === 'matched' || m.status === 'picked') && m.source === 'offer'
         && typeof m.offer === 'string' && !have[m.offer];
     }).map(function (e) {
       var m = e.match;
+      var row = rows[m.offer] || {};
       return { kind: 'order', offer: m.offer, app: e.app || null, how: 'phone', fromEarnings: true,
                times: { offered: typeof m.offeredAt === 'number' ? m.offeredAt : null, took: null, ended: null },
                card: { pay: typeof m.cardPay === 'number' ? m.cardPay : null,
                        minutes: typeof m.cardMinutes === 'number' ? m.cardMinutes : null,
-                       miles: typeof m.cardMiles === 'number' ? m.cardMiles : null },
+                       miles: typeof m.cardMiles === 'number' ? m.cardMiles : null,
+                       legs: typeof row.legs === 'number' ? row.legs : null,
+                       shop: row.shop === true ? true : null },
                money: {}, drive: {}, dropoff: {}, pickups: [],
                flags: ['accepted on the phone, no Took: known from Uber\'s earnings screen, the rig never told'] };
     });
@@ -4457,14 +4475,16 @@
     }).join('\n') + '\n';
   }
 
-  function showRecords(records) {
+  function showRecords(records, runs) {
     var recs = (records || []).filter(function (r) {
       return r && r.kind === 'order' && typeof r.offer === 'string';
     });
     // The range's paid-against-card summary counts the orders taken off
     // these, the records as written: not the phone's, which are trips Uber
-    // paid for with no Took (rangeSummary counts those apart).
-    showPaidRange(recs);
+    // paid for with no Took (rangeSummary counts those apart). The window's
+    // taken runs ride along for the days before the records (see
+    // paidRangeRuns).
+    showPaidRange(recs, runs);
     recs = recs.concat(phoneRecords(recs)).sort(function (a, b) {
       var ta = a.times && (a.times.took || a.times.offered) || 0, tb = b.times && (b.times.took || b.times.offered) || 0;
       return ta - tb;
@@ -5018,6 +5038,15 @@
      cannot be fetched leaves the box as it was. Coverage is said before any
      figure, and said plainly when it is thin. Descriptive only. */
   var paidRangeRecs = [];
+  // ...and the window's taken runs (/api/journal's `taken`, server.js
+  // takenRuns), handed to rangeSummary as `runs`. Before about 7 Nov there
+  // are no order records, only took and drop rows, and rangeSummary counted
+  // such a run as taken only when a trip had been matched to it: a week of
+  // 20 Tooks and 5 matched trips said "5 of 5 orders taken have a trip
+  // matched", full coverage, and the thin warning could never fire there.
+  // An earnings.js that does not know `runs` ignores it and says what it
+  // said before.
+  var paidRangeRuns = [];
   var paidRangeLib = false;     // true while earnings.js is being fetched
   // How many matches to check are listed before "and N more".
   var PAID_CHECKS_SHOWN = 8;
@@ -5040,12 +5069,14 @@
   // state. Asked for once when it starts (`money:ask`), said again on every
   // load of the range and when earnings.js arrives.
   function sayMoneyHeld() {
-    document.dispatchEvent(new CustomEvent('money:held', { detail: { entries: earningsList, records: paidRangeRecs } }));
+    document.dispatchEvent(new CustomEvent('money:held', { detail: { entries: earningsList, records: paidRangeRecs,
+                                                                     runs: paidRangeRuns } }));
   }
   document.addEventListener('money:ask', sayMoneyHeld);
 
-  function showPaidRange(records) {
+  function showPaidRange(records, runs) {
     paidRangeRecs = records || [];
+    paidRangeRuns = runs || [];
     var box = document.getElementById('paidRange');
     if (!box) return;
     var any = earningsList.some(function (e) {
@@ -5109,7 +5140,7 @@
   }
 
   function drawPaidRange(box) {
-    var s = window.Earnings.rangeSummary(earningsList, paidRangeRecs, { from: paidRangeFrom() });
+    var s = window.Earnings.rangeSummary(earningsList, paidRangeRecs, { from: paidRangeFrom(), runs: paidRangeRuns });
     var a = s.all;
     drawRidesPaid();
     if (!a.matched) { box.hidden = true; box.innerHTML = ''; return; }
@@ -6034,7 +6065,7 @@
     showPairs(data.pairs);
     showReal(data.taken);
     // ...before the list is drawn, which reads recordsBy for each row.
-    showRecords(data.records);
+    showRecords(data.records, data.taken);
     showWaits(data.waits);
     showTargets(data.targets);
     showPerMile(data.perMileSeen);
@@ -6613,7 +6644,23 @@
    * A card answered here stays on the list until the page is left, with its
    * answer pressed, rather than vanishing under the thumb — the next card
    * moving into the place just pressed is how a second press lands on the
-   * wrong job. Pressing an answer again takes it back. */
+   * wrong job. Pressing an answer again takes it back.
+   *
+   * AND FIRST, THE CARDS UBER SAYS WERE TAKEN (paidUntaken). A trip the
+   * earnings matcher tied to a card with no Took ("accepted on the phone",
+   * phoneRecords) was printed on the Money tab as "not counted as taken" and
+   * never put to the driver: a PASS card was not in this list at all, and
+   * an ACCEPT card was asked about like any other, with nothing saying Uber
+   * had paid for it. Every earned figure reads the tick (trends.js rowsOf's
+   * taken is `accepted` alone; shiftSummary and Advice.runs' occupancy the
+   * same), so those known jobs were left out of earned per online hour and
+   * the week card and counted as idle time, while strategy.js's Gold section
+   * counted them as accepts. They are asked first, each with what Uber paid,
+   * through the same Took and Passed and the same mark() (`via: 'review'`,
+   * the mark row only: never an order in the car). SILENCE IS STILL NEVER AN
+   * ACCEPT (AUDITS.md, Settled): nothing is marked until the driver presses,
+   * and a trip left unanswered stays out of every earned figure as before.
+   * Uber's alone: DoorDash's earnings screen is not read. */
   var reviewedHere = {};
   // The key of the day the driver stepped to, or null for the newest.
   var reviewDay = null;
@@ -6649,6 +6696,17 @@
     var clock = function (at) {
       return clock12(new Date(at));
     };
+    var paid = paidUntaken(dayRows);
+    var paidIds = {};
+    paid.forEach(function (p) { paidIds[p.row.id] = true; });
+    // Still to answer for: a card answered (here or before) stays listed
+    // with its answer pressed and is no longer one of them, so the count
+    // can reach none on a day whose wrong match was said Passed.
+    var paidOpen = paid.filter(function (p) {
+      return p.row.accepted !== true && p.row.accepted !== false;
+    }).length;
+    var paidSays = paidOpen
+      ? '<b>' + paidOpen + '</b> Uber paid for, not answered' : '';
     // Still unlabelled on every OTHER day of the window, so the line folded
     // up says where the rest of the advice note's count is waiting.
     var elsewhere = 0, daysElsewhere = 0;
@@ -6675,16 +6733,23 @@
       });
     el.review.hidden = false;
     var asked = lb.took.length + lb.passed.length + lb.open.length;
-    if (!asked) {
+    if (!asked && !paid.length) {
       el.reviewSays.innerHTML = 'Close the shift <em>· ' + dayName + '</em> — '
         + 'the panel cleared nothing that day, so there is nothing to ask' + more + '.';
       el.reviewLead.textContent = '';
       el.reviewList.innerHTML = '';
       return;
     }
+    if (!asked) {
+      el.reviewSays.innerHTML = 'Close the shift <em>· ' + dayName + '</em> — '
+        + (paidSays ? paidSays + '; ' : '') + 'the panel cleared nothing that day' + more;
+      el.reviewLead.textContent = '';
+      el.reviewList.innerHTML = paidGroup(paid, clock);
+      return;
+    }
     el.reviewSays.innerHTML = 'Close the shift <em>· ' + dayName + '</em> — <b>'
       + ticksIn(dayRows).length + '</b> ticked, <b>' + lb.passed.length + '</b> passed, <b>'
-      + lb.open.length + '</b> still unlabelled' + more;
+      + lb.open.length + '</b> still unlabelled' + (paidSays ? ' · ' + paidSays : '') + more;
     // The rows the day header below counts, first card to last, so a day that
     // is the tail of a night can be seen to be one.
     var span = dayRows.map(function (r) { return r.at; })
@@ -6704,24 +6769,84 @@
       + 'job you took and never ticked, and the advice further down has to allow '
       + 'for every mix of them; each one answered here is one fewer. Press an '
       + 'answer again to take it back.';
+    // A card Uber paid for is asked once, in the group above, not twice.
     var shown = lb.open.concat(lb.took.concat(lb.passed).filter(function (r) {
       return reviewedHere[r.id];
-    })).sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
-    // Each figure is one unbreakable piece (`&nbsp;` inside it), so the line
-    // can wrap between figures and never inside one. See `.review .ask .what`.
-    el.reviewList.innerHTML = shown.map(function (r) {
-      var when = clock(r.at);
-      return '<div class="ask" data-id="' + esc(r.id) + '" data-accepted="' + saidOf(r)
-        + '" data-card="' + esc(when + ', ' + money(r.pay, 2)) + '">'
-        + '<span class="what"><b>' + when + '</b><span class="figs">' + money(r.pay, 2)
-        + ' · ' + (r.minutes === null || r.minutes === undefined ? '--' : Math.round(r.minutes))
-        + '&nbsp;min' + (typeof r.miles === 'number' ? ' · ' + num(r.miles) + '&nbsp;mi' : '')
-        + '</span>' + (r.pickup ? '<em>' + esc(r.pickup) + '</em>' : '') + '</span>'
-        + '<button type="button" data-review="took" aria-pressed="'
-        + (r.accepted === true) + '">Took</button>'
-        + '<button type="button" data-review="passed" aria-pressed="'
-        + (r.accepted === false) + '">Passed</button></div>';
-    }).join('');
+    })).filter(function (r) { return !paidIds[r.id]; })
+      .sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+    el.reviewList.innerHTML = paidGroup(paid, clock)
+      + (paid.length && shown.length
+         ? '<p class="group">The cards the panel said ACCEPT or CLOSE CALL to:</p>' : '')
+      + shown.map(function (r) { return askRow(r, clock, r.pickup ? esc(r.pickup) : ''); }).join('');
+  }
+
+  // One card's question. Each figure is one unbreakable piece (`&nbsp;`
+  // inside it), so the line can wrap between figures and never inside one.
+  // See `.review .ask .what`. `under` is the line beneath, already escaped.
+  function askRow(r, clock, under, cls) {
+    var when = clock(r.at);
+    return '<div class="ask' + (cls ? ' ' + cls : '') + '" data-id="' + esc(r.id) + '" data-accepted="' + saidOf(r)
+      + '" data-card="' + esc(when + ', ' + money(r.pay, 2)) + '">'
+      + '<span class="what"><b>' + when + '</b><span class="figs">' + money(r.pay, 2)
+      + ' · ' + (r.minutes === null || r.minutes === undefined ? '--' : Math.round(r.minutes))
+      + '&nbsp;min' + (typeof r.miles === 'number' ? ' · ' + num(r.miles) + '&nbsp;mi' : '')
+      + '</span>' + (under ? '<em>' + under + '</em>' : '') + '</span>'
+      + '<button type="button" data-review="took" aria-pressed="'
+      + (r.accepted === true) + '">Took</button>'
+      + '<button type="button" data-review="passed" aria-pressed="'
+      + (r.accepted === false) + '">Passed</button></div>';
+  }
+
+  /* The day's cards Uber's earnings screen says were taken and the driver
+     has not ticked: each trip matched (or picked by the driver) to an offer
+     row of `rows` with no order record or run behind it (match source
+     'offer', earnings.js ordersFrom), an Uber trip on an Uber card, the row
+     not ticked — or ticked here, which keeps it in its place. A card already
+     said Passed is still listed, Passed pressed: Uber's record and the
+     driver's word disagree, and both stay in sight. One per card, newest
+     first. Nothing here writes anything. */
+  function paidUntaken(rows) {
+    var byId = {};
+    (rows || []).forEach(function (r) { if (r && typeof r.id === 'string') byId[r.id] = r; });
+    var seen = {}, out = [];
+    earningsList.forEach(function (e) {
+      var m = (e && e.match) || {};
+      if ((m.status !== 'matched' && m.status !== 'picked') || m.source !== 'offer') return;
+      // Uber's reader is the only one there is; an entry naming another app
+      // is not this question's.
+      if (e.app && e.app !== 'uber') return;
+      var r = typeof m.offer === 'string' ? byId[m.offer] : null;
+      if (!r || seen[r.id] || (r.app && r.app !== 'uber')) return;
+      if (r.accepted === true && !reviewedHere[r.id]) return;
+      seen[r.id] = true;
+      out.push({ row: r, e: e });
+    });
+    return out.sort(function (a, b) { return (b.row.at || 0) - (a.row.at || 0); });
+  }
+
+  // What Uber paid for the trip, as the line under the card: the amount
+  // only where it was read whole (an amount read without its decimal point
+  // is ten times out as often as not, earnings.js amountGuessed).
+  function paidWords(e) {
+    var bits = [];
+    if (typeof e.amount === 'number' && !e.amountGuessed) bits.push('Uber paid ' + money(e.amount, 2));
+    else bits.push('on Uber\'s earnings screen, its amount not read for sure');
+    if (e.status === 'canceled') bits.push('canceled');
+    else if (e.tipStatus === 'pending') bits.push('tip pending');
+    if (e.pickup && e.pickup.name) bits.push(e.pickup.name);
+    return bits.join(' · ');
+  }
+
+  function paidGroup(paid, clock) {
+    if (!paid.length) return '';
+    return '<p class="group">Uber\'s earnings screen says you took ' + (paid.length === 1 ? 'this card' : 'these cards')
+      + ', with no Took on record. Press Took if you did. Until you do, '
+      + (paid.length === 1 ? 'it is' : 'they are')
+      + ' left out of earned per hour, the week card and the time counted busy: nothing is counted '
+      + 'on Uber\'s word alone. Passed is your word on the card only: it does not change the earnings match, which '
+      + 'stands as the Money tab shows it (the next time that day\'s screenshots are matched, a passed '
+      + 'card is no longer a candidate, unless you picked it yourself).</p>'
+      + paid.map(function (p) { return askRow(p.row, clock, esc(paidWords(p.e)), 'paid'); }).join('');
   }
 
   // A day either side. Drawn by showReview, which is all a step needs: the
@@ -6810,7 +6935,7 @@
         resetOffersCsv(null);
         showPairs([]);
         showReal([]);
-        showRecords([]);
+        showRecords([], []);
         showWaits([]);
         // ...and the questions about the last window's day, whose buttons
         // would post marks against rows this page can no longer show.
@@ -9957,14 +10082,17 @@
         return row('money', k, 'Money tab ›', 'no earnings screenshot is matched to an order in this week');
       }
       if (!E || typeof E.rangeSummary !== 'function') return row('money', k, 'Money tab ›', 'worked out on the Money tab');
-      var s = E.rangeSummary(money.entries, money.records || [], { from: wr.span[0], to: wr.span[1] }), a = s.all;
+      // The page's taken runs too (paidRangeRuns), for a week before the
+      // order records.
+      var runs = money.runs || [];
+      var s = E.rangeSummary(money.entries, money.records || [], { from: wr.span[0], to: wr.span[1], runs: runs }), a = s.all;
       if (!a.taken && !a.matched) return row('money', k, '—', 'no order taken and no trip matched this week · the Money tab has the range');
       var sub = a.takenMatched + ' of ' + a.taken + ' orders taken have a trip matched'
         + (a.noTook ? ', ' + a.noTook + ' more matched to a card never Took\'d' : '')
         + ' · paid less card per trip over ' + a.compared + ' compared';
       if (a.thin) sub += ' · thin: ' + a.thinWhy.join('; ');
       var pr = T.weekSpanMs(T.addDays(wr.week, -7));
-      var b = E.rangeSummary(money.entries, money.records || [], { from: pr[0], to: pr[1] }).all;
+      var b = E.rangeSummary(money.entries, money.records || [], { from: pr[0], to: pr[1], runs: runs }).all;
       if (!a.thin && !b.thin && b.compared && b.median !== null) {
         sub += ' · last week median ' + signedMoney(b.median) + ' (n=' + b.compared + ')';
       }
