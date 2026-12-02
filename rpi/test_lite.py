@@ -218,6 +218,73 @@ ok_('...holds a lock, so two autostarts open one card', 'flock -n 9' in _kiosk)
 ok_('...and opens full screen with no prompt after a power cut',
     '--kiosk' in _kiosk and '--disable-session-crashed-bubble' in _kiosk)
 
+
+# What the kiosk hands the browser, run for real with the browser stubbed (both
+# names, so a Chromium on this machine is never the one found). It used to hand
+# over the card's address after WAIT whether or not the server had answered,
+# and Chromium's "This site can't be reached" never retries: on a boot slower
+# than WAIT the glass showed that page for the shift. Now a server that did not
+# answer gets lite/waiting.html, which asks again by itself (checked in a
+# browser further down); one that answered gets the card, as before.
+def kiosk_opens(url):
+    work = tempfile.mkdtemp()
+    try:
+        stub = os.path.join(work, 'bin')
+        os.makedirs(stub)
+        for name in ('chromium-browser', 'chromium'):
+            with open(os.path.join(stub, name), 'w') as fh:
+                fh.write('#!/bin/sh\nfor a in "$@"; do last="$a"; done\n'
+                         'printf %%s "$last" > "%s"\n' % os.path.join(work, 'opened'))
+            os.chmod(os.path.join(stub, name), 0o755)
+        env = dict(os.environ, PATH=stub + os.pathsep + os.environ.get('PATH', ''),
+                   URL=url, WAIT='1', XDG_RUNTIME_DIR=work)
+        p = subprocess.run(['bash', os.path.join(ROOT, 'lite', 'kiosk.sh')], env=env,
+                           capture_output=True, text=True, timeout=30)
+        opened = os.path.join(work, 'opened')
+        return p.returncode, (open(opened).read() if os.path.exists(opened) else None)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def _closed_port():
+    s = socket.socket()
+    s.bind(('127.0.0.1', 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+_dead = 'http://127.0.0.1:%d/' % _closed_port()
+_rc, _opened = kiosk_opens(_dead)
+eq('the kiosk, with no server answering, opens the waiting page with the card\'s address after its #',
+   (_rc, _opened), (0, 'file://' + os.path.join(ROOT, 'lite', 'waiting.html').replace(' ', '%20')
+                    + '#' + _dead))
+ok_('...a page that is there in the checkout', os.path.isfile(os.path.join(ROOT, 'lite', 'waiting.html')))
+
+import http.server                                            # noqa: E402
+import threading                                              # noqa: E402
+
+
+class _Up(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/json')
+        self.end_headers()
+        self.wfile.write(b'{"lite": true}')
+
+    def log_message(self, *a):
+        pass
+
+
+_up = http.server.HTTPServer(('127.0.0.1', 0), _Up)
+threading.Thread(target=_up.serve_forever, daemon=True).start()
+try:
+    _live = 'http://127.0.0.1:%d/' % _up.server_address[1]
+    eq('...and with the server up, the card\'s own address, as before', kiosk_opens(_live), (0, _live))
+finally:
+    _up.shutdown()
+    _up.server_close()
+
 # The unit itself, as install-service.sh writes it with LITE=1 and without:
 # id and systemctl shadowed and /etc pointed into a temp dir, test_service.py's
 # own way, so nothing here touches the machine.
@@ -275,8 +342,8 @@ def free_port():
     return port
 
 
-def start(env, journal):
-    port = free_port()
+def start(env, journal, port=None):
+    port = port or free_port()
     proc = subprocess.Popen(
         ['node', os.path.join(ROOT, 'server.js')],
         env=dict(os.environ, PORT=str(port), HTTPS_PORT='0', JOURNAL=journal, **env),
@@ -395,6 +462,21 @@ SHUT = [
     # Round B: the owner's special days, a Trends reading aid lite never loads.
     ('GET', '/api/specialdays', None),
     ('POST', '/api/specialdays', b'{"add": "2026-10-31"}'),
+    # Review wave 1: the copy machine's other door, the snap's note and the
+    # Trends tab (refused inline in server.js before, and by the list now).
+    # Bodies a full server refuses with a 400, so its side writes nothing.
+    ('POST', '/api/config/backup', b'{}'),
+    ('POST', '/api/snap/note', b'{}'),
+    ('GET', '/api/trends', None),
+]
+# ...and the doors asked of lite only, with a body the full server would act
+# on: a snap press (takeSnap, its screenshot tool, a folder under snaps/) and a
+# calibration a full server keeps as config-backup.json. Both land beside the
+# journal, so what lite left there says whether the feature ran.
+SHUT_LITE_ONLY = [
+    ('POST', '/api/snap', b'{}'),
+    ('POST', '/api/config/backup', json.dumps(
+        {'quad': [[10, 10], [300, 12], [298, 600], [12, 598]]}).encode()),
 ]
 # ...and what it keeps, which a phone on the same Wi-Fi uses to set it up.
 KEPT = ['/live.html', '/index.html', '/lite/lite.html', '/api/status', '/api/journal',
@@ -434,6 +516,16 @@ try:
             _j = as_json(_body) or {}
             eq('[lite] %s %s is shut (404, saying lite)' % (_method, _path),
                (_s, _j.get('lite')), (404, True))
+        for _method, _path, _data in SHUT_LITE_ONLY:
+            _s, _body, _h = raw(_lb, _path, _data, _method)
+            eq('[lite] %s %s, with a body the feature would take, is shut (404, saying lite)'
+               % (_method, _path), (_s, (as_json(_body) or {}).get('lite')), (404, True))
+        eq('[lite] ...and neither a snap folder nor a config backup was written beside the journal',
+           [os.path.exists(os.path.join(_work, 'snaps')),
+            os.path.exists(os.path.join(_work, 'config-backup.json'))], [False, False])
+        ok_('[lite] /api/lite names snaps and the Trends tab among what is off',
+            all(w in (_info.get('off') or []) for w in ('snaps', 'the Trends tab',
+                                                        'the journal copy (sync)')))
         # ...by every spelling route() serves them by, not only the plain one.
         # lite/lite.js read the target up to its `?` and decoded it, while
         # route() asks url.parse's pathname, which drops an absolute-form
@@ -823,6 +915,86 @@ if subprocess.call(['node', '-e', 'require("playwright")'],
     print('no playwright — skipping the card\'s fit')
     shutil.rmtree(_work, ignore_errors=True)
     done()
+
+# The kiosk's waiting page in a browser, from the checkout as a file, the way
+# kiosk.sh opens it: it says it is waiting while nothing listens, and goes to
+# the card by itself once the server comes up on that port — the whole of why
+# it replaced opening the card's address onto an error page that never retries.
+WAITING = r'''
+const { chromium } = require('playwright');
+const readline = require('readline');
+const [page_url, port] = process.argv.slice(2);
+(async () => {
+  let browser;
+  for (const exe of JSON.parse(process.env.PW_EXES || '[]').concat([null])) {
+    try { browser = await chromium.launch(exe ? { executablePath: exe } : {}); break; }
+    catch (e) { /* the next */ }
+  }
+  if (!browser) { console.log(JSON.stringify({ skip: 'no chromium' })); return; }
+  const page = await browser.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  await page.goto(page_url);
+  await page.waitForTimeout(3500);
+  console.log(JSON.stringify({ before: { url: page.url(), word: await page.textContent('#word'),
+                                         since: await page.textContent('#since') } }));
+  // Told by the test once the server is listening on the port.
+  const rl = readline.createInterface({ input: process.stdin });
+  await new Promise((r) => rl.once('line', r));
+  rl.close();
+  let landed = null;
+  try {
+    await page.waitForURL('http://127.0.0.1:' + port + '/**', { timeout: 15000 });
+    await page.waitForLoadState('domcontentloaded');
+    landed = page.url();
+  } catch (e) { landed = 'still ' + page.url(); }
+  console.log(JSON.stringify({ after: landed, errors: errs }));
+  await browser.close();
+})().catch((e) => { console.error(e && e.stack || e); process.exit(1); });
+'''
+_wport = free_port()
+_wj = os.path.join(_work, 'waiting.jsonl')
+open(_wj, 'w').close()
+_wd = os.path.join(_work, 'waiting.js')
+open(_wd, 'w').write(WAITING)
+_wurl = 'file://' + os.path.join(ROOT, 'lite', 'waiting.html').replace(' ', '%20') \
+    + '#http://127.0.0.1:%d/' % _wport
+_wrun = subprocess.Popen(['node', _wd, _wurl, str(_wport)], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                         env=dict(os.environ, NODE_PATH=os.pathsep.join(NODE_PATHS),
+                                  PW_EXES=json.dumps([os.environ.get('CHROMIUM', ''),
+                                                      '/opt/pw-browsers/chromium-1194/chrome-linux/chrome'])))
+_wseen = {}
+_wp = None
+try:
+    _wseen.update(as_json(_wrun.stdout.readline()) or {})
+    if 'before' in _wseen:
+        _wp, _wb = start({'SCANNER': '0', 'LITE': '1'}, _wj, port=_wport)
+        _wrun.stdin.write('up\n')
+        _wrun.stdin.close()
+        _wseen.update(as_json(_wrun.stdout.readline()) or {})
+    _wrun.wait(timeout=60)
+except subprocess.TimeoutExpired:
+    pass
+finally:
+    if _wp:
+        stop(_wp)
+    if _wrun.poll() is None:
+        _wrun.kill()
+if not _wseen:
+    eq('the waiting page\'s browser check ran', (_wrun.stderr.read() or '')[-300:], '')
+elif _wseen.get('skip'):
+    print('[waiting] %s — skipping the waiting page in a browser' % _wseen['skip'])
+else:
+    _wb4 = _wseen.get('before') or {}
+    eq('the waiting page, with nothing listening, stays and says so',
+       [_wb4.get('url', '').startswith('file://'), _wb4.get('word')],
+       [True, 'WAITING FOR THE SERVER'])
+    ok_('...naming the address it waits on (%r)' % _wb4.get('since'),
+        ('127.0.0.1:%d' % _wport) in (_wb4.get('since') or ''))
+    eq('...and goes to the card by itself once the server is up, with no page errors',
+       [_wseen.get('after'), _wseen.get('errors')],
+       ['http://127.0.0.1:%d/lite/lite.html' % _wport, []])
 
 DRIVER = r'''
 const { chromium } = require('playwright');

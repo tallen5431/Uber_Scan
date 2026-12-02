@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Waiting For Server</title>
+<meta name="theme-color" content="#0b0f14">
+<!--
+The kiosk's page for a server that is not up yet (lite/kiosk.sh).
+
+kiosk.sh asks the server for up to WAIT seconds and then has to open the
+browser at something. It used to open the card's own address anyway, so that
+a broken server still showed its error on the glass. But Chromium's "This site
+can't be reached" does not retry, cage does not restart a browser that has not
+exited, and there is no keyboard in the car: a Zero 2 W whose first start ran
+past the wait (a slow card, node reading the whole of server.js, the scanner
+importing OpenCV) showed that error page for the whole shift.
+
+So this page goes on the glass instead, from the checkout, as a file — the one
+thing that is there before the server is. It says what it is waiting for and
+for how long, asks /api/lite (answered in either mode) every few seconds, and
+goes to the card the moment anything answers. A server that never comes up
+still says so on the glass, which was the point of opening anyway.
+
+The card's address arrives after the `#` (kiosk.sh writes it). The question is
+a no-cors fetch: from a file page the answer is opaque, and an opaque answer is
+still an answer — only a server that is not there makes the fetch fail. No
+library, nothing kept, one timer: a Zero 2 W is running node, Python and
+tesseract beside it.
+-->
+<style>
+  :root {
+    --bg: #0b0f14;
+    --text: #eef4fb;
+    --muted: #9fb3c9;
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg: #f4f7fb; --text: #0b0f14; --muted: #3d4f63; color-scheme: light; }
+  }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 0.6em; padding: 0 16px; box-sizing: border-box; text-align: center;
+    font: 600 clamp(18px, 4vw, 34px)/1.25 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  h1 { margin: 0; font-size: clamp(28px, 8vw, 72px); letter-spacing: 0.02em; }
+  p { margin: 0; color: var(--muted); font-weight: 500; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<h1 id="word">WAITING FOR THE SERVER</h1>
+<p id="what">the card opens by itself when it answers</p>
+<p id="since"></p>
+<script>
+(function () {
+  'use strict';
+  var DEFAULT = 'http://localhost:8080/';
+  var EVERY = 3000;
+  var raw = location.hash.slice(1);
+  var to = DEFAULT;
+  if (raw) {
+    try { to = decodeURIComponent(raw); } catch (e) { to = raw; }
+  }
+  // Only a web address: anything else in the fragment is no card to go to.
+  if (!/^https?:\/\//i.test(to)) to = DEFAULT;
+  if (to.charAt(to.length - 1) !== '/') to += '/';
+  var started = Date.now();
+  var going = false;
+
+  function say() {
+    var s = Math.round((Date.now() - started) / 1000);
+    var long = s < 90 ? s + ' s' : Math.round(s / 60) + ' min';
+    document.getElementById('since').textContent =
+      to + ' has not answered for ' + long
+      + (s >= 300 ? ' — the log: journalctl -u uberscan -f' : '');
+  }
+
+  function go() {
+    if (going) return;
+    going = true;
+    document.getElementById('what').textContent = 'the server answered — opening the card';
+    location.replace(to);
+  }
+
+  function ask() {
+    if (going) return;
+    say();
+    var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    var stop = ctl ? setTimeout(function () { ctl.abort(); }, EVERY - 500) : 0;
+    fetch(to + 'api/lite', { mode: 'no-cors', cache: 'no-store', signal: ctl ? ctl.signal : undefined })
+      .then(go, function () { /* not there yet; asked again below */ })
+      .then(function () { clearTimeout(stop); });
+  }
+
+  window.__waiting = { to: to };
+  ask();
+  setInterval(ask, EVERY);
+}());
+</script>
+</body>
+</html>

@@ -14,7 +14,13 @@
 #     it does not retry, and there is no keyboard in the car to press F5 with.
 #     So the server is asked (/api/lite, which answers in either mode) until it
 #     does, for up to WAIT seconds, and the browser is opened either way after
-#     that, so a broken server still shows its error on the glass.
+#     that, so a broken server still says so on the glass — but at
+#     lite/waiting.html, not at the card's address. Opening the address itself
+#     after the wait put that same error page up for good on any boot slower
+#     than WAIT (a Zero 2 W's first start, a server in a crash loop), and cage's
+#     Restart=always cannot help a browser that has not exited. The waiting
+#     page says it is waiting, asks /api/lite every few seconds itself, and
+#     goes to the card when the server answers.
 #   - the browser's name differs by release: `chromium-browser` on Bookworm,
 #     `chromium` after it. Found here, once, rather than in two kiosk entries.
 #
@@ -28,6 +34,7 @@ set -u
 
 URL="${URL:-http://localhost:8080/}"
 WAIT="${WAIT:-120}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # One card at a time. lite/install.sh writes the desktop's autostart in both
 # forms Raspberry Pi OS has used (labwc's own file and the XDG one its sessions
@@ -50,23 +57,36 @@ fi
 
 # The server answers /api/lite in either mode; anything at all back is "up".
 probe="${URL%/}/api/lite"
+up=0
 i=0
 while [ "$i" -lt "$WAIT" ]; do
   if command -v curl >/dev/null 2>&1; then
-    curl -fsS -m 2 "$probe" >/dev/null 2>&1 && break
+    curl -fsS -m 2 "$probe" >/dev/null 2>&1 && { up=1; break; }
   else
     # No curl (a trimmed image): bash's own /dev/tcp, to the port in the URL.
     hostport="${URL#*://}"; hostport="${hostport%%/*}"
     host="${hostport%%:*}"; port="${hostport##*:}"
     [ "$port" = "$hostport" ] && port=80
-    (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null && break
+    (exec 3<>"/dev/tcp/$host/$port") 2>/dev/null && { up=1; break; }
   fi
   sleep 1
   i=$((i + 1))
 done
 
+# Up: the card itself. Not up: the waiting page, as a file:// address with the
+# card's address after its `#`. Spelled as a URL here, escaped, rather than
+# handed over as a path: Chromium turns a bare path into a file URL by escaping
+# a `#` in it, and a checkout under "Uber Scan" has a space to escape too.
+OPEN="$URL"
+if [ "$up" = 0 ] && [ -f "$HERE/waiting.html" ]; then
+  page="$HERE/waiting.html"
+  page="${page//%/%25}"; page="${page// /%20}"; page="${page//#/%23}"; page="${page//\?/%3F}"
+  OPEN="file://$page#$URL"
+  echo "the server did not answer $probe in ${WAIT}s — opening the waiting page" >&2
+fi
+
 exec "$BROWSER" --kiosk --incognito --noerrdialogs --disable-infobars \
   --no-first-run --disable-session-crashed-bubble --password-store=basic \
   --disable-translate --disable-features=Translate \
   --check-for-update-interval=31536000 --autoplay-policy=no-user-gesture-required \
-  "$URL"
+  "$OPEN"

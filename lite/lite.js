@@ -34,6 +34,20 @@
  *   - map.html: a page that is nothing but the NucBox's answers.
  *   - the owner's special days (/api/specialdays): a reading aid for the
  *     Trends tab, which lite never loads.
+ *   - the Trends tab itself (/api/trends). server.js also refuses it inline,
+ *     from before this list could take it; the list answers first now, and
+ *     the inline check is left for the round that owns server.js to remove.
+ *   - the config backup (/api/config/backup): the copy machine's other door,
+ *     beside the ingest above — sync.py's send_config posts the calibration
+ *     to it, and a lite rig is never the copy. It was open: a backup posted
+ *     to a lite rig was written beside its journal.
+ *   - the snap (/api/snap, /api/snap/note). rpi/lite.py already drops the
+ *     full-resolution frame "for a snap lite does not offer", yet the press
+ *     was still served: Snap on live.html, opened by any phone on the rig's
+ *     Wi-Fi, ran takeSnap, its screenshot tool and the folder it writes on
+ *     a Zero 2 W in the middle of a shift. The shelf (/api/snaps) is left
+ *     readable: it only lists what is there, and a rig that was once full
+ *     may still hold snaps worth copying off.
  * Refused with 404 and a JSON body saying "lite", so a page that asks finds
  * an answer it already handles (a refused fetch) and a person who asks finds
  * out why.
@@ -87,6 +101,9 @@ var OFF = [
   [/^\/api\/earnings(\/|$)/, 'earnings screenshots'],
   [/^\/api\/gold(\/|$)/, 'the Gold acceptance card'],
   [/^\/api\/journal\/ingest$/, 'the journal copy (sync)'],
+  [/^\/api\/config\/backup$/, 'the journal copy (sync)'],
+  [/^\/api\/snap(\/|$)/, 'snaps'],
+  [/^\/api\/trends$/, 'the Trends tab'],
   [/^\/api\/held-(end|pickup)$/, 'map pins'],
   [/^\/api\/mapwalk$/, 'Map view'],
   [/^\/api\/specialdays$/, 'special days (a Trends reading aid)'],
