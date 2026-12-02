@@ -615,6 +615,11 @@
     var n = JournalClient.waiting();
     if (n && JournalClient.reachable() === false) {
       said.push(n + (n === 1 ? ' offer' : ' offers') + ' waiting — the rig has not answered');
+    } else if (n && JournalClient.refusedByServer && JournalClient.refusedByServer()) {
+      // Answered and refused (403: SYNC_TOKEN is set on that server), which
+      // read as "has not answered" and sent the driver after the network.
+      said.push(n + (n === 1 ? ' offer' : ' offers')
+                + ' waiting — the server refused this page\'s rows (sync token is set)');
     }
     return said.join(' · ');
   }
@@ -668,11 +673,14 @@
 
   function money(n, d) { return n === null || !isFinite(n) ? '--' : '$' + n.toFixed(d); }
 
+  // Rounded to the tenth before the width test and the sign, as live.html's:
+  // 99.96 printed "$100.0" and -0.04 "-$0.0".
   function rateText(n) {
     if (typeof n !== 'number' || !isFinite(n)) return '--';
-    var big = Math.abs(n) >= 100;
-    return (n < 0 ? '-$' : '$') + (big ? Math.round(Math.abs(n))
-                                       : Math.abs(n).toFixed(1));
+    var r = Math.round(n * 10) / 10;
+    var big = Math.abs(r) >= 100;
+    return (r < 0 ? '-$' : '$') + (big ? Math.round(Math.abs(r))
+                                       : Math.abs(r).toFixed(1));
   }
 
   function render(ms) {

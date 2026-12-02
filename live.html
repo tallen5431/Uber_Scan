@@ -2524,11 +2524,18 @@
   // digits is a dash at a glance, and the two parked screens already write it
   // the other way — so the same offer read as a loss on one screen and,
   // briefly, as a number on the other.
+  //
+  // Rounded to the tenth BEFORE it is asked whether it is wide: 99.96 tested
+  // under 100 and then printed "$100.0", six characters against RATE_CHARS,
+  // so the headline shrank a step for that one reading — the jump RATE_CHARS
+  // is there to stop. And the sign is the rounded number's, so -0.04 is
+  // "$0.0", never a minus on a zero.
   function rateText(n) {
     if (n === null || n === undefined || !isFinite(n)) return '--';
-    var big = Math.abs(n) >= 100;
-    return (n < 0 ? '-$' : '$') + (big ? Math.round(Math.abs(n))
-                                       : Math.abs(n).toFixed(1));
+    var r = Math.round(n * 10) / 10;
+    var big = Math.abs(r) >= 100;
+    return (r < 0 ? '-$' : '$') + (big ? Math.round(Math.abs(r))
+                                       : Math.abs(r).toFixed(1));
   }
 
   // One sentence, only when it changes.
@@ -3086,8 +3093,10 @@
   // a RANGE: the spread between the two ends is the information, and a tenth of
   // a dollar inside a fifteen-dollar spread is noise bought at the price of the
   // clause after it.
+  // The sign is the rounded number's: a loss under fifty cents printed "-$0".
   function dollars(n) {
-    return (n < 0 ? '-$' : '$') + Math.abs(Math.round(n));
+    var r = Math.round(n);
+    return (r < 0 ? '-$' : '$') + Math.abs(r);
   }
 
   // The rig's own panel and larger (the 1000px block in the stylesheet),
@@ -3122,7 +3131,9 @@
   }
   function compactRange(lo, hi) {
     if (Math.round(lo) === Math.round(hi)) return dollars(lo) + '/hr';
-    if (lo < 0 || hi < 0) return dollars(lo) + ' to ' + dollars(hi) + '/hr';
+    // The rounded ends, as printed: -0.4 is "$0", so "$0–12/hr", not
+    // "-$0 to $12/hr".
+    if (Math.round(lo) < 0 || Math.round(hi) < 0) return dollars(lo) + ' to ' + dollars(hi) + '/hr';
     return dollars(lo) + '\u2013' + Math.round(hi) + '/hr';
   }
 
@@ -5512,9 +5523,12 @@
     error: 'SCANNER PROBLEM'
   };
 
+  // A minus only on what is printed, as ui.js's and lite's: -0.004 at two
+  // places was "-$0.00".
   function money(n, d) {
     if (n === null || n === undefined || !isFinite(n)) return '--';
-    return (n < 0 ? '-$' : '$') + Math.abs(Number(n)).toFixed(d);
+    var v = Math.abs(Number(n)).toFixed(d);
+    return (n < 0 && Number(v) !== 0 ? '-$' : '$') + v;
   }
 
   /* body.between: no offer, and the card has nothing to say but that. In
@@ -6444,11 +6458,95 @@
       .join(' ');
   }
 
+  /* A new offer on the record, by the stream or by reseedRecord after a
+   * reconnect: one place, so the mark, the failed write and the dropoff read
+   * go at this moment and no other (forgetDest's count in
+   * rpi/test_dashboard.py). */
+  function freshRecord() {
+    // ...and the magnifier back to the whole phone: a new card is
+    // read whole (unzoom, by the picture's code).
+    if (typeof unzoom === 'function') unzoom();
+    tookState = false;
+    tookFailed = false;
+    // ...and its age starts here: server.js stamps offerAt at the same
+    // moment, a new id (see tookAge).
+    recordAt = Date.now();
+    // ...and the destination read off the last card, which belongs to
+    // that card and not to this one.
+    //
+    // `destSaid` was cleared by a press, by a held order ending, and by
+    // a page load — and by nothing at all on the screening path, which
+    // is the path the passive capture made ordinary. Screen a card that
+    // prints "Customer dropoff", tap the pin on the phone, decline, and
+    // the next card arrived with the button already green: "Dropoff read
+    // as 123 Oak St. Press again to read it afresh", naming a job the
+    // driver had just turned down.
+    //
+    // The worse half is the silence. `wants` — the amber "this one needs
+    // a press" state — is gated on `!destSaid`, so a card that genuinely
+    // refuses a destination stopped asking for one. Accept it and every
+    // stack verdict for the rest of that delivery reads ENDS ?, with the
+    // one control that would fix it sitting there claiming the answer
+    // was already in.
+    //
+    // /api/status is fetched at load and after a reconnect (reseedRecord)
+    // — it is not a poll — so nothing downstream was ever going to catch
+    // this up.
+    forgetDest();
+    // ...and so does a failed one. "Nothing on that screen read as an
+    // address" is an answer about the card the driver was looking at
+    // when they pressed; carried onto the next card it is a complaint
+    // about a press that was never made, on a button that would then be
+    // refusing to ask for the press the new card actually needs — see
+    // `wants`, which this suppresses.
+    destFailed = false;
+  }
+
+  /* The offer on record, asked of /api/status again after the stream comes
+   * back. The replay at /api/events sends the last READING and never the
+   * offer (server.js's replay), and onRecord moves only on a message that
+   * carries one: a card recorded and gone from the phone while the stream was
+   * down (a server restart, a dropped link) left "Took $9.80?" naming the card
+   * before it, and a press wrote `accepted` on that one's row — a tick the
+   * journal cannot unwrite, and none on the card actually taken. Seeded as
+   * the load seeds it; the mark, the failed write and the dropoff read reset
+   * only for a DIFFERENT id, so a reconnect over the same card keeps a mark
+   * already made. Dropped when the stream moved the record meanwhile
+   * (recordSeq): that message is newer than this answer. */
+  var recordSeq = 0;
+  function reseedRecord() {
+    var seq = recordSeq;
+    fetch('/api/status').then(function (r) { return r.json(); }).then(function (s) {
+      if (seq !== recordSeq || !s || !s.offer || !s.offer.id) return;
+      var newCard = !onRecord || onRecord.id !== s.offer.id;
+      if (newCard) {
+        freshRecord();
+        tookState = !!s.offer.accepted;
+      } else if (s.offer.accepted) {
+        tookState = true;
+      }
+      onRecord = s.offer;
+      recordAt = typeof s.offerAgeMs === 'number' && s.offerAgeMs >= 0
+        ? Date.now() - s.offerAgeMs : (newCard ? null : recordAt);
+      showTook();
+      if (newCard && choosing) drawChooser();
+      showDest();
+      // ...and the status row, as the stream's new card does: the card that
+      // came and went in the outage is a row on disk the counts lack.
+      if (newCard) shiftSoon();
+    }).catch(function () {});
+  }
+
   function connect() {
     var src = new EventSource('/api/events');
+    var opened = 0;
     src.onopen = function () {
       socketUp = true;
       showConnection();
+      // Every open after the first is a reconnect (EventSource's own retry):
+      // see reseedRecord.
+      opened += 1;
+      if (opened > 1) reseedRecord();
     };
     src.onmessage = function (e) {
       var msg;
@@ -6605,44 +6703,10 @@
       if (msg.offer && msg.offer.id) {
         var newCard = !onRecord || onRecord.id !== msg.offer.id;
         if (newCard) {
-          // ...and the magnifier back to the whole phone: a new card is
-          // read whole (unzoom, by the picture's code).
-          if (typeof unzoom === 'function') unzoom();
-          tookState = false;
-          tookFailed = false;
-          // ...and its age starts here: server.js stamps offerAt at the same
-          // moment, a new id (see tookAge).
-          recordAt = Date.now();
-          // ...and the destination read off the last card, which belongs to
-          // that card and not to this one.
-          //
-          // `destSaid` was cleared by a press, by a held order ending, and by
-          // a page load — and by nothing at all on the screening path, which
-          // is the path the passive capture made ordinary. Screen a card that
-          // prints "Customer dropoff", tap the pin on the phone, decline, and
-          // the next card arrived with the button already green: "Dropoff read
-          // as 123 Oak St. Press again to read it afresh", naming a job the
-          // driver had just turned down.
-          //
-          // The worse half is the silence. `wants` — the amber "this one needs
-          // a press" state — is gated on `!destSaid`, so a card that genuinely
-          // refuses a destination stopped asking for one. Accept it and every
-          // stack verdict for the rest of that delivery reads ENDS ?, with the
-          // one control that would fix it sitting there claiming the answer
-          // was already in.
-          //
-          // /api/status is fetched once, at load — it is not a poll — so
-          // nothing downstream was ever going to catch this up.
-          forgetDest();
-          // ...and so does a failed one. "Nothing on that screen read as an
-          // address" is an answer about the card the driver was looking at
-          // when they pressed; carried onto the next card it is a complaint
-          // about a press that was never made, on a button that would then be
-          // refusing to ask for the press the new card actually needs — see
-          // `wants`, which this suppresses.
-          destFailed = false;
+          freshRecord();
         }
         onRecord = msg.offer;
+        recordSeq += 1;
         showTook();
         // ...and the chooser, whose "This card" is about the card on the
         // record when it opened: with another one there, drawn without it.
@@ -7729,6 +7793,12 @@
     // evidence only), which the order and its "saves N min" leave out.
     var planDoors = holdingNow && plan && MV && MV.plannerDoors && MV.fastestOrder
       ? MV.plannerDoors(plan, done, plannerPassedNow()) : [];
+    // ...and whether a pickup still to collect is no door of these (a
+    // street with no number, or none): no order is said through a trip that
+    // leaves it out (MV.plannerPickupGap). A map-view.js from before it
+    // gives no word, so no order: the safe side.
+    var planGap = planDoors.length
+      ? !(MV.plannerPickupGap && !MV.plannerPickupGap(plan, done)) : false;
     /* ...and where the held order's run starts when no card's fix starts it
        (between offers, or a card that came up with none): the live fix,
        kept per leg and per ROUTE_MOVE_M (MV.routeFrom), so the run goes car
@@ -7843,7 +7913,7 @@
              tapped: { pickup: !!tapped, dropoff: !!o.dropoff && o.dropoffFrom === 'popup' },
              held: held, heldPlace: heldPlace,
              heldPicks: heldPicks, donePicks: donePicks, names: names,
-             heldDrops: heldDrops, planDoors: planDoors,
+             heldDrops: heldDrops, planDoors: planDoors, planGap: planGap,
              // The two cards the line is measured with: this one, whose fix
              // is where the car was when it came up, and the one the order in
              // the car came from, whose own fix and distance its end is
@@ -7915,6 +7985,8 @@
                // one walks again.
                + (planDoors.length ? '>pd' + planDoors.map(function (d) {
                    return d.label + '=' + d.q + (d.done ? '✓' : ''); }).join('>') : '')
+               // ...and whether a pickup off those doors is still to collect.
+               + (planGap ? '!pg' : '')
                // ...and the order of the run through both: a planner read
                // that places both ends moves the run under the same places.
                + (runs ? '>' + runs.runs.map(function (r) {
@@ -8144,8 +8216,12 @@
     var car = here || want.carNow;
     // The order only with the car and every stop ahead at its DOOR: a stop
     // left out, or a guessed area in, would be an order through some other
-    // trip.
-    if (!car || ahead.length < 2 || !ahead.every(function (x) { return ok(x.at) && !x.at.approx; })) {
+    // trip. Nor with a pickup still to collect that is no door here at all
+    // (want.planGap, MV.plannerPickupGap): fastestOrder's pickup-first rule
+    // only knows the pickups it is handed, so "D2 D1 · saves 14 min" was
+    // said with that food still in the store.
+    if (!car || ahead.length < 2 || want.planGap
+        || !ahead.every(function (x) { return ok(x.at) && !x.at.approx; })) {
       return out;
     }
     var pts = ahead.map(function (x) { return x.at; });

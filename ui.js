@@ -223,15 +223,18 @@
 
   function money(n, decimals) {
     if (n === null || !isFinite(n)) return '--';
-    var neg = n < 0;
     var v = Math.abs(n).toFixed(decimals);
+    // A minus only on what is printed: -0.04 at one place was "-$0.0".
+    var neg = n < 0 && Number(v) !== 0;
     return (neg ? '-$' : '$') + v;
   }
 
   function rateText(perHour) {
     if (perHour === null) return '--';
     // Whole dollars once the number gets wide, so it always fits on one line.
-    var decimals = Math.abs(perHour) >= 100 ? 0 : 1;
+    // Asked of the tenth it prints as: 99.96 tested narrow and came out
+    // "$100.0", one character wider than "$100".
+    var decimals = Math.abs(Math.round(perHour * 10) / 10) >= 100 ? 0 : 1;
     return money(perHour, decimals);
   }
 
@@ -554,7 +557,16 @@
       // rig: every LOG ended in "N kept on this phone — the rig did not
       // answer", over the top of "Logged $30/hr", for ever, about a machine
       // that was never there.
-      if (!result.ok && rigSeen()) {
+      // A refusal is a server answering (403: SYNC_TOKEN is set there), so it
+      // is said whether or not a rig was seen before, and not as the rig
+      // failing to answer — that sent the driver after the network.
+      if (result.refused) {
+        var held = history.filter(function (h) { return h.rowId && h.sent === false; }).length;
+        if (held) {
+          toast((held === 1 ? 'Kept on this phone' : held + ' kept on this phone')
+                + ' — the server refused this page\'s rows (sync token is set)');
+        }
+      } else if (!result.ok && rigSeen()) {
         var kept = history.filter(function (h) { return h.rowId && h.sent === false; }).length;
         if (kept) {
           toast(kept === 1 ? 'Kept on this phone — the rig did not answer'

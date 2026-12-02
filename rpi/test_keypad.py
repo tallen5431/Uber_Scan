@@ -486,6 +486,21 @@ const [base] = process.argv.slice(2);
   await page.unroute('**/api/status');
   await page.unroute('**/api/journal/ingest');
 
+  // --- a server that refuses this page's rows ---------------------------------
+  // /api/journal/ingest answers 403 where SYNC_TOKEN is set, and a browser
+  // page never carries the token. That read as the rig not answering, which
+  // sends the driver after the network; it is said as a refusal, rig seen or
+  // not, and the entry stays queued.
+  await page.route('**/api/journal/ingest', r => r.fulfill({
+    status: 403, contentType: 'application/json', body: '{"ok":false,"error":"bad token"}' }));
+  await open({ [SETTINGS]: SEEDED, [DRAFT]: null, [HISTORY]: null,
+               'uberscan.rig.seen': null, 'uberscan.unsent.v1': null });
+  await type(['2', '2', 'next', '4', '0', 'log']);
+  await page.waitForTimeout(500);
+  out.turnedAway = { toast: await page.evaluate(() => (document.getElementById('toast') || {}).textContent || ''),
+                     queued: await page.evaluate(() => JSON.parse(localStorage.getItem('uberscan.unsent.v1') || '[]').length) };
+  await page.unroute('**/api/journal/ingest');
+
   // --- the cost per mile reaches the rig, and says whether it did ------------
   // This server runs with SCANNER=0 — the copy at home's configuration — so
   // the first answer is the real one from a machine with no scanner.
@@ -931,6 +946,30 @@ eq('the next LOG carries the kept one with it',
 no_('...and the history stops saying kept', 'kept here only' in (got.get('listAfter') or ''))
 eq('opening the page again re-sends nothing that already arrived',
    len(got.get('loggedReload') or []) - before, 3)
+
+ta = got.get('turnedAway') or {}
+ok_('a server that refuses the keypad\'s rows (403) is said as a refusal, not as the rig '
+    'not answering (%r)' % ta.get('toast'),
+    'refused this page\'s rows (sync token is set)' in (ta.get('toast') or '')
+    and 'did not answer' not in (ta.get('toast') or ''))
+eq('...and the entry stays queued', ta.get('queued'), 1)
+
+# A rate that rounds across the width, or onto zero: ui.js asked whether a
+# rate was wide before rounding it, so 99.96 came out "$100.0", a place wider
+# than "$100", and money() put a minus on -0.04's "$0.0". Private to ui.js's
+# closure, so lifted out as test_scanjs.py lifts scan.js's validBox.
+said = subprocess.run(
+    ['node', '-e',
+     'const s=require("fs").readFileSync(%r,"utf8");'
+     'const m=s.match(/function money[\\s\\S]*?\\n  \\}/)[0];'
+     'const r=s.match(/function rateText[\\s\\S]*?\\n  \\}/)[0];'
+     'const f=new Function(m + r + ";return rateText")();'
+     'console.log(JSON.stringify([99.96,99.94,-99.96,-0.04,100.4,9.84,null].map(f)));'
+     % os.path.join(ROOT, 'ui.js')],
+    capture_output=True, text=True).stdout.strip()
+eq('the keypad rounds a rate before it asks its width and its sign', said,
+   json.dumps(['$100', '$99.9', '-$100', '$0.0', '$100', '$9.8', '--'],
+              separators=(',', ':')))
 
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d keypad checks passed' % ok)

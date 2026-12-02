@@ -1264,6 +1264,30 @@
     return out;
   }
 
+  /* plannerPickupGap(stops, done): whether the held planner has a pickup
+   * still to collect that plannerDoors left out — a street with no house
+   * number ("Oak Plaza", or one the read lost the number of), or no street at
+   * all — and that `done` (the panel's visitedNow(), by pickupKey) does not
+   * say was visited. fastestOrder's rule (a pickup before every dropoff it
+   * may be for) only knows the pickups it is handed, so with one of these
+   * left out it offered "D2 D1 · saves 14 min" with that food still in the
+   * store, measured against an app path that was missing the stop too
+   * (checked on invented stops: '12 Elm St' visited, 'Oak Plaza' not, two
+   * numbered dropoffs). plannerRun asks this and says no order while it is
+   * true: the doors are still drawn, only the order and its "saves" go. A
+   * numberless pickup already visited is no gap — its food is in the car. */
+  function plannerPickupGap(stops, done) {
+    var visited = Array.isArray(done) ? done : [];
+    return (Array.isArray(stops) ? stops : []).some(function (s) {
+      if (!s || s.kind !== 'pickup') return false;
+      var q = pickupKey(s);
+      if (q && visited.indexOf(q) !== -1) return false;
+      // A door plannerDoors keeps: in `ahead`, so the every-stop-at-its-door
+      // guard already refuses the order while it is unplaced.
+      return !(q && typeof s.street === 'string' && /^\d+[A-Za-z]? \S/.test(s.street.trim()));
+    });
+  }
+
   /* The fastest order to call at `stops` from the car, under the one rule a
    * delivery cannot break: a pickup before every dropoff it may be for.
    *
@@ -6172,6 +6196,7 @@
            // ...and every planner door mapped, the fastest order through
            // them said (the owner, 31 Oct).
            plannerDoors: plannerDoors, fastestOrder: fastestOrder, crowMatrix: crowMatrix,
+           plannerPickupGap: plannerPickupGap,
            orderWords: orderWords, orderKey: orderKey, FASTEST_EXACT_MAX: FASTEST_EXACT_MAX,
            ORDER_SAME_S: ORDER_SAME_S, ORDER_SAME_M: ORDER_SAME_M,
            pickInDisc: pickInDisc, nbxRefusal: nbxRefusal,

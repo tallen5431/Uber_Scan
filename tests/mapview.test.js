@@ -4645,6 +4645,47 @@ async function nucbox() {
         rAhead.appCost, MV.orderWords(aheadDoors, rAhead, 'road')],
        [['P1', 'D2', 'D3'], [0, 2, 1], 540, 900, 'fastest order: P1 D3 D2 · saves 6 min vs the app\'s']);
 
+    // A pickup with no house number (the review's hole): plannerDoors leaves
+    // 'Oak Plaza' out, so the order ran through the two dropoffs alone — "D2
+    // D1 · saves 14 min" with the Oak Plaza food still in the store.
+    // plannerPickupGap is the word plannerRun refuses the order on; this is
+    // that refusal walked in node (no order, no words) beside the all-door
+    // planner, whose order is said as before.
+    var gapPlan = [
+      { kind: 'pickup', name: 'Taco Place', street: 'Oak Plaza', city: 'Tellmoor',
+        line: 'Oak Plaza, Tellmoor' },
+      { kind: 'pickup', name: 'Burger Spot', street: '12 Elm St', city: null, line: null },
+      { kind: 'dropoff', name: 'Ash R.', street: '5 Ash Rd', city: null, line: null },
+      { kind: 'dropoff', name: 'Fir L.', street: '9 Fir Ln', city: null, line: null }
+    ];
+    var gapDone = ['12 Elm St,'];
+    // The app's order D1 (at 10) then D2 (at 2) from the car at 0: 18 min,
+    // against 10 for D2 first.
+    var gapCost = (function (xs) {
+      return xs.map(function (a) { return xs.map(function (b) { return Math.abs(a - b) * 60; }); });
+    })([0, 10, 2]);
+    var orderSaid = function (stops, done) {
+      var ahead = MV.plannerDoors(stops, done).filter(function (d) { return !d.done; });
+      if (ahead.length < 2 || MV.plannerPickupGap(stops, done)) return null;
+      var r = MV.fastestOrder(ahead, gapCost);
+      return r ? MV.orderWords(ahead, r, 'road') : null;
+    };
+    eqJ('[fastest order] a pickup still to collect with no house number is a gap, and no order '
+       + 'is said through the two dropoffs without it; visited, or a numbered door, it is none',
+       [MV.plannerPickupGap(gapPlan, gapDone), orderSaid(gapPlan, gapDone),
+        MV.plannerPickupGap(gapPlan, gapDone.concat(['Oak Plaza, Tellmoor'])),
+        orderSaid(gapPlan, gapDone.concat(['Oak Plaza, Tellmoor'])),
+        MV.plannerPickupGap(plan, ['780 Tansy Ln,']),
+        MV.plannerPickupGap(gapPlan.slice(1), gapDone)],
+       [true, null, false, 'fastest order: D2 D1 · saves 8 min vs the app\'s', false, false]);
+    eqJ('[fastest order] ...a pickup with no street at all is a gap too (nothing says it was '
+       + 'visited); a dropoff with none is no pickup, and no planner is no gap',
+       [MV.plannerPickupGap([{ kind: 'pickup', name: 'Taco Place', street: null }].concat(
+          gapPlan.slice(1)), gapDone),
+        MV.plannerPickupGap(gapPlan.slice(1).concat([{ kind: 'dropoff', street: null }]), gapDone),
+        MV.plannerPickupGap(null, null)],
+       [true, false, false]);
+
     // A GPS STOP at a door (doorStopStep): the server's arrival rule, not a
     // drive-past. Fixes at the door every 10 s; 0.0009° of latitude is ~100 m.
     var door = { lat: 34.0, lon: -44.5 };
