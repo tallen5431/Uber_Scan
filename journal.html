@@ -5638,8 +5638,9 @@
         + 'are left out, since an early press makes an order look faster' : '')
       + (cvr.addons ? '; ' + cvr.addons + (cvr.addons === 1 ? ' add-on is' : ' add-ons are')
         + ' left out, since its card\'s minutes are only what it adds to the trip' : '')
-      + (cvr.together ? '; ' + cvr.together + ' of the ' + cvr.n + ' were in the car with '
-        + 'another order, which can stretch either' : '')
+      + (cvr.together ? '; ' + cvr.together + (cvr.together === 1 ? ' was' : ' were')
+        + ' in the car with another order and ' + (cvr.together === 1 ? 'is' : 'are')
+        + ' left out, since two clocks that overlap count the shared minutes twice' : '')
       + '. 1.20× is a fifth longer than the card said. The card\'s miles are not '
       + 'checked here: this page has no driven miles per order (the Shift page has them '
       + 'for one day at a time).';

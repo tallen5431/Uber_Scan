@@ -2637,7 +2637,10 @@ function placeTook(took, marked, inCar, now) {
 }
 
 function placeTookIn(took, marked, inCar, now) {
-  var out = { replaced: [], added: false, putDownPay: null };
+  // `reoffer`: the order put down because this card is ITS card offered again
+  // (Assemble.reOffer), else null. Its drop row says so (markRoute), so the
+  // fold can tell one job paid once from two jobs (supersededBy).
+  var out = { replaced: [], added: false, putDownPay: null, reoffer: null };
   var same = inCar.filter(function (o) { return o.id === took.id; })[0] || null;
   var base = null;
   if (isAddOnCard(marked)) {
@@ -2681,6 +2684,15 @@ function placeTookIn(took, marked, inCar, now) {
     if (before.length) {
       out.replaced = before;
       shadows = before.slice();
+      // The hold is the same either way; only the drop row is told. With
+      // carrying two off a replaced trip is ordinarily one that finished
+      // without a Drop, and both are counted, rightly. The re-offer rule is
+      // strict (both ends read and the same, the same miles and minutes, a
+      // new pay, inside HELD_CARD_MS of the Took), so a match here is the
+      // same job sent again, not a second job.
+      out.reoffer = before.filter(function (o) {
+        return Assemble.reOffer(o, marked, now, HELD_CARD_MS);
+      })[0] || null;
     }
     placed(inCar.filter(function (o) { return before.indexOf(o) === -1; }).concat([took]));
     return out;
@@ -2690,6 +2702,7 @@ function placeTookIn(took, marked, inCar, now) {
   })[0];
   if (again) {
     out.replaced = [again];
+    out.reoffer = again;
     placed(inCar.map(function (o) { return o === again ? took : o; }));
     return out;
   }
@@ -5228,7 +5241,25 @@ function storeWaitsPath() {
  * points"): a Drop or chooser row with a `finished` row naming it (same id,
  * `dropAt` its `at`) ends at the finished row's `at`, `by: 'finished-door'`,
  * 'finished-area' or 'finished-stop' (the weakest: the first stop after
- * the car moved off), the press kept as `pressedAt` / `pressedBy`. */
+ * the car moved off), the press kept as `pressedAt` / `pressedBy`.
+ *
+ * NOT EVERY DROP ROW IS AN ORDER ENDED. Three kinds are left out, as the
+ * order records and the shift report (tools/shift_report.py, _undone and
+ * the final-mark rule) already leave them out:
+ *   - a press ↶ Undo took back: restoreDrop's undo row names it (its id and
+ *     `dropAt`), as orderRecords reads it;
+ *   - `by: 'offers'`, the offers page's ✓ taken back on an order still in
+ *     the car (markRoute): a withdrawal of the Took, not a delivery. The
+ *     panel's own untick writes no drop row at all;
+ *   - any order whose newest word on `accepted` is not a tick — the ✓ taken
+ *     back after the order had already left the car, or Passed. Read off the
+ *     marks themselves, not the folded offer: an offer nobody marked and one
+ *     whose mark was withdrawn fold to the same row.
+ * Each became a run of a minute or two, and the order's real end a second
+ * run for the same id: a Drop pressed by mistake at 90 s on a $15 card and
+ * undone read as $600/hr real at 0.05 of its card, in medians the offers
+ * page draws over a few dozen timed orders, in cardVsReal and in the Gold
+ * card's orders taken (goldOrders). */
 function finishedBy(by) {
   return by === 'finished-door' || by === 'finished-area' || by === 'finished-stop';
 }
@@ -5237,18 +5268,34 @@ function takenRuns(rows, floor, offers) {
   var byId = {};
   (offers || []).forEach(function (o) { if (o && typeof o.id === 'string') byId[o.id] = o; });
   var finished = {};
+  var undone = {};
+  // The newest word on `accepted` per offer id, folded as latestPerOffer
+  // folds it (by `at`, the later row winning a tie): taken only if a tick.
+  var said = {};
+  // Offer ids whose order record names another order carried with it.
+  var withOthers = {};
   (rows || []).forEach(function (r) {
+    if (r && r.kind === 'undo' && r.undoes === 'drop' && typeof r.id === 'string'
+        && typeof r.dropAt === 'number') undone[JSON.stringify([r.id, r.dropAt])] = true;
+    if (r && r.kind === 'mark' && typeof r.id === 'string' && r.accepted !== undefined) {
+      var when = typeof r.at === 'number' && isFinite(r.at) ? r.at : 0;
+      if (!said[r.id] || when >= said[r.id].at) said[r.id] = { at: when, took: r.accepted === true };
+    }
     if (r && r.kind === 'finished' && typeof r.id === 'string' && typeof r.at === 'number'
         && typeof r.dropAt === 'number' && r.at >= r.dropAt
         && (r.how === 'door' || r.how === 'area' || r.how === 'stop')) {
       finished[JSON.stringify([r.id, r.dropAt])] = r;
     }
+    if (r && r.kind === 'order' && typeof r.offer === 'string'
+        && Array.isArray(r['with']) && r['with'].length) withOthers[r.offer] = true;
   });
   var out = [];
   (rows || []).forEach(function (r) {
     if (!r || r.kind !== 'drop' || typeof r.id !== 'string' || typeof r.at !== 'number'
         || typeof r.acceptedAt !== 'number' || r.at < r.acceptedAt) return;
     if (floor && r.acceptedAt < floor) return;
+    if (r.by === 'offers' || undone[JSON.stringify([r.id, r.at])]) return;
+    if (said[r.id] && !said[r.id].took) return;
     var o = byId[r.id];
     if (!o) return;
     var run = { id: r.id, app: o.app || null, pay: o.pay, minutes: o.minutes, miles: o.miles,
@@ -5265,7 +5312,29 @@ function takenRuns(rows, floor, offers) {
       run.endedAt = f.at;
       run.by = 'finished-' + f.how;
     }
+    if (r.reoffer === true) run.reoffer = true;
+    run.together = run.carried >= 2 || withOthers[r.id] === true;
     out.push(run);
+  });
+  // ...and BOTH orders of a pair are together, not only the one put down
+  // first. `carried` is how many were in the car at the moment of the drop
+  // (putDown), so of A taken, B taken ten minutes later, A put down, B put
+  // down, only A's row says 2. B is the order whose clock ran across A's
+  // delivery, and it read as driven alone: on four such pairs of 20-minute
+  // cards on 30-minute clocks, the four Bs still read 1.5x where the pairs
+  // were 1.0x. So, as tools/shift_report.py's _alongside reads it: an
+  // order is together when its Took-to-end overlaps another order's, or
+  // when its record names another carried with it (`with`, for a partner
+  // whose Took fell before the window). Not against an expiry (its end is
+  // the card's clock run out, a bound and not a measurement: _alongside's
+  // '?') nor a re-offer put down by its own card sent again (the same job,
+  // its end that Took).
+  var ends = out.filter(function (p) { return p.by !== 'expiry' && p.reoffer !== true; });
+  out.forEach(function (run) {
+    if (run.together) return;
+    run.together = ends.some(function (p) {
+      return p !== run && p.id !== run.id && run.tookAt < p.endedAt && p.tookAt < run.endedAt;
+    });
   });
   return out;
 }
@@ -5346,12 +5415,24 @@ function storeWaitsOut() {
  *                minutes over. An Uber add-on is left out and counted
  *                (`addons`): its card's minutes are only what it adds to the
  *                trip ("+8 min"), and its real time is the trip's. An order
- *                carried with another stays in and is counted (`together`):
- *                its clock is still its own. Real MILES are not here: the per-order GPS
+ *                carried with another is left out too and counted beside
+ *                (`together`: takenRuns, both orders of a pair, by its drop
+ *                row's `carried`, its record's `with` or a Took-to-end that
+ *                overlaps another order's). Its clock was
+ *                once called its own, and it is not: an order taken while
+ *                another was in the car runs Took to put-down across the
+ *                other's delivery as well, so two clocks that overlap count
+ *                the shared stretch twice. Worked by hand from tools/strategy
+ *                .js, which made the same choice: four invented pairs of
+ *                20-minute $15 cards on 30-minute clocks, the second taken 10
+ *                minutes after the first, read 1.5x the card and $30/hr,
+ *                where each pair's 40 minutes against its 40 card minutes was
+ *                1.0x and $45/hr. Real MILES are not here: the per-order GPS
  *                miles are worked out by the end-of-shift report off the
  *                GPS logs, one day per run, and nothing on this route has
  *                them; `miles` says so rather than inventing a figure.
- *   realByPerMile  for the same door-measured orders, pay over the real
+ *   realByPerMile  for the same door-measured orders (carried together left
+ *                out and counted, those with a $/mi, as above), pay over the real
  *                hours (gross, as takenRuns carries the pay) grouped by the
  *                card's $/mi band, with n and the median.
  *   refigured    each counted offer's $/hr with its card minutes scaled by
@@ -5446,12 +5527,27 @@ function doorRuns(taken) {
   }).map(function (t) {
     var real = (t.endedAt - t.tookAt) / 60000;
     return { app: t.app || 'other', card: t.minutes, real: real, pay: t.pay,
-             ppm: ppmOf(t), ratio: real / t.minutes, together: t.carried >= 2 };
+             ppm: ppmOf(t), ratio: real / t.minutes,
+             together: t.together === true || t.carried >= 2 };
   });
 }
 
+// The door runs a ratio or a rate may be taken from: not one carried with
+// another order, whose clock overlaps the other's (see above).
+function aloneRuns(taken) {
+  return doorRuns(taken).filter(function (r) { return !r.together; });
+}
+
+// How many door runs were left out for that: of those with a $/mi when
+// `perMile`, so realByPerMile's count is over the same orders as its `n`.
+function togetherRuns(taken, perMile) {
+  return doorRuns(taken).filter(function (r) {
+    return r.together && (!perMile || r.ppm !== null);
+  }).length;
+}
+
 function cardVsReal(taken) {
-  var runs = doorRuns(taken);
+  var runs = aloneRuns(taken);
   var list = taken || [];
   return {
     n: runs.length,
@@ -5461,8 +5557,9 @@ function cardVsReal(taken) {
     }).length,
     // Add-ons put down at the door, left out (see above).
     addons: list.filter(function (t) { return atDoor(t) && t.addon === true; }).length,
-    // Of those measured, how many were in the car with another order.
-    together: runs.filter(function (r) { return r.together; }).length,
+    // Put down at the door while another order was in the car: left out of
+    // the ratios, and counted here (see above).
+    together: togetherRuns(taken),
     // No per-order driven miles reach this route; see above.
     miles: null,
     apps: appsOf(runs).map(function (app) {
@@ -5479,9 +5576,10 @@ function cardVsReal(taken) {
 }
 
 function realByPerMile(taken) {
-  var runs = doorRuns(taken).filter(function (r) { return r.ppm !== null; });
+  var runs = aloneRuns(taken).filter(function (r) { return r.ppm !== null; });
   return {
     n: runs.length,
+    together: togetherRuns(taken, true),
     bands: PER_MILE_RATES.map(function (b) {
       var rates = runs.filter(function (r) { return r.ppm >= b[0] && r.ppm < b[1]; })
         .map(function (r) { return r.pay / (r.real / 60); }).sort(function (a, b2) { return a - b2; });
@@ -8728,17 +8826,39 @@ var paired = [];
 function recordPairing(offer, now, reading) {
   var held = holding(now);
   if (!held || !offer || typeof offer.id !== 'string') return;
-  var pairKey = pairedWith(now, held).map(holdIdOf).join(' ') + '\n' + offer.id;
+  // The car as it stood when the card arrived, taken NOW and handed to
+  // writePairing, so that only the on-time hint can arrive late. The row
+  // used to read the car again when it was finally written, up to
+  // ONTIME_WAIT_MS later, and a ✓ Took on this same card inside that wait
+  // had put the card in the car by then: with carrying two on it was a
+  // second order, and an Uber add-on joined the trip, which made
+  // carryingTwo true with the flag off. Reproduced through this server
+  // with the router slow: the pair row said heldCount 2 and stack.over 2,
+  // heldAlso held the offer itself, and the range counted the offer's money
+  // and minutes twice. The journal is append-only, and the rows it spoils
+  // are exactly the taken pairs the offers page grades. The panel never
+  // had this fault (heldOwnCard); the row had no such check. The offer's own
+  // id is struck out as well, as sameStoreOf always has, in case a card
+  // ever arrives already in the car.
+  var notOffer = function (h) { return h && h.id !== offer.id; };
+  var car = {
+    orders: pairedWith(now, held).filter(notOffer),
+    all: heldOrders(now).filter(notOffer),
+    two: carryingTwo(now)
+  };
+  car.same = sameStoreOf(car.orders, offer);
+  var pairKey = car.orders.map(holdIdOf).join(' ') + '\n' + offer.id;
   if (paired.indexOf(pairKey) !== -1) return;
   paired = paired.concat([pairKey]).slice(-PAIRED_MAX);
   // With the on-time hint still being asked of the NucBox (onTimeHint), the
   // row waits for it, ONTIME_WAIT_MS at most, and is written as it stood at
-  // `now`. With no router set it is written here and now, as it always was.
+  // `now` (`car`, above). With no router set it is written here and now, as
+  // it always was.
   var wrote = false;
   var go = function (hint) {
     if (wrote) return;
     wrote = true;
-    writePairing(offer, now, reading, held, hint || null);
+    writePairing(offer, now, reading, held, hint || null, car);
   };
   var hint = onTimeHint(offer, now, go);
   if (hint !== undefined) return go(hint);
@@ -8751,7 +8871,10 @@ function appOrNull(a) {
   return a === 'uber' || a === 'doordash' ? a : null;
 }
 
-function writePairing(offer, now, reading, held, hint) {
+// `car` is recordPairing's snapshot of the car at `now`: the orders the offer
+// is weighed against, every order in it, whether carrying two was in force,
+// and the store it shares. Never read here again (recordPairing says why).
+function writePairing(offer, now, reading, held, hint, car) {
   // The driver's money, off the READING — not off the offer line.
   //
   // The offer line is what scan_pi.emit_offer() prints, and it has never
@@ -8777,7 +8900,7 @@ function writePairing(offer, now, reading, held, hint) {
   // Against what the pair line weighed it against (pairedWith): every order
   // in the car while carrying two is on. The offer line carries its own
   // screen, so an add-on is typed here without addOnAsCarded.
-  var s = Advice.stackMany(pairedWith(now, held), timedLikeTheHeldJob(offer),
+  var s = Advice.stackMany(car.orders, timedLikeTheHeldJob(offer),
                            { target: money.target, band: money.band,
                              costPerMile: money.costPerMile }, now);
   // ...and if there is no reading to take them from, the honest row says the
@@ -8785,7 +8908,7 @@ function writePairing(offer, now, reading, held, hint) {
   // already means "it said nothing", which is a different claim, so this is
   // said in its own field.
   var judged = typeof money.target === 'number';
-  var all = heldOrders(now);
+  var all = car.all;
   var row = {
     v: 1, kind: 'pair', at: now, id: offer.id,
     // The order already in the car.
@@ -8859,7 +8982,7 @@ function writePairing(offer, now, reading, held, hint) {
   // was the card against the first order alone ("vs ① only" on the panel);
   // the journal is append-only, so the two kinds of row are told apart by
   // this and nothing else. Absent with one order, whose row is unchanged.
-  if (carryingTwo(now)) {
+  if (car.two) {
     row.heldAlso = all.slice(1).map(function (o) {
       return { pay: numOrNull(o.pay), minutes: numOrNull(o.minutes),
                dropoff: o.dropoff || null, scanned: !!o.dropoffScanned,
@@ -8873,7 +8996,7 @@ function writePairing(offer, now, reading, held, hint) {
   // store's name and door are on the rows they came from. Absent when none
   // is, or when nothing could tell, so a row written before it reads the
   // same as one with no shared store — which is what the glass said then.
-  var same = sameStoreOf(pairedWith(now, held), offer);
+  var same = car.same;
   if (same) row.sameStore = same.holdId;
   // ...and the on-time hint the card showed beside the pair line: 'both',
   // 'late1' (the order in the car), 'late2' (this offer) or null for none,
@@ -9725,9 +9848,11 @@ function inWindow(r, floor) {
   return at >= floor || at < CLOCK_BELIEVABLE_AFTER;
 }
 
-// A kind row the fold reads, for this floor: see above.
+// A kind row the fold reads, for this floor: see above. A re-offer's drop
+// row (supersededBy) at any age, as a mark is: it names a card, not a moment.
 function foldReads(r, floor) {
   if (r.kind === 'mark' || r.kind === 'rule') return true;
+  if (r.kind === 'drop' && r.reoffer === true) return true;
   return (r.kind === 'seen' || r.kind === 'pair') && (r.at || 0) >= floor;
 }
 
@@ -10131,6 +10256,7 @@ function latestPerOfferUncached(rows) {
   // and a clock — and folding it into either card would lose the other.
   var pairs = [];
   var readings = Object.create(null);
+  var superseded = Object.create(null);
 
   rows.forEach(function (r) {
     if (!r || typeof r !== 'object') return;
@@ -10228,6 +10354,18 @@ function latestPerOfferUncached(rows) {
     // pairing saying "passed" for as long as the process ran — measured
     // through this server: pass, withdraw, and the pair still read false.
     if (r.kind === 'pair') { pairs.push(Object.assign({}, r)); return; }
+    // An order put down because its card was offered again and taken again
+    // (markRoute's replaced drop row, `reoffer`): the card that took its
+    // place, written onto the first card below as `supersededBy`. Both stay
+    // taken, as the driver marked them; a count of what was taken counts
+    // the newest card of the chain only (shiftSummary).
+    if (r.kind === 'drop') {
+      if (r.reoffer === true && r.by === 'replaced' && typeof r.id === 'string'
+          && typeof r['for'] === 'string' && r['for'] && r['for'] !== r.id) {
+        superseded[r.id] = r['for'];
+      }
+      return;
+    }
     if (r.kind) return;                       // something newer than this reader
     // Copies, because `hidden` and `accepted` are written onto these below
     // and the rows readJournal hands over now live across requests.
@@ -10286,6 +10424,7 @@ function latestPerOfferUncached(rows) {
       }
     });
     if (winner) o.hidden = winner.hidden;
+    if (o.id && superseded[o.id]) o.supersededBy = superseded[o.id];
     var mark = o.id && marks[o.id];
     if (mark) {
       // Three answers, and the page needs all three kept apart: `true` taken,
@@ -11024,6 +11163,16 @@ function shiftSummary(rows, since) {
   });
   var rates = counted.map(function (o) { return o.perHour; })
     .sort(function (a, b) { return a - b; });
+  // What was taken: each job once. A card offered again at a new pay and
+  // ticked again is one job (the fold's supersededBy, off the replaced drop
+  // row); only the newest card of the chain is counted, and only while that
+  // card is itself still taken, so a ✓ withdrawn from the second card leaves
+  // the first counted. Its pay is the pay the job was finally taken at.
+  var takenIds = {};
+  counted.forEach(function (o) { if (o.accepted === true) takenIds[o.id] = true; });
+  var taken = counted.filter(function (o) {
+    return o.accepted && !(o.supersededBy && takenIds[o.supersededBy]);
+  });
   return {
     // Offers, not readings. latestPerOffer folds the four-to-fourteen readings
     // one card produces down to the one row that card became — counting rows
@@ -11035,20 +11184,23 @@ function shiftSummary(rows, since) {
     setAside: window.length - counted.length,
     // Counted FIRST, then accepted — the same order journal.html uses. Taking
     // it off the raw window instead would put a bigger number on the driving
-    // screen than the offers page shows for the same day.
-    took: counted.filter(function (o) { return o.accepted; }).length,
+    // screen than the offers page shows for the same day. ONE DIFFERENCE
+    // until journal.html reads it too: a card superseded by its own re-offer,
+    // both ticked, is one take here and still two in the offers page's
+    // counted/netTotal (its own package; this one fixed the driving screen).
+    took: taken.length,
     // ...and what those were worth, net, off the SAME rows the count comes
     // from. journal.html's netTotal, line for line: pay less the running cost
     // the row itself recorded, and the cost carried separately so the panel
     // can say "after costs" only when something was actually taken off. The
     // driving screen said "took 3" all shift and never what the three were
     // worth, which is the one number a driver wants at nine at night.
-    earned: counted.filter(function (o) { return o.accepted; })
+    earned: taken
       .reduce(function (t, o) {
         var c = (typeof o.cost === 'number' && isFinite(o.cost)) ? o.cost : 0;
         return t + (o.pay || 0) - c;
       }, 0),
-    earnedCost: counted.filter(function (o) { return o.accepted; })
+    earnedCost: taken
       .reduce(function (t, o) {
         return t + ((typeof o.cost === 'number' && isFinite(o.cost)) ? o.cost : 0);
       }, 0),
@@ -14518,6 +14670,9 @@ function markRoute(req, res) {
       // the pay of an order a Took past MAX_HELD put down (said).
       var addedHold = null;
       var putDownPay = null;
+      // ...and the order of those put down whose card this Took's card is,
+      // offered again (placeTook's `reoffer`), and the id it was taken under.
+      var reofferHold = null, reofferFor = null;
       var carriedAtTook = 0;
       var joinedAtTook = false;
       if (marked) {
@@ -14685,6 +14840,8 @@ function markRoute(req, res) {
           var placed = placeTook(took, marked, inCar, tookAt);
           replacedHold = placed.replaced;
           putDownPay = placed.putDownPay;
+          reofferHold = placed.reoffer;
+          reofferFor = took.id;
           if (placed.added) addedHold = took;
           // ...and the assembler told: its pool of planner pages is retried
           // against this hold, where everything read before the Took is
@@ -14750,6 +14907,18 @@ function markRoute(req, res) {
                           by: 'replaced' };
           // ...with two in the car at the press, as putDown says it.
           if (carriedAtTook >= 2) dropRow.carried = carriedAtTook;
+          // ...and, when this Took's card is the order's own card sent again
+          // at a new pay, which card took its place. Nothing withdrew the
+          // first card's ✓, so the fold kept both taken and the driving
+          // screen's shift line added both payouts into `earned`: one $14.90
+          // delivery, re-sent from $12.40 and ticked twice, read took 2 and
+          // $27.30. The row now says it was a re-offer (the fold's
+          // supersededBy), and no mark is ever written for the first card:
+          // the driver's ✓ stands as they made it.
+          if (r === reofferHold && reofferFor) {
+            dropRow.reoffer = true;
+            dropRow['for'] = reofferFor;
+          }
           return JSON.stringify(asAddOnRow(withOutcome(dropRow, r), r)) + '\n'
             // ...and its record (orderRow), ended by this Took.
             + orderLine(orderRow(r, 'replaced', dropNow, { carried: carriedAtTook }));
@@ -15883,7 +16052,7 @@ function route(req, res) {
             try { held = JSON.parse(before) || {}; } catch (e) { held = {}; }
             if (typeof held !== 'object' || Array.isArray(held)) held = {};
           }
-          var added = 0;
+          var added = 0, filled = 0;
           Object.keys(sent).forEach(function (k) {
             var v = sent[k];
             // A coordinate, or null for "asked, nothing there" — which is worth
@@ -15895,11 +16064,27 @@ function route(req, res) {
                   && typeof v.lat === 'number' && isFinite(v.lat)
                   && typeof v.lon === 'number' && isFinite(v.lon));
             if (!ok) return;
-            if (!Object.prototype.hasOwnProperty.call(held, k)) added++;
+            // THE FIRST ANSWER STANDS (AUDITS.md, Settled: the geocode cache):
+            // a key already held is left as it is. This assigned every key it
+            // was sent and wrote whenever one of them was new, and map.html
+            // sends its whole local cache on its first write after opening
+            // (onServer is {} until loadPlaces answers) — so whichever browser
+            // opened the map last replaced the other's answers, and a phone's
+            // null for a street the laptop had placed took that pin off every
+            // browser until Forget lookups. The one exception: a coordinate
+            // may fill a stored null. "Asked, nothing there" is a place not
+            // found, not a rival answer, and a coordinate is the more that
+            // was learnt; never the other way, a null over a coordinate.
+            if (Object.prototype.hasOwnProperty.call(held, k)) {
+              if (held[k] !== null || v === null) return;
+              filled++;
+            } else {
+              added++;
+            }
             held[k] = v;
           });
-          if (!added) {
-            return done(200, { ok: true, added: 0,
+          if (!added && !filled) {
+            return done(200, { ok: true, added: 0, filled: 0,
                                 stored: Object.keys(held).length });
           }
           var body = JSON.stringify(held) + '\n';
@@ -15924,7 +16109,7 @@ function route(req, res) {
                   console.error('places: ' + renameErr.message);
                   return done(500, { ok: false, error: 'could not save' });
                 }
-                done(200, { ok: true, added: added,
+                done(200, { ok: true, added: added, filled: filled,
                              stored: Object.keys(held).length });
               });
             });
