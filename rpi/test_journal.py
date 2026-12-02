@@ -1946,6 +1946,32 @@ _BARE = '${pay}\n© 20 min (1.5 mi) total\nMaple Grill (12 Fable Ct)\nOak Ln, Ha
 rows = [r for r in feed(fresh('corrects-bare.jsonl'),
                         [_BARE.format(pay='1.09'), _BARE.format(pay='9.09')]) if r]
 eq('[corrects] an unlabelled payout corrects nothing', len(set(r['id'] for r in rows)), 2)
+# ...nor a misread id, when the labelled read is the card it was a misread of.
+# A $12.99 card read clean twice, one glared pair locked as "$12.89 Gu ranteed"
+# (an offer of its own, the 17 Nov Open note), then $12.99 clean again: the
+# clean read used to rewrite the misread's id to $12.99 with `corrected`, so one
+# card ended under two ids at one payout. It is the first card back, and
+# _returning hands it its id with the seq carried on. Reads 4 s apart.
+_TW = ('${pay}\n{label} (incl. tip)\n$1.68 Boost+ included\n© 20 min (1.5 mi) total\n'
+       'Maple Grill (12 Fable Ct)\nOak Ln, Harrowen')
+_tw_a = _TW.format(pay='12.99', label='Guaranteed')
+_tw_b = _TW.format(pay='12.89', label='Gu ranteed')
+rows = [r for r in feed(fresh('corrects-twin.jsonl'), [_tw_a, _tw_a, _tw_b, _tw_a], step=4) if r]
+_tw_ids = sorted(set(r['id'] for r in rows), key=lambda i: [r['id'] for r in rows].index(i))
+eq('[corrects] a misread between two clean reads: the clean one is the first card back (%r)'
+   % [(r['id'], r['seq'], r['pay'], bool(r.get('corrected'))) for r in rows],
+   [(_tw_ids.index(r['id']), r['seq'], r['pay']) for r in rows],
+   [(0, 1, 12.99), (1, 1, 12.89), (0, 2, 12.99)])
+no_('[corrects] ...the misread is never rewritten to the right pay',
+    any(r.get('corrected') for r in rows))
+eq('[corrects] ...so the newest row per id leaves one id at $12.99, not two',
+   sorted({r['id']: r['pay'] for r in rows}.values()), [12.89, 12.99])
+# ...and a labelled correction of an unlabelled misread with no card to return
+# to is still a correction (the first case above, read at the same pace).
+rows = [r for r in feed(fresh('corrects-twin-alone.jsonl'), [_tw_b, _tw_a, _tw_a], step=4) if r]
+eq('[corrects] ...while a misread with no card before it is still corrected in place',
+   (len(set(r['id'] for r in rows)), (rows[-1].get('corrected') or {}).get('from')),
+   (1, 12.89))
 # same_card, which scan_pi asks for the health tally and the panel's doubt.
 _log = fresh('corrects-same.jsonl')
 feed(_log, [_cb('9.09')])
