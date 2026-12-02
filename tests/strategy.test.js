@@ -560,6 +560,17 @@ var extraX = extra.map(function (o) { return o.id === 'acc1' ? Object.assign({},
 var gxe = S.analyse({ offers: G.concat(extraX), orders: [tookOrder, addOrder], earnings: [phoneTrip] }).gold.line.earned;
 eq('gold: a taken card the rig could not price is left out of what the orders paid, and counted',
    [gxe.orders, gxe.unpriced, gx.line.earned.orders, gx.line.earned.unpriced], [gx.line.earned.orders - 1, 1, gx.line.earned.orders, 0]);
+// ...but a clean pay with no $/hr (no perHour, no card minutes) is a pay
+// all the same: what the orders paid divides by shift hours, not card
+// minutes, so it stays summed.
+var extraN = extra.map(function (o) {
+  if (o.id !== 'acc1') return o;
+  var c = Object.assign({}, o); delete c.perHour; delete c.minutes; return c;
+});
+var gxn = S.analyse({ offers: G.concat(extraN), orders: [tookOrder, addOrder], earnings: [phoneTrip] }).gold;
+eq('gold: a taken card read cleanly but with no $/hr stays in what the orders paid',
+   [gxn.counts.unpriced, gxn.line.earned.orders, gxn.line.earned.unpriced, gxn.line.earned.perShiftHour],
+   [gx.counts.unpriced + 1, gx.line.earned.orders, 0, gx.line.earned.perShiftHour]);
 eq('gold: left out and counted — Trip Radar, Early look, DoorDash, a reservation',
    [gx.counts.radar, gx.counts.early, gx.counts.doordash, gx.counts.reserve], [1, 1, 1, 1]);
 eq('...a card with no tag read is counted, as unknown; add-ons counted by the same rule',
@@ -739,6 +750,35 @@ eq('...the places report\'s held time takes the phone trip too, by the same rule
    [TB.heldOf([heldRun], [phoneHold, Object.assign({}, phoneHold, { key: 'e6', match: Object.assign({}, phoneHold.match, { offer: 'G2' }) })]),
     TB.heldOf([heldRun])],
    [[[at(17, 2, 31), at(17, 3, 0)], [at(17, 2, 8), at(17, 2, 18)]], [[at(17, 2, 31), at(17, 3, 0)]]]);
+// The card that began a phone trip is not inside its own hold. Uber's start
+// is whole minutes (truncated) and score() takes a sighting up to 10 min
+// after it, so the hold starts just after the card's own sighting (the
+// match's offeredAt). Twenty cards three minutes apart, oc7 seen 19:21:20
+// and accepted on the phone; Uber says 19:21 for 25 min. Held from Uber's
+// minute, oc7 sat in its own hold: free 20 to 11, held 0 to 9.
+var phoneEve = [];
+for (var pe = 0; pe < 20; pe++) phoneEve.push(card('oc' + pe, at(18, 19, 0, 20) + pe * 180000, 5, 30, 3));
+function phoneTripAt(startedAt, minutes) {
+  return { key: 'eo', app: 'uber', date: '2026-03-18', startedAt: startedAt, minutes: minutes, amount: 5,
+           match: { status: 'matched', offer: 'oc7', source: 'offer', cardPay: 5, offsetS: 0,
+                    offeredAt: at(18, 19, 21, 20) } };
+}
+var peBare = S.analyse({ offers: phoneEve, orders: [], boots: 20 });
+var peOwn = S.analyse({ offers: phoneEve, orders: [], boots: 20, earnings: [phoneTripAt('19:21', 25)] });
+eq('a phone trip\'s hold starts after the card that began it: that card stays free, the 8 after it in the trip are held',
+   [peBare.counts.free, peBare.counts.held, peOwn.counts.free, peOwn.counts.held, peOwn.passed.all.phone],
+   [20, 0, 12, 8, 1]);
+// Uber's start three minutes before the phone card: oc6 at 19:18:20 came
+// before the trip was taken, and is not busy.
+var peEarly = S.analyse({ offers: phoneEve, orders: [], boots: 20, earnings: [phoneTripAt('19:18', 28)] });
+eq('...a card between Uber\'s start and the phone card is not busy (free, not held)',
+   [peEarly.counts.free, peEarly.counts.held], [12, 8]);
+eq('...the hold itself: just after the sighting to Uber\'s finish; none where the sighting is past the finish',
+   [S.uberHolds([phoneTripAt('19:18', 28)], {}),
+    S.uberHolds([phoneTripAt('19:00', 20)], {})],
+   [[[at(18, 19, 21, 20) + 1, at(18, 19, 46)]], []]);
+eq('...and the places report\'s held time starts there too',
+   TB.heldOf([], [phoneTripAt('19:21', 25)]), [[at(18, 19, 21, 20) + 1, at(18, 19, 46)]]);
 eq('...the other rulers beside it, each worked by the same function (at 50%, the cut is $10 and every card is good)',
    pp.tops.map(function (t) { return [t.top, t.cut, t.good]; }), [[10, 30, 10], [20, 14, 10], [30, 10, 50], [50, 10, 50]]);
 var pLines = S.passedLines(pp);

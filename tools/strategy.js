@@ -352,6 +352,17 @@ function holdOf(o) {
  * in the last minutes of such a trip can still read free. Left out: a
  * canceled trip, an offer that has a Took (its hold is its own), a trip with
  * no start or minutes, and one past HOLD_MAX_MIN. One hold per offer.
+ *
+ * The hold starts no earlier than just after the card's own sighting (the
+ * match's offeredAt, on the rig's clock). Uber's start is whole minutes,
+ * truncated, so it lands 0 to 59 s early by itself, and score() takes a
+ * sighting from 2 min before to 10 min after it even after the offset: held
+ * from Uber's start, the card that began the trip fell inside its own hold.
+ * On invented offers every 3 min (one seen at 19:21:20, accepted on the
+ * phone; Uber's trip 19:21 for 25 min) free went 20 to 11 and held 0 to 9,
+ * the accepted card among the 9, and every card between Uber's start and it
+ * read busy. A Took's hold never did this: it starts at the Took. A clamped
+ * start not before the finish holds nothing.
  * `tookIds` the offers with a Took. */
 function uberHolds(earnings, tookIds) {
   var out = [], seen = Object.create(null);
@@ -362,8 +373,12 @@ function uberHolds(earnings, tookIds) {
     var s = E.startMs(e), f = E.endMs(e);
     if (s === null || f === null || !(f > s) || (f - s) / 60000 > HOLD_MAX_MIN) return;
     var off = (num(m.offsetS) || 0) * 1000;
+    var from = s + off, to = f + off, saw = num(m.offeredAt);
+    // A millisecond past the sighting: holds are half-open, [from, to).
+    if (saw !== null && saw + 1 > from) from = saw + 1;
+    if (!(to > from)) return;
     seen[m.offer] = true;
-    out.push([s + off, f + off]);
+    out.push([from, to]);
   });
   return out;
 }
@@ -1383,10 +1398,11 @@ function goldOf(list, inp, uberSlice, shiftH) {
     counts[kind] += 1;
     var addon = addOnCard(o);
     if (addon) counts.addons += 1;
-    var ph = null;
-    if (A.trustworthy(o) && num(o.pay) !== null) ph = panelRate(o, cardMinutesOf(o));
+    var ph = null, payTrusted = A.trustworthy(o) && num(o.pay) !== null;
+    if (payTrusted) ph = panelRate(o, cardMinutesOf(o));
     if (ph === null) counts.unpriced += 1;
     reqs.push({ id: o.id, seen: x.seen, addon: addon, tagged: kind === 'tagged', ph: ph, pay: num(o.pay),
+                payTrusted: payTrusted,
                 how: typeof o.id === 'string' ? took[o.id] || null : null });
   });
   reqs.sort(function (a, b) { return a.seen - b.seen; });
@@ -1450,11 +1466,13 @@ function goldOf(list, inp, uberSlice, shiftH) {
     };
     // What the Uber orders taken actually paid per hour on shift (their
     // cards' pay), beside the kept line, for a rate below the goal. Only a
-    // card the rig priced (`ph`, which needs a trustworthy row): a taken
-    // card whose pay was never read cleanly kept its misread figure in
-    // `pay`, and was summed here as if paid. Counted beside.
-    var paid = reqs.filter(function (q) { return q.how && q.ph !== null; });
-    var unpricedTaken = reqs.filter(function (q) { return q.how && q.ph === null; }).length;
+    // card whose pay was read cleanly (a trustworthy row): one never read
+    // cleanly kept its misread figure in `pay`, and was summed here as if
+    // paid. Counted beside. Not `ph`: a clean pay with no perHour and no
+    // card minutes has no $/hr, yet its pay is good, and this divides by
+    // shift hours, not card minutes.
+    var paid = reqs.filter(function (q) { return q.how && q.payTrusted; });
+    var unpricedTaken = reqs.filter(function (q) { return q.how && !q.payTrusted; }).length;
     line.earned = shiftH > 0 ? { orders: paid.length, perShiftHour: r2(sum(paid.map(function (q) { return q.pay; })) / shiftH),
                                  hours: r2(shiftH), unpriced: unpricedTaken } : null;
   }
@@ -1941,7 +1959,7 @@ function goldLines(gd, floors) {
     if (ln.kept && !ln.already && ln.earned && p && !p.reached) {
       out.push('Your Uber orders paid about ' + d2(ln.earned.perShiftHour) + '/hr on shift (their cards\' pay, '
                + plural(ln.earned.orders, 'order') + ' over ' + hrs(ln.earned.hours)
-               + (ln.earned.unpriced ? '; ' + plural(ln.earned.unpriced, 'taken card') + ' the rig could not price left out' : '')
+               + (ln.earned.unpriced ? '; ' + plural(ln.earned.unpriced, 'taken card') + ' whose pay was not read cleanly left out' : '')
                + '), against about '
                + d2(ln.kept.value) + '/hr for the ' + d0(ln.kept.T) + '+ line.');
     }

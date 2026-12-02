@@ -937,7 +937,7 @@ function STRATEGY_SECTION(r) {
       function (x) { return x.ph.p50 === null; });
   }
   function actRows(list, expected) {
-    var cols = [['name', ''], ['timed', 'timed'], ['together', 'carried with another'], ['ratio', 'actual ÷ card min', 'x'],
+    var cols = [['name', ''], ['timed', 'timed'], ['together', 'carried with another, left out'], ['ratio', 'actual ÷ card min', 'x'],
                 ['ratioMedian', 'typical order', 'x'], ['cardPH', 'median card $/hr', '$'], ['actualPH', 'median actual $/hr', '$'],
                 ['milesN', 'with miles'], ['mileRatio', 'GPS ÷ card mi', 'x']];
     if (expected) cols.push(['expected', 'card ÷ ratio', '$']);
@@ -1146,7 +1146,8 @@ function MORE_SECTIONS(r) {
             + 'so there are no spells.</b> ')
           + 'A spell is the car parked: every GPS fix within ' + r.spellM + ' m of the first, for '
           + Math.round(r.spellMinS / 60) + ' minutes or more, no gap over ' + Math.round(r.spellGapS / 60)
-          + ' minutes, and <b>no order in the car</b> (every taken order\'s Took to put-down is cut out). '
+          + ' minutes, and <b>no order in the car</b> (every taken order\'s Took to put-down is cut out, '
+          + 'and a trip accepted on the phone, for Uber\'s minutes, where earnings are loaded). '
           + 'Thresholds chosen, not measured. Per area and three-hour block: hours waited, offers the rig counted '
           + 'per hour of it, the share of spells that saw an offer the rig said take, and the minutes to the first. '
           + 'Under ' + r.spellMinN + ' spells or ' + r.minOutings + ' shift days a row gives its n only. The town is '
