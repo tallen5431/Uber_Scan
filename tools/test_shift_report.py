@@ -1021,10 +1021,10 @@ eq('[too soon] [never driven] an add-on pressed down 2 min into "+10", parked, i
 code_js, out_js = run(['--journal', JOURNAL, '--gps', GPSDIR, '--day', '2026-03-03', '--json'])
 eq('[json] the CLI exits 0 with --json', code_js, 0)
 _js = json.loads(out_js)
-eq('[json] one object: the day, the GPS, the totals, the orders, the pinning, the summary, '
-   'the waits, the card against actual',
-   sorted(_js), ['cardVsActual', 'day', 'end', 'gps', 'orders', 'pinning', 'start', 'summary', 'totals',
-                 'unreadable', 'waits'])
+eq('[json] one object: the day, the GPS, the night in figures, the totals, the orders, the pinning, '
+   'the summary, the waits, the card against actual',
+   sorted(_js), ['cardVsActual', 'day', 'end', 'gps', 'night', 'orders', 'pinning', 'start', 'summary',
+                 'totals', 'unreadable', 'waits'])
 eq('[json] the orders as the text has them, by number and with no id',
    [(o['n'], o['how'], o['reliable']) for o in _js['orders']],
    [(i + 1, o['how'], o['reliable']) for i, o in enumerate(rep['orders'])])
@@ -1590,6 +1590,102 @@ ok_('[card vs actual] the text: the day\'s totals, the counts in the card\'s own
     and '#4 (7:00 PM) -$2.00' in _cvt and '1 canceled on the phone' in _cvt)
 ok_('[card vs actual] ...descriptive: no line says what should have been taken',
     not re.search(r'should|declin|accept', _cvt, re.I))
+# A Took pressed on a reading the reader did not trust (review, Dec 2026):
+# invented, the 19th. V1's card as read at the Took is the lost decimal
+# offer_parser.doubt refuses, $136 over 10 min, `suspect` and doubted 'rate';
+# the reading after the press says $13.60, and is not what was taken. V2 is
+# a plain $12 card of 30 min. Both Dropped by hand, both matched to a trip.
+_vj = os.path.join(work, 'untrusted.jsonl')
+_V = lambda h, m, s=0: at(h, m, s, day=19)                         # noqa: E731
+with open(_vj, 'w') as fh:
+    for r in [dict(offer('V1', _V(18, 0), 136.0, 10, 3.0), suspect=True, doubt='rate'),
+              mark('V1', _V(18, 0, 10), True), offer('V1', _V(18, 0, 30), 13.6, 10, 3.0),
+              drop('V1', _V(18, 12)),
+              offer('V2', _V(18, 30), 12.0, 30, 6.0), mark('V2', _V(18, 30, 10), True),
+              drop('V2', _V(19, 0))]:
+        fh.write(json.dumps(r) + '\n')
+_vrep = SR.report(_vj, None, '2026-03-19')
+_vby = {o['id']: o for o in _vrep['orders']}
+eq('[untrusted] the card read at the Took is the suspect one, and says why; the plain order is trusted',
+   (_vby['V1']['pay'], _vby['V1']['untrusted'], _vby['V2']['untrusted']),
+   (136.0, 'the reading was marked suspect', None))
+eq('[untrusted] ...it is still timed and reliable, and in no $/hr',
+   (_vby['V1']['reliable'], round(_vby['V1']['actualMinutes'], 1), _vby['V1']['perHour'],
+    round(_vby['V2']['perHour'], 2)), (True, 11.8, None, 24.13))
+_vs = _vrep['summary']
+eq('[untrusted] ...the summary: in its app\'s n, out of the ratio and the $/hr median, counted',
+   ([(g['group'], g['n'], round(g['ratio'], 3), round(g['perHour'], 2)) for g in _vs['byApp']], _vs['untrusted']),
+   ([('uber', 2, round(29.833 / 30, 3), 24.13)], 1))
+_vt = SR.text(_vrep)
+ok_('[untrusted] ...the text says it under the table and in the summary',
+    'the card as read at the Took is not trusted (the reading was marked suspect)' in _vt
+    and '1 order of the day whose card was not trusted at the Took' in _vt)
+eq('[untrusted] ...and the JSON names it per order',
+   [o['untrusted'] for o in SR.as_json(_vrep)['orders']], ['the reading was marked suspect', None])
+_vcv = SR.card_vs_actual([dict(_vby['V1'], paid={'amount': 13.6, 'tipStatus': 'none', 'status': 'completed',
+                                                  'minutes': 11, 'seconds': 0, 'startedAt': '18:01'}),
+                          dict(_vby['V2'], paid={'amount': 12.0, 'tipStatus': 'none', 'status': 'completed',
+                                                  'minutes': 29, 'seconds': 0, 'startedAt': '18:31'})])
+eq('[untrusted] card vs actual leaves it out and counts it: no -$122.40 gap from a misread card',
+   (_vcv['compared'], _vcv['card'], _vcv['diff'], _vcv['flagged'], _vcv['untrusted']), (1, 12.0, 0.0, 0, 1))
+ok_('[untrusted] ...and says so',
+    '1 whose card was not trusted at the Took (suspect or doubted), left out'
+    in '\n'.join(SR.card_vs_actual_text(_vcv)))
+# ...and strategy.js times it no more than this file does (review, Dec
+# 2026): sent with no actual minutes or miles, it is counted unmeasured, out
+# of every actual figure there, its hold kept for section 6 and the overlap.
+_vso = {o['id']: o for o in SR.strategy_orders(_vrep['orders'])}
+eq('[untrusted] strategy_orders: no actual minutes or miles for it, its hold kept; the trusted order is timed',
+   [(i, _vso[i]['actualMinutes'] is None, _vso[i]['actualMiles'] is None, _vso[i]['tookAt'] is not None,
+     _vso[i]['endedAt'] is not None) for i in ('V1', 'V2')],
+   [('V1', True, True, True, True), ('V2', False, True, True, True)])
+_vsc = subprocess.run(['node', os.path.join(ROOT, 'tools', 'strategy.js')],
+                      input=json.dumps({'offers': SR.strategy_offers(SR.read_journal(_vj)[0],
+                                                                     _vrep['start'], _vrep['end']),
+                                        'orders': list(_vso.values()), 'target': None}).encode('utf-8'),
+                      stdout=subprocess.PIPE)
+_vsj = json.loads(_vsc.stdout.decode('utf-8'))
+eq('[untrusted] ...and strategy.js counts it unmeasured: one order timed of the two, no $690/hr in it',
+   (_vsj['counts']['orders'], _vsj['counts']['unmeasured']), (2, 1))
+eq('[untrusted] paid_cells prints the app\'s total and leaves paid less card blank: no -122.40',
+   SR.paid_cells(dict(_vby['V1'], paid={'amount': 13.6, 'tipStatus': 'none'})),
+   ('13.60', '', 'none', ''))
+eq('[untrusted] a doubt alone is enough; with no reading, the order record\'s card or its doubt flag says it',
+   [SR.untrusted_why({'pay': 136.0, 'doubt': 'rate'}, {}, None),
+    SR.untrusted_why({}, {'pay': 9.0, 'suspect': True}, {'card': {}}),
+    SR.untrusted_why({}, {'pay': 9.0}, {'flags': ['doubt: pay']}),
+    SR.untrusted_why({'pay': 9.0}, {}, {'flags': ['doubt: pay']}),
+    SR.untrusted_why({'pay': 9.0, 'suspect': False, 'doubt': None}, {}, None)],
+   ['the reading was doubted: rate', 'the reading was marked suspect', 'the order record says doubt: pay',
+    None, None])
+# An amount read without its decimal point (earnings.js amountGuessed: an
+# invented "S2210" guessed as $22.10 on a $10.00 card, the real line $2.10)
+# is shown, never compared: the evidence day's figures do not move, and it
+# is counted and said apart, as earnings.js rangeSummary counts it.
+_cvg = SR.card_vs_actual(_evo + [_ev(10.0, 20, 22.10, 21, 0, '23:10', amountGuessed=True)])
+eq('[card vs actual] a guessed amount is left out of compared, the totals, the flag and the widest gaps, and counted',
+   (_cvg['compared'], _cvg['card'], _cvg['paid'], _cvg['diff'], _cvg['flagged'], len(_cvg['biggest']),
+    _cvg['biggest'][0]['diff'], _cvg['guessed']),
+   (6, 117.5, 118.61, 1.11, 2, 3, 3.0, 1))
+ok_('[card vs actual] ...and the text says so',
+    '1 amount read without the decimal point, left out' in '\n'.join(SR.card_vs_actual_text(_cvg)))
+ok_('[card vs actual] ...a day whose only match is a guess still prints the section, saying why nothing was compared',
+    '1 amount read without the decimal point, left out'
+    in '\n'.join(SR.card_vs_actual_text(SR.card_vs_actual([_ev(10.0, 20, 22.10, 21, 0, '23:10',
+                                                                  amountGuessed=True)]))))
+eq('[paid] ...paid_cells prints a guessed amount and leaves paid less card blank',
+   SR.paid_cells({'pay': 10.0, 'paid': {'amount': 22.10, 'tipStatus': 'none', 'amountGuessed': True}}),
+   ('22.10', '', 'none', ''))
+_gco = {'id': 'g1', 'app': 'uber', 'took': None, 'end': None, 'how': 'no Took', 'pay': 10.0,
+        'cardMinutes': 20, 'cardMiles': 4.0, 'alongside': '?', 'reliable': False, 'notes': [],
+        'paid': {'amount': 22.10, 'tipStatus': 'none', 'amountGuessed': True}}
+_gcr = dict(zip(SR.RECORD_COLUMNS, SR.record_cells(_gco)))
+eq('[paid] ...and the records CSV row says why in its notes',
+   (_gcr['paid_total'], _gcr['paid_minus_card'], SR.GUESSED_NOTE in _gcr['notes']), ('22.10', '', True))
+with open(os.path.join(ROOT, 'journal.html'), encoding='utf-8') as fh:
+    _jpc = re.search(r'function paidCells\(rec\) \{.*?\n  \}', fh.read(), re.S)
+ok_('[paid] ...and the offers page\'s paidCells, which this is held to word for word, does the same',
+    _jpc and "card !== null && !e.amountGuessed ? f2(" in _jpc.group(0))
 eq('[card vs actual] the records CSV\'s Uber side: status, start, finish, minutes, miles, extras, and the card '
    'against it in its own words',
    SR.uber_cells({'cardMinutes': 40, 'cardMiles': 11, 'paid': {
@@ -1657,6 +1753,34 @@ _so = {o['id']: o for o in SR.strategy_orders(rep['orders'])}
 eq('[strategy] only a reliable order carries minutes; every order carries its hold',
    (_so['B']['actualMinutes'] is not None, _so['C']['actualMinutes'], _so['C']['endedAt'] is not None,
     _so['M']['endedAt'] == by['M'].get('expiredAt')), (True, None, True, True))
+# A pair only the overlap shows (review, Dec 2026): T1 taken 18:00 and
+# Dropped 18:30, T2 taken 18:10 and Dropped 18:40, neither drop row saying two
+# were carried (T2's drop came after T1 had gone, T1's from a build before
+# the field). Both clocks ran over 18:10-18:30, so both go to strategy.js as
+# carried together, and strategy.js counts both.
+_ovj = os.path.join(work, 'overlap.jsonl')
+with open(_ovj, 'w') as fh:
+    for r in [offer('T1', at(18, 0, day=18), 12.0, 25, 5.0), mark('T1', at(18, 0, 10, day=18), True),
+              offer('T2', at(18, 10, day=18), 11.0, 25, 5.0), mark('T2', at(18, 10, 10, day=18), True),
+              drop('T1', at(18, 30, day=18)), drop('T2', at(18, 40, day=18), carried=1),
+              offer('T3', at(19, 30, day=18), 9.0, 20, 4.0), mark('T3', at(19, 30, 10, day=18), True),
+              drop('T3', at(19, 52, day=18), carried=1)]:
+        fh.write(json.dumps(r) + '\n')
+_ovrep = SR.report(_ovj, None, '2026-03-18')
+_ovs = {o['id']: o for o in SR.strategy_orders(_ovrep['orders'])}
+eq('[together] an overlap-only pair: both orders go to strategy.js together, the lone order after them does not',
+   [(i, _ovs[i].get('together'), _ovs[i]['carried']) for i in ('T1', 'T2', 'T3')],
+   [('T1', True, 2), ('T2', True, 2), ('T3', False, 1)])
+eq('[together] ...the premise: no drop row says two, the overlap does',
+   [(o['id'], o['carried'], o['alongside']) for o in _ovrep['orders']],
+   [('T1', None, 'yes'), ('T2', 1, 'yes'), ('T3', 1, 'no')])
+_ovc = subprocess.run(['node', os.path.join(ROOT, 'tools', 'strategy.js')],
+                      input=json.dumps({'offers': SR.strategy_offers(SR.read_journal(_ovj)[0],
+                                                                     _ovrep['start'], _ovrep['end']),
+                                        'orders': list(_ovs.values()), 'target': None}).encode('utf-8'),
+                      stdout=subprocess.PIPE)
+eq('[together] ...and strategy.js counts both of the pair as carried together',
+   json.loads(_ovc.stdout.decode('utf-8'))['counts']['together'], 2)
 code_s, out_s = run(['--journal', _sj, '--day', '2026-03-16', '--to', '2026-03-17', '--strategy'])
 ok_('[strategy] --to: the section alone over the range, its lines and the curve (%r)' % out_s[:60],
     code_s == 0 and out_s.startswith('What $/hr to expect, 2026-03-16 to 2026-03-17')
@@ -1885,6 +2009,149 @@ eq('[stop waits] with no GPS log, the record\'s stop where it has one; the other
    ([(w['store'], w['minutes'], w['from']) for w in _wnolog['W4']['pickupWaits']],
     _wnolog['W4']['pickupWaitWhy'], _wnolog['W1']['pickupWaits']),
    ([('Larkspur Tacos', 7.0, 'record')], 'no GPS log here, and no stop on the order record', []))
+
+# --- the night in figures (review, Dec 2026) ------------------------------------
+#
+# An invented two-order shift on the 20th, on the same invented line of
+# latitude, the rig rating at $0.30/mi:
+#
+#   18:00-18:10 parked where the log began    18:10-18:20 driving, 6,000 m
+#   N1 uber $15.00 30 min 8 mi, Took 18:20: 3,000 m, the store 18:25-18:35,
+#      9,000 m, Drop 18:50                     18:50-19:00 driving, 6,000 m
+#   N2 uber $10.00 20 min 5 mi, Took 19:00: 12,000 m, Drop 19:20
+#   19:20-19:30 driving, 6,000 m             19:30-19:40 parked, rig off
+#
+# By hand: on 18:00, off 19:40, no gap: 1 h 40 min. Cards $25.00 over 2,
+# $15.00/hr. 42,000 m driven (26.10 mi), 24,000 with an order held, so
+# 18,000 (11.18 mi, 43%) with none. Net ($25.00 - 0.30 x 26.10) / 1.667 h =
+# $10.30/hr. Time: 6,000 s less the holds' 1,800 + 1,200 is 50 min with no
+# order held; 10 at the store; 40 with an order otherwise.
+# N1's trip matched at $17.50; N2's at "$40.00" read without its decimal.
+def _night_points():
+    pts, pos = [], 0.0
+    s = lambda h, m, sec=0: at(h, m, sec, day=20) // 1000         # noqa: E731
+
+    def hold(t0, t1):
+        for t in range(t0, t1):
+            pts.append((t, LAT0, lon_at(pos + (2.0 if t % 2 else -2.0)), 8.0, 0.0))
+
+    def drive(t0, t1, speed):
+        nonlocal pos
+        for t in range(t0, t1):
+            pts.append((t, LAT0, lon_at(pos), 8.0, speed))
+            pos += speed
+    hold(s(18, 0), s(18, 10))
+    drive(s(18, 10), s(18, 20), 10.0)
+    drive(s(18, 20), s(18, 25), 10.0)
+    hold(s(18, 25), s(18, 35))
+    drive(s(18, 35), s(19, 20), 10.0)
+    drive(s(19, 20), s(19, 30), 10.0)
+    hold(s(19, 30), s(19, 40) + 1)
+    return pts
+
+
+_ndir = os.path.join(work, 'nightlog')
+os.mkdir(_ndir)
+with open(os.path.join(_ndir, '2026-03-20_1800.jsonl'), 'w') as fh:
+    for p in _night_points():
+        fh.write(stamped(p[0], tpv(*p)))
+_N = lambda h, m, s=0: at(h, m, s, day=20)                         # noqa: E731
+_nrows = [dict(offer('N1', _N(18, 19, 50), 15.0, 30, 8.0), costPerMile=0.3), mark('N1', _N(18, 20), True),
+          drop('N1', _N(18, 50)),
+          dict(offer('N2', _N(18, 59, 50), 10.0, 20, 5.0), costPerMile=0.3), mark('N2', _N(19, 0), True),
+          drop('N2', _N(19, 20))]
+_nj = os.path.join(work, 'night.jsonl')
+_nearn = [dict(earning('n1', 'N1', _N(18, 20), 17.50, None, _N(22, 0), card=15.0), date='2026-03-20'),
+          dict(earning('n2', 'N2', _N(19, 0), 40.00, None, _N(22, 0), card=10.0), date='2026-03-20',
+               amountGuessed=True)]
+with open(_nj, 'w') as fh:
+    for r in _nrows + _nearn:
+        fh.write(json.dumps(r) + '\n')
+_nrep = SR.report(_nj, _ndir, '2026-03-20')
+_nf = _nrep['night']
+eq('[night] the cards: $25.00 over the two orders; the app $17.50 over the one matched, the guess left out',
+   (_nf['card'], _nf['cardN'], _nf['paid'], _nf['paidN'], _nf['guessed']), (25.0, 2, 17.5, 1, 1))
+eq('[night] hours on shift: rig on to rig off by the GPS log, no gaps', (_nf['onSeconds'], _nf['gapSeconds']),
+   (6000, 0.0))
+near('[night] gross $/hr: the cards over those hours', _nf['grossPerHour'], 15.0, 1e-9)
+eq('[night] ...both orders taken while the log ran, so none is said to read high', _nf['outside'], 0)
+eq('[night] the invented evening of the 3rd: its log ends at 19:20, so the orders taken after it (E, F, M, L, '
+   'K) and the one with no Took (G) are in the cards and not the hours, counted',
+   (rep['night']['cardN'], rep['night']['outside']), (10, 6))
+ok_('[night] ...and the text says it reads high by them',
+    '6 of the orders taken outside rig on to rig off or with no Took: their pay is in, their time is not, '
+    'so it reads high' in SR.text(rep))
+near('[night] GPS miles, the totals\' own', _nf['miles'], 42000 / 1609.344, 0.05)
+near('[night] ...of them driven with no order held', _nf['freeMiles'], 18000 / 1609.344, 0.05)
+near('[night] ...as a share', _nf['freeShare'], 18.0 / 42, 0.005)
+near('[night] net $/hr: the cards less $0.30 on every GPS mile, over the hours', _nf['netPerHour'],
+     (25.0 - 0.3 * 42000 / 1609.344) / (6000 / 3600.0), 0.02)
+eq('[night] ...at the rig\'s own setting, off the day\'s offer rows', _nf['costPerMile'], 0.3)
+near('[night] time with no order held: the 6,000 s less the holds\' 3,000', _nf['split']['free'], 3000, 1)
+near('[night] ...at the store', _nf['split']['stores'], 600, 15)
+near('[night] ...and with an order otherwise; the three make the hours on shift',
+     _nf['split']['free'] + _nf['split']['stores'] + _nf['split']['withOrder'], 6000, 1e-6)
+_ntext = SR.text(_nrep)
+_nblock = _ntext[_ntext.index('The night in figures'):_ntext.index('Shift totals')]
+ok_('[night] one block at the top of the text, before the totals (%r)' % _nblock,
+    '  gross (cards)    $25.00 over 2 orders\n' in _nblock
+    and '  paid (the app)   $17.50 over the 1 order an earnings screenshot was matched to; 1 amount read '
+        'without the decimal point, left out\n' in _nblock
+    and '  hours on shift   1 h 40 min, rig on to rig off by the GPS log\n' in _nblock
+    and '  gross $/hr       $15.00, the cards over those hours\n' in _nblock
+    and '  GPS miles        26.1 by the GPS log (miles in a gap in the log not counted), 43% of them (11.2) '
+        'driven with no order held\n' in _nblock
+    and "  net $/hr         $10.30 after $0.30/mi, the rig's own cost setting, on every GPS mile" in _nblock
+    and '  time             50 min waiting with no order, 10 min at stores, 40 min with an order otherwise'
+        in _nblock)
+ok_('[night] ...a description: no line says what to take, and no place or coordinate',
+    not re.search(r'should|declin|accept|target|Imaginary|Nowhere|Example|12\.34|45\.67', _nblock, re.I))
+_njs = SR.as_json(_nrep)
+eq('[night] the JSON carries the same figures', _njs['night'], _nf)
+ok_('[night] ...numbers, counts and a reason, and no place in them',
+    not re.search(r'Imaginary|Nowhere|Example|Pretend|Faketown|12\.34|45\.67', json.dumps(_njs['night'])))
+_nnolog = SR.report(_nj, None, '2026-03-20')
+_nnt = SR.text(_nnolog)
+eq('[night] no GPS log: the cards and the app still, no hours, no $/hr, no net, and why',
+   (_nnolog['night']['card'], _nnolog['night']['onSeconds'], _nnolog['night']['grossPerHour'],
+    _nnolog['night']['netPerHour'], _nnolog['night']['netWhy']),
+   (25.0, None, None, None, 'no GPS log for the day, so no hours on shift and no GPS miles'))
+ok_('[night] ...and the text says so',
+    '  hours on shift   none: no GPS log for the day, so no hours on shift and no GPS miles, so no $/hr and '
+    'no GPS net' in _nnt)
+_nnocost = os.path.join(work, 'night-nocost.jsonl')
+with open(_nnocost, 'w') as fh:
+    for r in _nrows + _nearn:
+        fh.write(json.dumps({k: v for k, v in r.items() if k != 'costPerMile'}) + '\n')
+_nnc = SR.report(_nnocost, _ndir, '2026-03-20')['night']
+eq('[night] no cost per mile on the day\'s offers: gross only, and why',
+   (round(_nnc['grossPerHour'], 2), _nnc['netPerHour'], _nnc['netWhy']),
+   (15.0, None, "no cost per mile on the day's offer rows"))
+eq('[night] an untrusted card and a trip canceled on the phone are left out of the cards and counted',
+   [(f['card'], f['cardN'], f['untrusted'], f['canceled']) for f in [SR.shift_figures({'orders': [
+       {'pay': 15.0}, {'pay': 136.0, 'untrusted': 'the reading was marked suspect'},
+       {'pay': 9.0, 'paid': {'status': 'canceled', 'amount': 3.0}}]})]],
+   [(15.0, 1, 1, 1)])
+_nu = SR.shift_figures({'orders': [
+    {'pay': 15.0, 'notes': []},
+    {'pay': 9.0, 'notes': ['unreliable: put down with #1 within 113 s of its Took; 1.9 min against '
+                           "the card's 20 is that order's Drop, not this one's delivery"]},
+    {'pay': 7.0, 'notes': ['unreliable: put down by the next Took, so its end is that Took, not a delivery']}]})
+eq('[night] an unreliable order\'s pay is in the cards, and counted beside them',
+   (_nu['card'], _nu['cardN'], _nu['unreliable']), (31.0, 3, 2))
+ok_('[night] ...and the text says how many, and that one may not have been delivered',
+    '; 2 of them unreliable (replaced, expired, no end, put down too soon or never driven), their pay '
+    'in though one may not have been delivered' in '\n'.join(SR.night_text(_nu)))
+_nneg = dict(_nf, netPerHour=-3.2)
+ok_('[night] a net $/hr below nothing prints its sign before the dollar: -$3.20, not $-3.20',
+    any(l.startswith('  net $/hr         -$3.20 after') for l in SR.night_text(_nneg))
+    and '$-' not in '\n'.join(SR.night_text(_nneg)))
+eq('[night] ...and a net a hair under nothing is $0.00', SR._usd(-0.001), '$0.00')
+with open(os.path.join(ROOT, 'shift.html'), encoding='utf-8') as fh:
+    _shtml = fh.read()
+ok_('[night] shift.html draws the block, first, from the report\'s own figures',
+    '<section id="night"' in _shtml and _shtml.index('id="night"') < _shtml.index('id="totals"')
+    and 'rep.night' in _shtml and 'netWhy' in _shtml)
 
 shutil.rmtree(work)
 print('FAILED: %d of %d' % (bad, ok + bad) if bad

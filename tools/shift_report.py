@@ -26,6 +26,22 @@ length and miles from that place, every gap in the log, and the day's count
 of orders. Text only; the CSV stays one row per order. What the card paid
 against what the app paid is not here: the rig never sees the earnings.
 
+THE NIGHT IN FIGURES, above everything (shift_figures; review, Dec 2026):
+what the night paid per hour after the miles really driven, which no page
+said. Every net in the project took the cost off the CARD's miles only
+(strategy.js, trends.js takeOf, server.js shiftSummary), so the miles
+between orders — driving to the next card, home — were free on every one.
+Here: the cards' pay of the day's orders (an untrusted card, one canceled on
+the phone, left out and counted), what the app paid beside it where a
+screenshot matched (a guessed amount left out), the hours on shift as the
+GPS log has them (rig on to rig off, gaps in the log out — said so, since the
+Trends tile's hours online are the scanning's and may differ), gross $/hr,
+the GPS miles and the share of them driven with no order held, net $/hr
+after the driver's cost per mile on those miles (miles in a gap are not
+counted, so the cost is the least it was), and the time split into waiting
+with no order, at stores, and with an order. With no GPS log there are no
+hours and no net, and the block says so. It describes; nothing reads it.
+
 A REPORT, AND NOTHING DECIDES ON IT. Nothing on the rig imports this file or
 its output: not the live rating, not the target, not advice.js, not the panel.
 One thing shows it: since 22 Oct 2026 the phone's shift page (shift.html)
@@ -38,10 +54,15 @@ needs elapsed times, not a model of them", and this is those elapsed times,
 measured, after the shift. Turning them into a rule — a pace, a floor, a
 per-app line — is what Settled refuses, and this file does not take the step.
 
-NO COST, AND NO $/MILE RULE. The GPS miles are a measurement printed beside
-the card's own miles. Nothing here multiplies them by a cost: a car-cost ledger
-is refused in Settled. Pay over those miles is written in one place, the
-records CSV below (`actual_per_mile`, rates()), at the owner's request of 7
+NO COST LEDGER, AND NO $/MILE RULE. The GPS miles are a measurement printed
+beside the card's own miles. No receipts are kept or costed here: a car-cost
+ledger is refused in Settled. The one figure that multiplies miles by a cost
+is the night's net $/hr (shift_figures, below), and the cost is the driver's
+own setting, the one every offer row is rated with (`costPerMile`), applied to
+the GPS miles of the whole shift — the honest version of the net every other
+page works on the card's miles alone. It is a description of the night; it
+reaches no verdict, no line and no rule. Pay over those miles is written in
+one place, the records CSV below (`actual_per_mile`, rates()), at the owner's request of 7
 Nov 2026 to "document as much as possible about an order", as a RECORD of what
 an order paid against what was driven — the offers page already reads $/mi off
 the card the same way — and nothing anywhere decides on it: judging offers by
@@ -526,7 +547,22 @@ def paid_cells(o):
     """The records CSV's paid columns for one order: the total the app paid,
     the tip where it has settled, the tip's status ('settled', 'pending' or
     'none'), and the total less the card's pay. Blank where no screenshot was
-    matched. The offers page's paidCells, word for word."""
+    matched. The offers page's paidCells, word for word, but for the two
+    blanks below.
+
+    An amount read without its decimal point (earnings.js `amountGuessed`:
+    "S2210" taken for $22.10) is printed and NOT set against the card: the
+    real line may have been $2.10 behind a stray glyph, and paid-less-card
+    would then say the trip paid $12 more than carded. earnings.js keeps such
+    an amount "shown, never compared" (compareOf, rangeSummary), and the row's
+    notes say why the column is blank (GUESSED_NOTE).
+
+    A card the reader did not trust at the Took (untrusted_why) leaves the
+    column blank too: the invented $136 suspect reading against an app's
+    $13.60 printed -122.40, the very gap card_vs_actual refuses (review, Dec
+    2026). Here only: journal.html's paidCells sets rec.card.pay against the
+    app and has no trust field to ask; the row's notes say the card was not
+    trusted, so nothing reads the column as a gap."""
     e = o.get('paid')
     if not e or _num(e.get('amount')) is None:
         return ('', '', '', '')
@@ -534,7 +570,12 @@ def paid_cells(o):
     tip = _num(e.get('tip')) if status == 'settled' else None
     pay = o.get('pay')
     return ('%.2f' % e['amount'], '' if tip is None else '%.2f' % tip, status,
-            '' if _num(pay) is None else '%.2f' % _cents(e['amount'] - pay))
+            '' if _num(pay) is None or e.get('amountGuessed') or o.get('untrusted')
+            else '%.2f' % _cents(e['amount'] - pay))
+
+
+# The records CSV's note on a paid total that is a guess (paid_cells).
+GUESSED_NOTE = 'the paid total was read without its decimal point: a guess, so paid less card is blank'
 
 
 def orders(rows):
@@ -591,6 +632,34 @@ def orders(rows):
     return out
 
 
+def untrusted_why(card, rc, record):
+    """Why the pay read at the Took is not to be trusted, as a short phrase,
+    or None. The reading's own words, as the rig wrote them: `suspect` (the
+    reader's own refusal of the row) or `doubt` (offer_parser.doubt: a pay,
+    time or rate that cannot be true). For an order whose offer rows are gone
+    the order record's card says it, or its `doubt:` flag (server.js
+    orderRow).
+
+    NOT server.js withPay, the Boost+ re-read: that is a rule that decides
+    what an offer paid, and CLAUDE.md forbids a second copy of one, so this
+    file reads only what the row already says about itself. It is the
+    check every other $/hr in the project makes first (advice.js
+    trustworthy), which this file never made (review, Dec 2026): a Took
+    pressed on a doubted reading — $136 over a 10 min card, the lost decimal
+    offer_parser.doubt exists for — went into rates(), the summary's medians
+    and card against actual as if it were the card."""
+    src = card if card else rc
+    if src.get('suspect') is True:
+        return 'the reading was marked suspect'
+    if src.get('doubt'):
+        return 'the reading was doubted: %s' % (_word(str(src['doubt'])) or '?')
+    if not card and record:
+        for f in record.get('flags') if isinstance(record.get('flags'), list) else []:
+            if isinstance(f, str) and f.startswith('doubt:'):
+                return "the order record says %s" % _word(f)
+    return None
+
+
 def _order(oid, took, readings, drops, visits, addon=False, finished=None, record=None,
            ends=()):
     o = {'id': oid, 'took': took, 'end': None, 'how': None, 'reliable': False,
@@ -624,6 +693,14 @@ def _order(oid, took, readings, drops, visits, addon=False, finished=None, recor
     o['cardShop'] = (card.get('shop') if card else rc.get('shop')) is True
     o['billedMinutes'] = _num(card.get('billedMinutes')) if card \
         else _num(rc.get('billedMinutes'))
+    # ...and whether that reading's pay can be trusted (untrusted_why): one
+    # the reader marked suspect or doubted is in no $/hr (rates()), no
+    # actual/card ratio and no card against actual, and is counted.
+    o['untrusted'] = untrusted_why(card, rc, record)
+    if o['untrusted']:
+        o['notes'].append('the card as read at the Took is not trusted (%s): its pay is in no '
+                          '$/hr, no actual/card minutes ratio and no card vs actual'
+                          % o['untrusted'])
     o['places'] = order_places(pickup, card, record, ends)
     # When the card first came up: the record's (the slot's arrival, which
     # is what the server dates the order from), else the reading's own.
@@ -1160,7 +1237,7 @@ def wait_totals(orders_, t=None):
     shift_s = (t['off'] - t['on']) if t else None
     picked = [o for o in orders_ if o.get('reliable') and o.get('pickupWaits')
               and o.get('cardMinutes') and not o.get('addon') and o.get('actualMinutes')
-              and o.get('pay') is not None]
+              and o.get('pay') is not None and not o.get('untrusted')]
     cost = None
     if picked:
         pay = sum(o['pay'] for o in picked)
@@ -1817,6 +1894,64 @@ def totals(fixes, lo, hi):
     return out
 
 
+def held_figures(orders_, fixes, lo, hi):
+    """The miles driven and the seconds logged with an order held, over the
+    usable fixes in [lo, hi) seconds: {'miles', 'seconds', 'orders',
+    'unbounded'}. An order is held from its Took to its end however it ended
+    (a replaced one to the Took that replaced it, an expired one to its
+    expiry row: in the car either way, as far as the server knew); two
+    orders' holds that overlap count once. An order with a Took and no end on
+    record has no span to count and is `unbounded`. The miles are totals()'
+    own rule, run_metres over each unbroken stretch, so the held miles are a
+    part of the shift's miles and a gap is in neither; `seconds` is the
+    logged time inside the holds, the same stretches. Both None with no fix."""
+    spans, unbounded = [], 0
+    for o in orders_:
+        if o.get('took') is None:
+            continue
+        last = o['end'] if o.get('end') is not None else o.get('expiredAt')
+        if last is None:
+            unbounded += 1
+            continue
+        if last > o['took']:
+            spans.append((o['took'] / 1000.0, last / 1000.0))
+    merged = []
+    for s, e in sorted(spans):
+        if merged and s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    out = {'miles': None, 'seconds': None, 'orders': len(spans), 'unbounded': unbounded}
+    day = [f for f in (fixes or ()) if lo <= f[0] < hi]
+    if not day:
+        return out
+    metres = seconds = 0.0
+    for s, e in merged:
+        for run in runs(_between(day, s, e)):
+            metres += run_metres(run)
+            seconds += run[-1][0] - run[0][0]
+    out['miles'], out['seconds'] = metres / 1609.344, seconds
+    return out
+
+
+def cost_per_mile(rows, start, end):
+    """The driver's cost per mile on the day, as the rig rated its offers:
+    the newest offer row in [start, end) ms that carries `costPerMile` (every
+    row records the setting it was rated with; server.js trends reads it the
+    same way), else None — and then there is no net, and the report says
+    why rather than guess a figure."""
+    best = None
+    for r in rows:
+        if r.get('kind') is not None or not isinstance(r.get('id'), str):
+            continue
+        c, t = _num(r.get('costPerMile')), _num(r.get('at'))
+        if c is None or t is None or not start <= t < end or c < 0:
+            continue
+        if best is None or t >= best[0]:
+            best = (t, c)
+    return best[1] if best else None
+
+
 def _mins(seconds):
     return '%.0f min' % (seconds / 60.0)
 
@@ -1957,9 +2092,10 @@ def report(journal, gps_dir, day, read=None):
         # and miles where its trip was matched (uber_timing): said so.
         uber_timing(o)
         # Only over a delivery. A replaced order's minutes run to the next
-        # Took, and its pay over them would be a rate nobody earned.
+        # Took, and its pay over them would be a rate nobody earned. Nor over
+        # a pay the reader did not trust at the Took (untrusted_why).
         o['perHour'], o['perMile'] = rates(o['pay'], o.get('actualMinutes'), o.get('gpsMiles')) \
-            if o['reliable'] else (None, None)
+            if o['reliable'] and not o.get('untrusted') else (None, None)
     # ...and every pickup's wait, at its GPS visit or from the stop pattern,
     # once every order's end and visits are known: a stop at another order's
     # door or pinned pickup is that order's (stop_waits).
@@ -1967,10 +2103,17 @@ def report(journal, gps_dir, day, read=None):
     info['unreadable'] = bad
     info['gpsMissing'] = fixes is None
     shift = totals(fixes, start / 1000.0, end / 1000.0)
-    return {'orders': mine, 'summary': summary(mine), 'info': info,
-            'totals': shift, 'waitTotals': wait_totals(mine, shift),
-            'cardVsActual': card_vs_actual(mine),
-            'day': day, 'start': start, 'end': end}
+    rep = {'orders': mine, 'summary': summary(mine), 'info': info,
+           'totals': shift, 'waitTotals': wait_totals(mine, shift),
+           'cardVsActual': card_vs_actual(mine),
+           # ...and what the night's figures need beyond those (shift_figures):
+           # the miles and time with an order held, off the same fixes and
+           # window as the totals, and the driver's cost per mile.
+           'held': held_figures(mine, fixes, start / 1000.0, end / 1000.0),
+           'costPerMile': cost_per_mile(rows, start, end),
+           'day': day, 'start': start, 'end': end}
+    rep['night'] = shift_figures(rep)
+    return rep
 
 
 # How many of the widest pay gaps the card-against-actual section names.
@@ -1986,8 +2129,15 @@ def card_vs_actual(orders_):
     Uber's minutes less the card's, the median of the rig's less Uber's over
     the orders the rig timed itself, and the BIGGEST_GAPS widest pay gaps by
     order number and start. Numbers and order numbers; no place. DESCRIPTIVE
-    ONLY: nothing reads it, and no line says what should have been taken."""
-    out = {'compared': 0, 'pending': 0, 'canceled': 0, 'card': 0.0, 'paid': 0.0, 'diff': 0.0,
+    ONLY: nothing reads it, and no line says what should have been taken.
+
+    An amount read without its decimal point (`amountGuessed`) is left out
+    and counted in `guessed`, as earnings.js compareOf and rangeSummary leave
+    it out. Until 2 Dec 2026 it went into the totals, `flagged` and the
+    widest gaps, so one "S2210" guessed as $22.10 against a $10 card printed
+    a +$12 gap here that the Money tab, over the same trip, did not."""
+    out = {'compared': 0, 'pending': 0, 'canceled': 0, 'guessed': 0, 'untrusted': 0, 'card': 0.0,
+           'paid': 0.0, 'diff': 0.0,
            'faster': 0, 'onTime': 0, 'slower': 0, 'untimed': 0, 'medianMinutes': None,
            'rigMinusUber': None, 'rigN': 0, 'flagged': 0, 'biggest': []}
     gaps, rig, pays = [], [], []
@@ -1997,6 +2147,15 @@ def card_vs_actual(orders_):
             continue
         if e.get('status') == 'canceled':
             out['canceled'] += 1
+            continue
+        if e.get('amountGuessed'):
+            out['guessed'] += 1
+            continue
+        # ...and a card the reader did not trust at the Took (untrusted_why):
+        # its pay and minutes are what is in doubt, so there is nothing to
+        # set Uber's figures against.
+        if o.get('untrusted'):
+            out['untrusted'] += 1
             continue
         if e.get('tipStatus') == 'pending' or e.get('tip') == 'processing' or _num(o.get('pay')) is None:
             out['pending'] += 1 if e.get('tipStatus') == 'pending' or e.get('tip') == 'processing' else 0
@@ -2029,7 +2188,8 @@ def card_vs_actual(orders_):
 
 def card_vs_actual_text(c):
     """The section's lines, or none where no trip was matched."""
-    if not c or not (c['compared'] or c['pending'] or c['canceled']):
+    if not c or not (c['compared'] or c['pending'] or c['canceled'] or c.get('guessed')
+                     or c.get('untrusted')):
         return []
     hm = lambda s: s and time.strftime('%I:%M %p', time.strptime(s, '%H:%M')).lstrip('0')
     out = ['', "Card vs actual (the cards as read against Uber's earnings screenshots; descriptive, "
@@ -2054,10 +2214,181 @@ def card_vs_actual_text(c):
     more = []
     if c['pending']:
         more.append('%d with a tip still processing, left out' % c['pending'])
+    if c.get('guessed'):
+        more.append('%d amount%s read without the decimal point, left out'
+                    % (c['guessed'], '' if c['guessed'] == 1 else 's'))
+    if c.get('untrusted'):
+        more.append('%d whose card was not trusted at the Took (suspect or doubted), left out'
+                    % c['untrusted'])
     if c['canceled']:
         more.append('%d canceled on the phone' % c['canceled'])
     if more:
         out.append('  (' + '; '.join(more) + ')')
+    return out
+
+
+def shift_figures(rep):
+    """The night in figures (the module docstring's THE NIGHT IN FIGURES), as
+    data. Dollars, seconds, miles and counts; no place, no order id.
+
+    `card` is the summed card pay of the day's orders, over `cardN` of them:
+    a card not trusted at the Took (untrusted_why), a trip Uber says was
+    canceled on the phone, and an order with no pay read are left out, and
+    counted. `unreliable` counts the orders IN the cards that this report
+    would not time (a note saying 'unreliable:': replaced, expired, no end,
+    put down too soon, never driven): their pay is in, as the order was
+    taken, but one put down 113 s after its Took beside another may never
+    have been delivered, so the text says how many (review, Dec 2026). Left
+    in and counted, not taken out: most of them were driven (a replaced
+    order's trip ran on; an expired one ended on its own clock), and taking
+    them out would read low by every one that was.
+    `paid` is what the app paid over the `paidN` orders an earnings
+    screenshot was matched to, beside the cards and never mixed into them; an
+    amount read without its decimal point is left out (`guessed`), and one
+    whose tip is still processing is in at the amount before it (`tipsPending`).
+
+    `onSeconds` is the rig's logging time off the GPS log, totals()' rig on to
+    rig off with its gaps taken out: the hours on shift as the log has them.
+    `grossPerHour` is the cards over those hours; `outside` counts the
+    orders in the cards taken outside rig on to rig off, or with no Took to
+    place them by, whose pay is in and whose time is not. `miles` is totals()' GPS
+    miles (between fixes only), `freeMiles` those driven with no order held
+    (held_figures), `freeShare` the one over the other. `netPerHour` is the
+    cards less `costPerMile` x the GPS miles, over the hours; `netWhy` says
+    why there is none. `split` is the logged time with no order held, waiting
+    at stores (wait_totals), and with an order otherwise (driving, the door).
+
+    DESCRIPTIVE ONLY. It is what the night did; nothing reads it, it reaches
+    no verdict and no line, and no figure here is a rule (Settled: no $/mile
+    rules, no floors)."""
+    orders_ = rep.get('orders') or []
+    t = rep.get('totals')
+    held = rep.get('held') or {}
+    out = {'card': 0.0, 'cardN': 0, 'unreliable': 0, 'untrusted': 0, 'canceled': 0, 'noPay': 0,
+           'paid': 0.0, 'paidN': 0, 'guessed': 0, 'tipsPending': 0,
+           'onSeconds': None, 'gapSeconds': None, 'grossPerHour': None,
+           'miles': None, 'freeMiles': None, 'freeShare': None, 'unbounded': held.get('unbounded', 0),
+           'costPerMile': rep.get('costPerMile'), 'netPerHour': None, 'netWhy': None,
+           'split': None, 'outside': 0}
+    counted = []
+    for o in orders_:
+        e = o.get('paid') if isinstance(o.get('paid'), dict) else None
+        if e and _num(e.get('amount')) is not None:
+            if e.get('amountGuessed'):
+                out['guessed'] += 1
+            else:
+                out['paid'] += e['amount']
+                out['paidN'] += 1
+                if e.get('tipStatus') == 'pending' or e.get('tip') == 'processing':
+                    out['tipsPending'] += 1
+        if e and e.get('status') == 'canceled':
+            out['canceled'] += 1
+        elif o.get('untrusted'):
+            out['untrusted'] += 1
+        elif _num(o.get('pay')) is None:
+            out['noPay'] += 1
+        else:
+            out['card'] += o['pay']
+            out['cardN'] += 1
+            if any(isinstance(n, str) and n.startswith('unreliable:') for n in o.get('notes') or []):
+                out['unreliable'] += 1
+            counted.append(o.get('took'))
+    out['card'], out['paid'] = round(out['card'], 2), round(out['paid'], 2)
+    if not t:
+        out['netWhy'] = 'no GPS log for the day, so no hours on shift and no GPS miles'
+        return out
+    # The pay is the day's; the hours are the log's. An order taken while the
+    # log was not running (the rig off, the receiver unplugged) or with no
+    # Took to place it by is in the cards and not in the hours, and the $/hr
+    # reads high by it: counted, and the text says so.
+    out['outside'] = sum(1 for took in counted
+                         if took is None or not t['on'] <= took / 1000.0 <= t['off'])
+    on = t['off'] - t['on'] - t['gapSeconds']
+    out['gapSeconds'] = t['gapSeconds']
+    out['miles'] = t['miles']
+    if held.get('miles') is not None and t['miles'] > 0:
+        out['freeMiles'] = max(0.0, t['miles'] - held['miles'])
+        out['freeShare'] = out['freeMiles'] / t['miles']
+    if on <= 0:
+        out['netWhy'] = 'the GPS log holds no stretch of time on this day'
+        return out
+    out['onSeconds'] = on
+    hours = on / 3600.0
+    out['grossPerHour'] = out['card'] / hours if out['cardN'] else None
+    if not out['cardN']:
+        out['netWhy'] = 'no card pay to set against the miles'
+    elif out['costPerMile'] is None:
+        out['netWhy'] = 'no cost per mile on the day\'s offer rows'
+    else:
+        out['netPerHour'] = (out['card'] - out['costPerMile'] * t['miles']) / hours
+    held_s = min(held.get('seconds') or 0.0, on)
+    wt = rep.get('waitTotals') or {}
+    stores = min(wt.get('waitSeconds') or 0.0, held_s)
+    out['split'] = {'free': on - held_s, 'stores': stores, 'withOrder': held_s - stores}
+    return out
+
+
+def _usd(v):
+    """A dollar figure with its sign before the dollar sign: '-$3.20'."""
+    return '%s$%.2f' % ('-' if v < 0 and round(v, 2) != 0 else '', abs(v))
+
+
+def night_text(f):
+    """The night in figures as lines of text: one block, at the top."""
+    if not f:
+        return []
+    out = ['', 'The night in figures (what it paid against the hours and the miles; a description, '
+               'nothing decides on it):']
+    row = lambda k, v: out.append('  %-16s %s' % (k, v))             # noqa: E731
+    s = lambda n: '' if n == 1 else 's'                              # noqa: E731
+    left = ['%d %s' % (n, w) for n, w in ((f['untrusted'], 'whose card was not trusted at the Took'),
+                                          (f['canceled'], 'canceled on the phone'),
+                                          (f['noPay'], 'with no pay read')) if n]
+    row('gross (cards)', '$%.2f over %d order%s%s%s'
+        % (f['card'], f['cardN'], s(f['cardN']),
+           '; %d of them unreliable (replaced, expired, no end, put down too soon or never '
+           'driven), their pay in though one may not have been delivered' % f['unreliable']
+           if f.get('unreliable') else '',
+           '; left out: ' + ', '.join(left) if left else ''))
+    if f['paidN'] or f['guessed']:
+        row('paid (the app)', '$%.2f over the %d order%s an earnings screenshot was matched to%s%s'
+            % (f['paid'], f['paidN'], s(f['paidN']),
+               '; %d with a tip still processing, at the amount before it' % f['tipsPending']
+               if f['tipsPending'] else '',
+               '; %d amount%s read without the decimal point, left out' % (f['guessed'], s(f['guessed']))
+               if f['guessed'] else ''))
+    else:
+        row('paid (the app)', 'no earnings screenshot matched to an order of the day')
+    if f['onSeconds'] is None:
+        row('hours on shift', 'none: %s, so no $/hr and no GPS net' % f['netWhy'])
+        return out
+    row('hours on shift', '%s, rig on to rig off by the GPS log%s'
+        % (_hm(f['onSeconds']), ', its gaps (%s) taken out' % _mins(f['gapSeconds'])
+           if f['gapSeconds'] else ''))
+    row('gross $/hr', '$%.2f, the cards over those hours%s'
+        % (f['grossPerHour'], '; %d of the orders taken outside rig on to rig off or with no Took: '
+                              'their pay is in, their time is not, so it reads high'
+                              % f['outside'] if f.get('outside') else '')
+        if f['grossPerHour'] is not None else 'none: no card pay')
+    miles = '%.1f by the GPS log (miles in a gap in the log not counted)' % f['miles']
+    if f['freeShare'] is not None:
+        miles += ', %.0f%% of them (%.1f) driven with no order held' % (100.0 * f['freeShare'],
+                                                                      f['freeMiles'])
+        if f['unbounded']:
+            miles += ' (%d order%s with no end on record not counted as held)' % (f['unbounded'],
+                                                                                  s(f['unbounded']))
+    row('GPS miles', miles)
+    if f['netPerHour'] is not None:
+        # The one figure here that goes below nothing (a short night of dead
+        # miles): '-$3.20', not '$-3.20' (_usd).
+        row('net $/hr', "%s after $%.2f/mi, the rig's own cost setting, on every GPS mile "
+            "(miles in a gap not counted, so the cost is the least it was)"
+            % (_usd(f['netPerHour']), f['costPerMile']))
+    else:
+        row('net $/hr', 'none: %s' % f['netWhy'])
+    sp = f['split']
+    row('time', '%s waiting with no order, %s at stores, %s with an order otherwise (driving and '
+        'the door)' % (_hm(sp['free']), _hm(sp['stores']), _hm(sp['withOrder'])))
     return out
 
 
@@ -2075,10 +2406,14 @@ def summary(rows):
     of actual over card minutes, and the median actual $/hr. An add-on (see
     _order) is in its app's n and $/hr, and in no actual/card ratio and no
     card-minutes band: its card minutes are an increment. `addOns` says how
-    many were left out so."""
+    many were left out so. An order whose card was not trusted at the Took
+    (untrusted_why) is in its app's n, and in no $/hr (it has none) and no
+    ratio: the card's minutes are part of the reading in doubt. `untrusted`
+    counts them over every order of the day."""
     good = [o for o in rows if o['reliable'] and o.get('actualMinutes')]
     out = {'reliable': len(good), 'of': len(rows), 'byApp': [], 'byBand': [],
            'addOns': sum(1 for o in good if o.get('addon')),
+           'untrusted': sum(1 for o in rows if o.get('untrusted')),
            # ...of them timed by Uber's earnings screen, not the rig (uber_timing).
            'timedByUber': sum(1 for o in good if o.get('timedBy') == 'uber')}
     for key, name in (('byApp', lambda o: o['app'] or 'unknown'),
@@ -2095,7 +2430,7 @@ def summary(rows):
                 continue
             os_ = groups[label]
             ratio = [o['actualMinutes'] / o['cardMinutes'] for o in os_
-                     if o['cardMinutes'] and not o.get('addon')]
+                     if o['cardMinutes'] and not o.get('addon') and not o.get('untrusted')]
             rate = [o['perHour'] for o in os_ if o['perHour'] is not None]
             out[key].append({'group': label, 'n': len(os_),
                              'ratio': statistics.median(ratio) if ratio else None,
@@ -2157,6 +2492,7 @@ def text(rep):
     if info['unreadable']:
         out.append('Journal: %d unreadable line%s skipped'
                    % (info['unreadable'], '' if info['unreadable'] == 1 else 's'))
+    out.extend(night_text(rep.get('night') or shift_figures(rep)))
     if not info['gpsMissing']:
         out.append('')
         out.extend(totals_text(rep.get('totals'), len(rep['orders'])))
@@ -2234,6 +2570,11 @@ def text(rep):
         out.append("  (%d of them timed by Uber's earnings screen, which the rig did not time: Uber's own "
                    "minutes and miles, which run a little shorter than the rig's, so those read a little "
                    "faster)" % s['timedByUber'])
+    if s.get('untrusted'):
+        out.append('  (%d order%s of the day whose card was not trusted at the Took (the reading '
+                   'suspect or doubted): in no $/hr, no actual/card minutes ratio and no card vs '
+                   'actual; the notes under the table say which)'
+                   % (s['untrusted'], '' if s['untrusted'] == 1 else 's'))
     if s.get('addOns'):
         out.append('  (%d add-on%s counted by app, and left out of every actual/card minutes '
                    'ratio and of the card-minutes bands: an add-on\'s card minutes are only '
@@ -2449,7 +2790,9 @@ def record_cells(o):
             pl.get('pickupName') or '', pl.get('pickup') or '', pl.get('dropoff') or '',
             o['alongside'], 'yes' if o['reliable'] else 'no', o.get('source') or '',
             '; '.join(o['notes'] + (['places withheld: keepPlaces was off'] if pl.get('withheld')
-                                    else []))) + paid_cells(o) + (o.get('timedBy') or '',) + uber_cells(o) \
+                                    else [])
+                      + ([GUESSED_NOTE] if (o.get('paid') or {}).get('amountGuessed') else []))) \
+        + paid_cells(o) + (o.get('timedBy') or '',) + uber_cells(o) \
         + (trip_kind(o),)
 
 
@@ -2547,6 +2890,9 @@ def as_json(rep):
                 'otherDays': info.get('otherDays', 0),
                 'clockSteps': info.get('clockSteps', 0), 'restamped': info.get('restamped', 0)},
         'unreadable': info['unreadable'],
+        # The night in figures (shift_figures): dollars, seconds, miles and
+        # counts, built field by field there; no place and no id.
+        'night': rep.get('night') or shift_figures(rep),
         'totals': None if info['gpsMissing'] else totals_json(rep.get('totals')),
         'orders': [{'n': i + 1, 'app': o['app'], 'pay': o['pay'],
                     'cardMinutes': o['cardMinutes'], 'cardMiles': o['cardMiles'],
@@ -2556,6 +2902,9 @@ def as_json(rep):
                     'doorMinutes': o.get('doorMinutes'), 'alongside': o['alongside'],
                     'perHour': o.get('perHour'), 'reliable': bool(o['reliable']),
                     'addon': bool(o.get('addon')), 'finished': o.get('finished'),
+                    # ...and why its card was not trusted at the Took, in the
+                    # row's own words (untrusted_why), or None.
+                    'untrusted': o.get('untrusted'),
                     'notes': list(o['notes']), 'pin': pin_text(o.get('pin')),
                     # ...and the order record, as the text's Records line says
                     # it (record_text: no place), and where its miles came from.
@@ -2622,8 +2971,9 @@ def strategy_offers(rows, start, end):
 def strategy_orders(orders_):
     """This file's orders in strategy.js's shape. The hold runs Took to the
     order's end however it ended (an expiry's moment for an expired one); the
-    minutes and miles are given only for a RELIABLE order, so an order this
-    report would not time is not timed there either."""
+    minutes and miles are given only for a RELIABLE order whose card was
+    trusted at the Took, so an order this report would not time, or would
+    time and not rate, is not timed there either."""
     out = []
     for o in orders_:
         # An order with no Took is placed at its card's first sighting only
@@ -2642,13 +2992,34 @@ def strategy_orders(orders_):
         rec = o.get('record') or {}
         flags = rec.get('flags') if isinstance(rec.get('flags'), list) else []
         end = o['end'] if o.get('end') is not None else o.get('expiredAt')
+        # CARRIED WITH ANOTHER, by either measure this file has: the drop
+        # row's count, or a Took-to-end that overlaps another's with both
+        # ends measured (_alongside's 'yes'). The drop row alone missed half
+        # of most pairs: the order dropped last usually has carried=1 at its
+        # own drop, though its clock ran over the stretch it shared, and
+        # strategy.js timed it as a lone order (review, Dec 2026). strategy.js
+        # timedOf reads `together` off carried >= 2, so an overlap raises the
+        # count it is given to 2 as well as saying `together` by name.
+        carried = o.get('carried')
+        together = (carried is not None and carried >= 2) or o.get('alongside') == 'yes'
+        if together and (carried is None or carried < 2):
+            carried = 2
+        # A card the reader did not trust at the Took (untrusted_why) goes
+        # with no actual minutes and miles, so timedOf counts it unmeasured
+        # and it is in none of strategy.js's actual figures: the invented $136
+        # suspect reading over 11.8 min came back at about $690/hr and sat in
+        # the pooled actual/card ratio, r(T), byRate and paidLines, while this
+        # report's own table said it was in no $/hr (review, Dec 2026). Its
+        # hold stays, for section 6 and the overlap. Not pay=None alone:
+        # timedOf would take the offer row's pay in its place.
+        measured = o['reliable'] and not o.get('untrusted')
         out.append({'id': o['id'], 'tookAt': took, 'endedAt': end, 'app': o.get('app'),
                     'timedBy': o.get('timedBy'),
                     'pay': o.get('pay'), 'cardMinutes': o.get('cardMinutes'),
                     'cardMiles': o.get('cardMiles'), 'addon': bool(o.get('addon')),
-                    'carried': o.get('carried'),
-                    'actualMinutes': o.get('actualMinutes') if o['reliable'] else None,
-                    'actualMiles': o.get('gpsMiles') if o['reliable'] else None,
+                    'carried': carried, 'together': bool(together),
+                    'actualMinutes': o.get('actualMinutes') if measured else None,
+                    'actualMiles': o.get('gpsMiles') if measured else None,
                     'clockStepped': any(isinstance(f, str) and f.startswith('the clock stepped')
                                         for f in flags)})
     return out

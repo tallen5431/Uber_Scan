@@ -4734,13 +4734,15 @@
   // The records CSV's four columns: the total paid, the tip where it has
   // settled, the tip's status, and the total less the card's pay — blank
   // where no screenshot was matched to the order. The end-of-shift
-  // report's paid_cells (in tools/, held equal by its suite), word for word.
+  // report's paid_cells (in tools/, held equal by its suite), word for word:
+  // an amount read without its decimal point (amountGuessed) is shown and
+  // never set against the card, as earnings.js compareOf keeps it.
   function paidCells(rec) {
     var e = paidFor(rec);
     if (!e || typeof e.amount !== 'number') return ['', '', '', ''];
     var card = rec.card && typeof rec.card.pay === 'number' ? rec.card.pay : null;
     return [f2(e.amount), e.tipStatus === 'settled' ? f2(e.tip) : '', e.tipStatus || '',
-            card !== null ? f2(Math.round((e.amount - card) * 100) / 100) : ''];
+            card !== null && !e.amountGuessed ? f2(Math.round((e.amount - card) * 100) / 100) : ''];
   }
 
   /* The records CSV's Uber side, beside the card's columns and never in
