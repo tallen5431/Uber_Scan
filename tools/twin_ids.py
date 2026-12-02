@@ -12,13 +12,14 @@ reader shares, and it cannot be chosen without knowing WHICH of _returning's
 tests the second id failed. This says that, and nothing else.
 
 What it reads: every reading row (`id`, `seq`, `at`, `firstAt`, `pay`,
-`minutes`, `miles`, `places`, `app`), grouped by id. Two ids are a twin pair
-when the second was first seen within GAP_S of the first's last reading, they
-are the same app (or one did not say), and their places agree by the
-journal's own rule (_places_agree, which OP.same_place decides) with each
-naming at least one. Every such pair is then held against what _returning
-asks, in its order — the payout to the cent, the minutes and the miles of the
-first id's last believable reading — and counted by the first test it fails.
+`minutes`, `miles`, `content`, `places`, `app`), grouped by id. Two ids are a
+twin pair when the second was first seen within GAP_S of the first's last
+reading, they are the same app (or one did not say), and their places agree
+by the journal's own rule (_places_agree, which OP.same_place decides) with
+each naming at least one. Every such pair is then held against what
+_returning asks, in its order — the payout to the cent, the card's own
+minutes and miles (content[1:3], see _figures) of the first id's last
+believable reading — and counted by the first test it fails.
 
 What it prints: counts, and with --pairs one line a pair of DIFFERENCES — the
 gap in seconds, the payout's change in cents, the minutes' and miles' change,
@@ -90,6 +91,18 @@ def _places(rows):
 
 
 def _figures(row):
+    """The (minutes, miles) _returning compares: the card's own, as parsed,
+    which every row keeps as content[1:3] (journal.py content_of, the same
+    tuple resume() reads back). Not the row's `minutes` and `miles`: those are
+    the verdict's (row_for), and on a deadline card `minutes` is the time left
+    until the deadline, which moves with the clock. An invented deadline card
+    rated a minute apart wrote minutes 35 then 34 with content minutes None
+    both times, so every such twin was filed under 'minutes' although
+    _returning had compared None with None and passed. A row written before
+    content existed falls back to the row's own figures."""
+    content = row.get('content')
+    if isinstance(content, list) and len(content) >= 3:
+        return tuple(content[1:3])
     return (row.get('minutes'), row.get('miles'))
 
 
@@ -114,8 +127,9 @@ def why_split(a_rows, b_rows):
     a = kept[-1]
     out['payCents'] = None if a.get('pay') is None or b0.get('pay') is None \
         else int(round((b0['pay'] - a['pay']) * 100))
-    out['minutes'] = _diff(a.get('minutes'), b0.get('minutes'))
-    out['miles'] = _diff(a.get('miles'), b0.get('miles'))
+    fa, fb = _figures(a), _figures(b0)
+    out['minutes'] = _diff(fa[0], fb[0])
+    out['miles'] = _diff(fa[1], fb[1])
     out['labelledA'] = bool(a.get('payLabelled'))
     out['labelledB'] = bool(b0.get('payLabelled'))
     out['bBelievable'] = _believable(b0)
@@ -123,8 +137,8 @@ def why_split(a_rows, b_rows):
     # split was one passing reading, and every reading after it was filed
     # under the wrong id because the episode had already moved on.
     out['backLater'] = any(_cents(r.get('pay')) == _cents(a.get('pay'))
-                           and _figures(r) == _figures(a) for r in b_rows[1:])
-    if b0.get('miles') is None:
+                           and _figures(r) == fa for r in b_rows[1:])
+    if fb[1] is None:
         out['why'] = 'no miles on the second'
     elif _cents(b0.get('pay')) != _cents(a.get('pay')):
         p, q = a.get('pay'), b0.get('pay')
@@ -135,9 +149,9 @@ def why_split(a_rows, b_rows):
             out['why'] = 'payout, 25 cents or less'
         else:
             out['why'] = 'payout, more than 25 cents'
-    elif b0.get('minutes') != a.get('minutes'):
+    elif fb[0] != fa[0]:
         out['why'] = 'minutes'
-    elif b0.get('miles') != a.get('miles'):
+    elif fb[1] != fa[1]:
         out['why'] = 'miles'
     elif not _places_agree(b0.get('places') or [], _places(a_rows)):
         out['why'] = 'places, first reading'

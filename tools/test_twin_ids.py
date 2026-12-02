@@ -88,6 +88,36 @@ eq('no miles', f['pairs'][0]['why'], 'no miles on the second')
 f = found(row('A', 1, 0, 0, 9.75, 14, 4.0), row('B', 1, 20, 20, 9.75, 14, 4.0))
 eq('identical', f['pairs'][0]['why'], 'identical')
 
+# A deadline card: the row's minutes are the verdict's, the time left until
+# "Deliver by", so they fall a minute as the clock moves, while the card itself
+# stated none and content (what _returning compares) holds None both times.
+# Rows shaped as journal.py row_for writes them; the first id read twice, the
+# second id first seen 62 s after the first was (32 s after its last reading).
+def dd(i, seq, at, first, minutes_left):
+    return row(i, seq, at, first, 18.00, minutes_left, 24.0, app='doordash',
+               content=[18.00, None, 24.0, None, False, False, '6:25 PM',
+                        [SHOP, DOOR]])
+
+
+f = found(dd('A', 1, 0, 0, 35), dd('A', 2, 30, 0, 35), dd('B', 1, 62, 62, 34))
+eq('a deadline card a minute later: one pair', len(f['pairs']), 1)
+eq('...not the minutes, which the card never stated', f['pairs'][0]['why'], 'identical')
+eq('...no minutes difference to report', f['pairs'][0]['minutes'], None)
+# backLater asks the same figures: the second id's later reading, the deadline
+# counted down again, is still the first's card.
+f = found(dd('A', 1, 0, 0, 35), dd('A', 2, 30, 0, 35), dd('B', 1, 62, 62, 34),
+          dd('B', 2, 125, 62, 33))
+eq('...and came back to the first\'s figures', f['pairs'][0]['backLater'], True)
+# The card's own minutes differing is still the minutes, from content.
+f = found(row('A', 1, 0, 0, 9.75, 14, 4.0, content=[9.75, 14, 4.0]),
+          row('B', 1, 20, 20, 9.75, 14, 4.0, content=[9.75, 15, 4.0]))
+eq('content\'s minutes decide', f['pairs'][0]['why'], 'minutes')
+# The verdict's miles corrected (24 read, 2.4 rated) on one row only: the card
+# read the same, so not the miles.
+f = found(row('A', 1, 0, 0, 9.75, 14, 2.4, content=[9.75, 14, 24.0]),
+          row('B', 1, 20, 20, 9.75, 14, 24.0, content=[9.75, 14, 24.0]))
+eq('a corrected distance is not the miles', f['pairs'][0]['why'], 'identical')
+
 # Not a twin: another app, another door, too far apart, no places at all.
 eq('another app is not a twin', found(row('A', 1, 0, 0, 9.75, 14, 4.0),
                                       row('B', 1, 20, 20, 9.75, 14, 4.0, app='doordash'))['pairs'], [])
