@@ -5928,6 +5928,177 @@ try:
 finally:
     shutil.rmtree(_rich, ignore_errors=True)
 
+# --- the drive tally's rows (DriveRows, drive_row) ------------------------------
+#
+# The loop's side of gps.DriveTally: the held note every DRIVE_HELD_EVERY, a
+# `drive` row on each of the wall clock's five-minute marks, and nothing that
+# says where. Driven on clocks this file turns, with a real gps.Phone fed
+# invented fixes due north of an invented point and a journal stand-in.
+import math                                                   # noqa: E402
+import gps as GPS                                             # noqa: E402
+import journal as JRN                                         # noqa: E402
+import sync as SY                                             # noqa: E402
+
+
+class _DClock(object):
+    def __init__(self):
+        self.now = 5000.0
+
+    def __call__(self):
+        return self.now
+
+
+class _DJournal(object):
+    def __init__(self, fail=None):
+        self.rows, self.fail = [], fail
+
+    def append(self, row):
+        if self.fail == 'raise':
+            raise OSError('Read-only file system')
+        if self.fail == 'false':
+            return False
+        self.rows.append(row)
+        return True
+
+
+def _dfix(metres, speed):
+    lat = 33.9526 + math.degrees(metres / 6378137.0)
+    return GPS.parse_line(json.dumps({'class': 'TPV', 'mode': 3, 'eph': 8.0, 'speed': speed,
+                                      'lat': round(lat, 9), 'lon': -44.5499}))
+
+
+_dc = _DClock()
+_d0 = _dc.now
+# Two and a half minutes past a five-minute mark on the wall clock.
+_wall0 = 300.0 * 5900000 + 150.0
+_held_now = [False]
+_dj = _DJournal()
+_dphone = GPS.Phone('127.0.0.1:9', stale_after=20.0, clock=_dc)
+_drows = SP.DriveRows(_dphone, _dj, held=lambda: _held_now[0],
+                      wall=lambda: _wall0 + (_dc.now - _d0), mono=_dc)
+_dwritten = []
+for _t in range(0, 461):
+    _dc.now = _d0 + _t
+    _held_now[0] = _t >= 300
+    # Parked for the first minute (the receiver wandering 10 m either way),
+    # then driving north at 15 m/s.
+    _dphone.take(_dfix(10.0 * (_t % 2) if _t < 60 else 15.0 * (_t - 60), 0.2 if _t < 60 else 15.0))
+    _r = _drows.tick()
+    if _r is not None:
+        _dwritten.append((_t, _r))
+eq('[drive rows] one row at each five-minute mark the wall clock passed (150 s in, then 450)',
+   [t for t, _ in _dwritten], [150, 450])
+_dr1 = _dwritten[0][1] if _dwritten else {}
+eq('[drive rows] the row says what it is and how the sync keys it, and NOTHING else: no position',
+   (_dr1.get('kind'), _dr1.get('id') == 'drive-%s' % _dr1.get('at'), _dr1.get('seq'), _dr1.get('v'),
+    sorted(_dr1)),
+   ('drive', True, 1, JRN.SCHEMA,
+    sorted(['v', 'kind', 'at', 'id', 'seq', 'from', 'miles', 'milesHeld', 'moving', 'stopped',
+            'stoppedHeld', 'held', 'noFix'])))
+eq('[drive rows] ...its window is the 150 s from the start to the mark, and its seconds make it',
+   (_dr1['at'] - _dr1['from'], _dr1['moving'] + _dr1['stopped'] + _dr1['noFix']), (150000, 150))
+ok_('[drive rows] ...the parked minute\'s 10 m wander is no miles: the 90 steps of 15 m after it, to the '
+    'fix at the mark (%r)' % _dr1['miles'], abs(_dr1['miles'] * 1609.344 - 90 * 15.0) < 1.0)
+eq('[drive rows] ...nothing held before the Took', (_dr1['milesHeld'], _dr1['held']), (0.0, 0))
+_dr2 = _dwritten[1][1]
+eq('[drive rows] the next window is the whole five minutes, the order told from 300 s on (seen at the '
+   'tick at 300) and held to the mark: 150 s',
+   (_dr2['at'] - _dr2['from'], _dr2['held']), (300000, 150))
+ok_('[drive rows] ...and the miles after the Took are the held miles (%r of %r)'
+    % (_dr2['milesHeld'], _dr2['miles']),
+    abs(_dr2['milesHeld'] * 1609.344 - 150 * 15.0) < 1.0
+    and abs(_dr2['miles'] * 1609.344 - 300 * 15.0) < 1.0)
+_dt = json.dumps(_dr2)
+ok_('[drive rows] no coordinate in the row (%d bytes)' % len(_dt),
+    '33.95' not in _dt and '44.54' not in _dt and 'lat' not in _dt and 'lon' not in _dt
+    and len(_dt) < 300)
+# A stop a person made writes the window so far, short.
+_dc.now = _d0 + 470
+_dlast = _drows.tick(force=True)
+eq('[drive rows] a clean stop writes the minutes since the last mark (20 s)',
+   _dlast and (_dlast['at'] - _dlast['from']), 20000)
+
+# The mark is asked on every pass, not only when the note is: here the mark
+# falls 143 s in, between two of the note's 15 s reads (135 and 150), and the
+# window still closes at 143 rather than seven seconds into the next one —
+# seconds that, at :00, went to the hour before (review, Dec 2026).
+_dc4 = _DClock()
+_dj4 = _DJournal()
+_dph4 = GPS.Phone('127.0.0.1:9', stale_after=20.0, clock=_dc4)
+_drows4 = SP.DriveRows(_dph4, _dj4, held=lambda: False,
+                       wall=lambda: 300.0 * 5900000 + 157.0 + (_dc4.now - 5000.0), mono=_dc4)
+_dat4 = []
+for _t in range(0, 200):
+    _dc4.now = 5000.0 + _t
+    _dph4.take(_dfix(15.0 * _t, 15.0))
+    if _drows4.tick() is not None:
+        _dat4.append(_t)
+eq('[drive rows] a mark between two reads of the note closes the window on the pass after it (143 s), '
+   'not at the next read', (_dat4, _dj4.rows and _dj4.rows[0]['at'] - _dj4.rows[0]['from']),
+   ([143], 143000))
+
+# A window in which no fix arrived is not written.
+_dc2 = _DClock()
+_dj2 = _DJournal()
+_drows2 = SP.DriveRows(GPS.Phone('127.0.0.1:9', clock=_dc2), _dj2, held=lambda: False,
+                       wall=lambda: _wall0 + (_dc2.now - 5000.0), mono=_dc2)
+for _t in range(0, 700, 5):
+    _dc2.now = 5000.0 + _t
+    _drows2.tick()
+eq('[drive rows] the receiver silent all along: no rows, as a quiet `seen` window writes none',
+   _dj2.rows, [])
+
+# A stand-in for the phone with no tally to keep (the loop suites' own) is no
+# tally and no rows, never a crash at the start of a shift.
+_dstand = _DJournal()
+eq('[drive rows] a reader with no tally to keep writes nothing, even on a clean stop',
+   (SP.DriveRows(object(), _dstand).tick(force=True), _dstand.rows), (None, []))
+
+# Fails safe: a journal that raises, or says it did not take the row, costs
+# the row and one line in the log, never the loop. And a held note that
+# cannot be read is no order (order_held's own rule), not a crash.
+for _fail in ('raise', 'false'):
+    _dc3 = _DClock()
+    _dj3 = _DJournal(fail=_fail)
+    _dph3 = GPS.Phone('127.0.0.1:9', clock=_dc3)
+    _dlog = []
+    _was_log = SP.log
+    SP.log = _dlog.append
+    try:
+        _drows3 = SP.DriveRows(_dph3, _dj3, held=lambda: 1 / 0,
+                               wall=lambda: _wall0 + (_dc3.now - 5000.0), mono=_dc3)
+        _dgot = []
+        for _t in range(0, 800):
+            _dc3.now = 5000.0 + _t
+            _dph3.take(_dfix(15.0 * _t, 15.0))
+            _dgot.append(_drows3.tick())
+    finally:
+        SP.log = _was_log
+    eq('[drive rows] a journal that %s: no row, no exception, one line said over three windows (%r)'
+       % ({'raise': 'raises', 'false': 'refuses'}[_fail], _dlog[:1]),
+       (_dj3.rows, [g for g in _dgot if g is not None], len(_dlog),
+        all('drive tally' in l and 'skipped' in l for l in _dlog)), ([], [], 1, True))
+
+# Readers of offers pass over a `drive` row as over `seen`: the scanner's own
+# resume (the last OFFER, not the last row) and the sync's count of offers
+# (kindless pairs only), on a journal ending in two.
+_dd = tempfile.mkdtemp()
+try:
+    _djf = os.path.join(_dd, 'journal.jsonl')
+    _now = JRN.now_ms()
+    with open(_djf, 'w') as fh:
+        fh.write(json.dumps({'v': 1, 'id': 'o-1', 'seq': 1, 'at': _now - 5000, 'pay': 9.5,
+                             'minutes': 20, 'miles': 4.1}) + '\n')
+        fh.write(json.dumps(dict(_dr1, at=_now - 2000)) + '\n')
+        fh.write(json.dumps(dict(_dr2, at=_now - 1000)) + '\n')
+    _dlog2 = JRN.OfferLog(JRN.Journal(_djf))
+    eq('[drive rows] the scanner\'s resume adopts the last offer, not the drive row after it',
+       ((_dlog2.resume() or {}).get('id'), _dlog2.id), ('o-1', 'o-1'))
+    eq('[drive rows] ...and the sync counts one offer on the card, the drive rows not among them',
+       sorted(SY.offers_held(_djf)[0]), [('o-1', 1)])
+finally:
+    shutil.rmtree(_dd, ignore_errors=True)
+
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d main-loop checks passed' % ok)
 sys.exit(1 if bad else 0)

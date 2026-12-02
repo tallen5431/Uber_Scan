@@ -18,6 +18,7 @@ seconds nobody should spend.
 import json
 import math
 import os
+import random
 import socket
 import sys
 import threading
@@ -1059,6 +1060,175 @@ for _rule in (20.0, 5.0):
         _clock.now += 0.25
 eq('...and is never more than the fix\'s freshFor, so the page needs no other '
    'clock (25 s at every quarter second, under a 20 s and a 5 s rule)', _over, [])
+
+# --- the drive tally ------------------------------------------------------------
+#
+# Miles moved and how the minutes went, a window at a time (DriveTally), off
+# the fixes Phone.take() already judges. Every fix here is invented, at
+# Harrowen Square and due north of it; the shapes are the rig's: one TPV a
+# second, eph 8 m, a parked receiver reading a few tenths of a m/s.
+
+def tallied(fixes, held_from=None, close_at=None, keep=True):
+    """`fixes` are (seconds after the start, metres north, speed[, eph]) or
+    None for a second with nothing; the Phone, its clock, and the window's
+    figures closed at `close_at` seconds (default one after the last fix)."""
+    clock = Clock()
+    t0 = clock.now
+    it = G.Phone('127.0.0.1:9', stale_after=20.0, clock=clock)
+    if keep:
+        it.keep_tally()
+    for f in fixes:
+        clock.now = t0 + f[0]
+        if held_from is not None and f[0] == held_from:
+            it.tally_held(True)
+        la, lo = north(SQ[0], SQ[1], f[1])
+        it.take(G.parse_line(tpv(mode=3, eph=f[3] if len(f) > 3 else 8.0, speed=f[2],
+                                 lat=round(la, 9), lon=round(lo, 9))))
+    clock.now = t0 + (close_at if close_at is not None else fixes[-1][0] + 1)
+    return it, clock, it.tally_close()
+
+
+# Parked at a store for five minutes: the receiver wanders up to 12 m either
+# side of where the car stands, a different way each second, at a speed of
+# nothing — the shape the 12 Oct shift's parked minutes had (p99 0.42 m/s).
+_wander = [(t, 12.0 * math.sin(t * 2.3), 0.1 + 0.3 * abs(math.sin(t))) for t in range(300)]
+_it, _c, _w = tallied(_wander)
+_summed = sum(G.metres_apart(*(north(SQ[0], SQ[1], a[1]) + north(SQ[0], SQ[1], b[1])))
+              for a, b in zip(_wander, _wander[1:])) / 1609.344
+ok_('the wander itself, summed fix to fix, would read as %.1f mi of a car standing still'
+    % _summed, _summed > 2.0)
+eq('[drive] parked jitter is not miles: none, five minutes stopped, none moving, none with no fix',
+   (_w['miles'], round(_w['stopped']), _w['moving'], round(_w['noFix']), _w['seconds'], _w['fixes']),
+   (0.0, 300, 0.0, 0, 300.0, 300))
+
+# Driven: a minute north at 15 m/s. The first fix stands the miles' anchor,
+# the second starts the driving state (DRIVING_FIXES), and every step from
+# there counts: 59 of 15 m.
+_it, _c, _w = tallied([(t, 15.0 * t, 15.0) for t in range(60)])
+close_to('[drive] a minute at 15 m/s is 59 steps of 15 m', _w['miles'] * 1609.344, 885.0, 0.5)
+eq('[drive] ...the minute moving but its first second, before the second fast fix',
+   (round(_w['moving']), round(_w['stopped']), round(_w['noFix'])), (59, 1, 0))
+
+# A creep in a queue at 2 m/s from a standstill never starts the driving state
+# (the band between STOPPED_SPEED and DRIVING_SPEED holds it), and still moves
+# the car: it counts in PARKED_STEP's 25 m strides, not lost and not jitter.
+_it, _c, _w = tallied([(t, 2.0 * t, 0.2 if t < 6 else 2.0) for t in range(120)])
+ok_('[drive] a 2 m/s creep from a stop counts in 25 m strides (%.0f m of 238)'
+    % (_w['miles'] * 1609.344), 213 <= _w['miles'] * 1609.344 <= 238.5)
+
+# Parked again, the wander drawn at random this time and wide enough to cross
+# PARKED_STEP: the sine above never spreads past 24 m, just inside the 25 m
+# stride, so it could not show that the distance alone lets a parked fix
+# through. An hour of invented fixes about Harrowen Square, seeded so the run
+# is the same every time: per axis sigma 10 m, once a second apart
+# (uncorrelated) and once drifting (each second 0.9 of the last), the
+# receiver's Doppler speed 0.1-0.4 m/s as the 12 Oct shift's parked minutes
+# read. On distance alone these were several miles an hour of a car standing
+# still; the speed gate keeps every stride out.
+def parked_hour(seed, corr, sigma=10.0, speed=True):
+    rng = random.Random(seed)
+    clock = Clock()
+    t0 = clock.now
+    it = G.Phone('127.0.0.1:9', stale_after=20.0, clock=clock).keep_tally()
+    dn = de = 0.0
+    far = 0.0
+    keep = math.sqrt(1.0 - corr * corr)
+    for t in range(3600):
+        dn = corr * dn + keep * rng.gauss(0.0, sigma)
+        de = corr * de + keep * rng.gauss(0.0, sigma)
+        far = max(far, math.hypot(dn, de))
+        la, lo = north(SQ[0], SQ[1], dn)
+        lo += math.degrees(de / (6378137.0 * math.cos(math.radians(SQ[0]))))
+        clock.now = t0 + t
+        it.take(G.parse_line(tpv(mode=3, eph=8.0, lat=round(la, 9), lon=round(lo, 9),
+                                 speed=round(rng.uniform(0.1, 0.4), 2) if speed else None)))
+    clock.now = t0 + 3600
+    return far, it.tally_close()
+
+
+for _seed, _corr in ((7, 0.0), (11, 0.9)):
+    _far, _w = parked_hour(_seed, _corr)
+    ok_('[drive] random parked wander (corr %.1f) strays past PARKED_STEP from where the car '
+        'stands (%.0f m)' % (_corr, _far), _far > G.PARKED_STEP)
+    eq('[drive] ...and an hour of it, every fix usable and the speed under 1 m/s, is no miles '
+       '(corr %.1f)' % _corr, (_w['miles'], round(_w['stopped']), _w['fixes']), (0.0, 3600, 3600))
+# With no speed to ask (a GGA, or a TPV without one) the distance rule is all
+# there is, and the creep still counts in its strides rather than being lost.
+_it, _c, _w = tallied([(t, 2.0 * t, None) for t in range(120)])
+ok_('[drive] a creep with no speed in its fixes still counts by distance (%.0f m of 238)'
+    % (_w['miles'] * 1609.344), 213 <= _w['miles'] * 1609.344 <= 238.5)
+
+# A gap with no fix: driving, then nothing for a minute (the receiver's lead
+# knocked out), then driving 900 m further on. The 900 m across the gap are
+# not counted, the last fix before it speaks for FIX_SPEAKS_FOR and no more,
+# and the rest of the minute is no fix.
+_gap = [(t, 15.0 * t, 15.0) for t in range(10)] + \
+       [(t, 135.0 + 900.0 + 15.0 * (t - 70), 15.0) for t in range(70, 80)]
+_it, _c, _w = tallied(_gap)
+close_to('[drive] a gap with no fix: the steps on either side, not the 900 m across it',
+         _w['miles'] * 1609.344, 18 * 15.0, 0.5)
+eq('[drive] ...its last fix speaks for 10 s, the other 51 s are no fix, and the three make the window',
+   (round(_w['moving'] + _w['stopped']), round(_w['noFix']),
+    round(_w['moving'] + _w['stopped'] + _w['noFix']) == round(_w['seconds'])), (29, 51, True))
+# ...and fixes the gate refuses (rough, 129 m) mid-drive are minutes with no
+# usable fix, and no miles: the next usable fix past FIX_SPEAKS_FOR starts
+# the miles afresh.
+_rough = [(t, 15.0 * t, 15.0) for t in range(10)] + \
+         [(t, 15.0 * t, 15.0, 129.2) for t in range(10, 40)] + \
+         [(t, 15.0 * t, 15.0) for t in range(40, 50)]
+_it, _c, _w = tallied(_rough)
+eq('[drive] thirty seconds of refused fixes are thirty seconds with no fix, and their steps no miles',
+   (round(_w['noFix']), round(_w['miles'] * 1609.344)), (30, 18 * 15))
+
+# A jump: the first usable fix after a few frozen seconds can land far off the
+# last good one inside FIX_SPEAKS_FOR. 3 km in 4 s is 750 m/s.
+_it, _c, _w = tallied([(0, 0.0, 15.0), (1, 15.0, 15.0), (2, 30.0, 15.0), (6, 3030.0, 15.0),
+                       (7, 90.0, 15.0), (8, 105.0, 15.0)])
+close_to('[drive] a 3 km jump in 4 s is not miles, and the next fix is judged against the last good one',
+         _w['miles'] * 1609.344, 105.0, 0.5)
+
+# The window boundary. The same fixes, closed once at the end and closed a
+# second time in the middle of an interval — and in the middle of the
+# FIX_SPEAKS_FOR after a fix that went quiet: the two windows tile the clock
+# and add up to the one, every second counted once.
+_bound = [(t, 15.0 * t, 15.0) for t in range(0, 96)] + \
+         [(t, 15.0 * t, 0.2) for t in range(110, 140)]
+_one = tallied(_bound, close_at=150)[2]
+_clock = Clock()
+_t0 = _clock.now
+_ph = G.Phone('127.0.0.1:9', stale_after=20.0, clock=_clock).keep_tally()
+_halves = []
+for _f in _bound:
+    if _f[0] == 110:
+        _clock.now = _t0 + 103       # 8 s after the last fix, 2 s of its 10 left
+        _halves.append(_ph.tally_close())
+    _clock.now = _t0 + _f[0]
+    _la, _lo = north(SQ[0], SQ[1], _f[1])
+    _ph.take(G.parse_line(tpv(mode=3, eph=8.0, speed=_f[2], lat=round(_la, 9), lon=round(_lo, 9))))
+_clock.now = _t0 + 150
+_halves.append(_ph.tally_close())
+eq('[drive] a window closed mid-way: the two halves tile the clock (103 s and 47 s)',
+   [round(h['seconds']) for h in _halves], [103, 47])
+eq('[drive] ...the last fix before the mark speaks its 10 s across it: 8 in the first (94 + 8), '
+   '2 in the next', (round(_halves[0]['moving']), round(_halves[1]['moving'])), (102, 2))
+eq('[drive] ...and the halves add up to the one window, second for second and metre for metre',
+   tuple(round(sum(h[k] for h in _halves), 6) for k in ('moving', 'stopped', 'noFix', 'miles')),
+   tuple(round(_one[k], 6) for k in ('moving', 'stopped', 'noFix', 'miles')))
+
+# An order in the car: the miles and the stopped seconds from the moment the
+# rig is told, apart, inside the totals.
+_held = [(t, 15.0 * t, 15.0) for t in range(60)] + [(t, 885.0, 0.2) for t in range(60, 120)]
+_it, _c, _w = tallied(_held, held_from=30)
+close_to('[drive] the held miles are the steps after the Took (29 of 15 m: the first is to the fix it '
+         'arrived with)', _w['milesHeld'] * 1609.344, 30 * 15.0, 0.5)
+eq('[drive] ...the held seconds from the Took to the close, and the stop all held: 55 s of it, the '
+   'first 5 under 1 m/s being still the driving state (STOPPED_FOR)',
+   (round(_w['held']), round(_w['stoppedHeld']), round(_w['stopped'])), (90, 55, 56))
+
+# Never asked: a Phone with no tally does what it always did, and says so.
+_it, _c, _w = tallied([(t, 15.0 * t, 15.0) for t in range(5)], keep=False)
+eq('[drive] a Phone never asked to keep a tally keeps none: no figures, the fix as before',
+   (_w, (_it.latest() or {}).get('driving')), (None, True))
 
 # The reconnect backoff, read off the waits themselves. A session that read
 # fixes and then lost the phone raises exactly as one that never connected —
