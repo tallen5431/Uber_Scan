@@ -174,11 +174,13 @@ def chain_of(path, archives=True):
     `mark` rows.
 
     `archives=False` for the ordinary ten-minute tick, whose floor is an hour
-    before the copy's newest row: every archived row is older than that by
-    definition, so reading them would be megabytes of parsing to discard. The
-    archives are read exactly when the floor is 0 — `--all`, or a shortfall the
-    tick has already decided it must close — which is when the question is "what
-    does this card hold" rather than "what is new".
+    before the copy's newest row: an archived row is older than every row in
+    the live file, so once the floor is inside the live file reading them would
+    be megabytes of parsing to discard. `rows_since` reads them when the floor
+    reaches back past the live file's oldest row — 0 for `--all` or a gap the
+    tick must close from the start, `since` for a gap inside the window, or an
+    ordinary floor that lands just after a roll — which is when what is wanted
+    may be sitting in `.1`.
     """
     out = []
     if archives:
@@ -192,7 +194,88 @@ def chain_of(path, archives=True):
     return out
 
 
-def rows_since(path, floor_ms, damaged=None):
+def _at(row):
+    """A row's `at` as a number to compare, 0 for anything that is not one.
+
+    `(r.get('at') or 0) >= floor` raised TypeError on a row whose `at` was a
+    string, ending the run over one odd line. 0 is what server.js counts such a
+    row as (its newest/offers fold takes a non-number `at` as 0), and 0 here is
+    below CLOCK_BELIEVABLE_AFTER, so the row is sent on every tick like any
+    other undated one — the safe side.
+    """
+    at = row.get('at')
+    if isinstance(at, bool) or not isinstance(at, (int, float)):
+        return 0
+    return at
+
+
+def scan(path, visit):
+    """Hand every row of one journal file to `visit`, streaming. Returns why the
+    file could not be read, or None.
+
+    The same reading as `JR.Journal.rows()` — bytes split on the newline, each
+    line decoded on its own with `replace`, a line that will not parse skipped,
+    a missing file empty and quiet, a file that cannot be opened a reason — but
+    without the list. rows() keeps a dict for every line of a file that may be
+    64MB; measured over an invented 73MB, 38,000-row file it peaked at 237MB
+    resident, and the ten-minute tick did that for every file on the card in
+    order to count them. Like rows(), a file that fails part way is answered as
+    unread, whatever `visit` was shown before the failure.
+    """
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, 'rb') as fh:
+            for raw in fh:
+                line = raw.decode('utf-8', 'replace').strip()
+                if not line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    visit(row)
+    except Exception as e:
+        return str(e) or e.__class__.__name__
+    return None
+
+
+def _believable(at):
+    return at >= CLOCK_BELIEVABLE_AFTER
+
+
+def _wanted(row, floor_ms):
+    """At or after the floor, or from before the clock was set."""
+    at = _at(row)
+    return at >= floor_ms or not _believable(at)
+
+
+def read_live(path, floor_ms, also=None):
+    """The live file's rows at or after `floor_ms` (and every undated one), the
+    oldest dated moment in it, and why it could not be read.
+
+    The oldest moment is what tells `rows_since` whether the floor reaches back
+    into the archives; see there. `also` is shown every row on the same pass,
+    which is how main()'s count and its rows come out of one read.
+    """
+    kept, oldest = [], [None]
+
+    def visit(row):
+        at = _at(row)
+        if _believable(at) and (oldest[0] is None or at < oldest[0]):
+            oldest[0] = at
+        if at >= floor_ms or not _believable(at):
+            kept.append(row)
+        if also is not None:
+            also(row, at)
+    unreadable = scan(path, visit)
+    if unreadable:
+        return [], None, unreadable
+    return kept, oldest[0], None
+
+
+def rows_since(path, floor_ms, damaged=None, live=None):
     """Rows at or after `floor_ms`, oldest first, and why if there are none.
 
     Returns (rows, why_not). `why_not` is None when the list is the truth and a
@@ -220,33 +303,181 @@ def rows_since(path, floor_ms, damaged=None):
     many (one boot's worth, before NTP answers) and the far end stores an
     (id, seq) pair once however often it arrives, so re-offering them on every
     tick costs a few hundred bytes and closes the hole permanently.
+
+    The archives are read when the floor falls before the live file's oldest
+    dated row (or the live file has none): only then can a row at or after the
+    floor be sitting in `.1`. That used to be `floor == 0` alone, which was
+    right while every gap was closed from zero and wrong the moment one is
+    closed from `since` instead: the last weeks before a roll are inside the
+    thirty-day window and live in `.1`, and a floor of `since` with the
+    archives shut would step over exactly them. It also covers the roll that
+    lands between two ticks, whose last rows went to `.1` before any tick sent
+    them.
+
+    `live` is main()'s own pass over the live file, (rows, oldest, kept_from),
+    reused when the floor is no lower than what that pass kept, so the ordinary
+    tick parses the live file once rather than twice.
     """
-    rows, unreadable = [], None
-    for one in chain_of(path, archives=(floor_ms == 0)):
-        log = JR.Journal(one)
-        rows.extend(r for r in log.rows()
-                    if isinstance(r, dict)
-                    and ((r.get('at') or 0) >= floor_ms
-                         or (r.get('at') or 0) < CLOCK_BELIEVABLE_AFTER))
-        # The LIVE file's failure aborts the run, and only the live file's. That
-        # rule is right where it came from — the caller cannot tell an empty
-        # list from an unread one, so sending nothing and stamping success is
-        # the one failure this tool must not have — and extending it to the
-        # archives has a cost the live file does not: a months-old `.2` that
-        # will not parse would block every tick for ever, and today's offers
-        # would go unbacked because of a file nothing has written to since the
-        # spring. Measured: with a `.1` that cannot be opened, the first sync
-        # into an empty copy sent NOTHING and exited 1.
-        #
-        # So a damaged archive is a warning carried back to the caller, which
-        # says it on stderr — where `--quiet` cannot silence it, because the
+    if live is not None and floor_ms >= live[2]:
+        kept = [r for r in live[0] if _wanted(r, floor_ms)]
+        oldest, unreadable = live[1], None
+    else:
+        kept, oldest, unreadable = read_live(path, floor_ms)
+    # The LIVE file's failure aborts the run, and only the live file's. That
+    # rule is right where it came from — the caller cannot tell an empty list
+    # from an unread one, so sending nothing and stamping success is the one
+    # failure this tool must not have — and extending it to the archives has a
+    # cost the live file does not: a months-old `.2` that will not parse would
+    # block every tick for ever, and today's offers would go unbacked because
+    # of a file nothing has written to since the spring. Measured: with a `.1`
+    # that cannot be opened, the first sync into an empty copy sent NOTHING and
+    # exited 1.
+    if unreadable:
+        return [], unreadable
+    archives = floor_ms <= 0 or oldest is None or floor_ms < oldest
+    rows = []
+    for one in chain_of(path, archives=archives)[:-1]:
+        of_this = []
+        why = scan(one, lambda r: _wanted(r, floor_ms) and of_this.append(r))
+        # A damaged archive is a warning carried back to the caller instead,
+        # which says it on stderr — where `--quiet` cannot silence it, because the
         # installed unit runs `--quiet` and stderr is what journalctl keeps.
-        if log.unreadable:
-            if one == path:
-                unreadable = unreadable or log.unreadable
-            elif damaged is not None:
-                damaged.append('%s (%s)' % (os.path.basename(one), log.unreadable))
-    return rows, unreadable
+        # And like rows(), a file that failed part way gave nothing, not half.
+        if why:
+            if damaged is not None:
+                damaged.append('%s (%s)' % (os.path.basename(one), why))
+        else:
+            rows.extend(of_this)
+    rows.extend(kept)
+    return rows, None
+
+def _pair(row):
+    """The (id, seq) the copy files a kindless row under, or None for a row it
+    refuses as malformed.
+
+    server.js syncKey: an id of null, missing or '' is refused, and so is a seq
+    of null or missing; anything else is stored once under ['o', id, seq] however
+    often it arrives. Counting lines here instead of those pairs left the rig a
+    row ahead for good once one pair was on the card twice — journal.py's
+    append() writes the same pair again when the write landed and the fsync
+    after it raised, which is a card beginning to fail — and every tick then
+    read the copy as short and sent the whole journal, under --quiet, with the
+    stamp kept fresh.
+    """
+    rid, seq = row.get('id'), row.get('seq')
+    if rid is None or rid == '' or seq is None:
+        return None
+    try:
+        hash((rid, seq))
+        return (rid, seq)
+    except TypeError:
+        # An id the far end would take that Python cannot hash (a list off some
+        # other writer): its JSON is its identity there, so it is here too.
+        return json.dumps([rid, seq], sort_keys=True)
+
+
+def tally_path(journal):
+    """Where the archives' offer tallies are kept: `<journal>.tally`."""
+    return journal + '.tally'
+
+
+def _file_key(path):
+    # An archive is never written again after the roll; it is only renamed
+    # down the chain (`.1` to `.2`), which keeps its size, its mtime and its
+    # inode. So those three name its contents through every later roll, and
+    # anything else — a restore, an edit by hand — is a different key and is
+    # counted afresh.
+    st = os.stat(path)
+    return '%d:%d:%d' % (st.st_size, st.st_mtime_ns, st.st_ino)
+
+
+def _archive_offers(path):
+    """[id, seq, at] for each pair one archive holds, first sighting kept, or
+    None when it could not be read."""
+    out, seen = [], set()
+
+    def visit(row):
+        if row.get('kind'):
+            return
+        key = _pair(row)
+        if key is None or key in seen:
+            return
+        seen.add(key)
+        out.append([row.get('id'), row.get('seq'), _at(row)])
+    return None if scan(path, visit) else out
+
+
+def _load_tally(journal):
+    try:
+        with open(tally_path(journal)) as fh:
+            body = json.load(fh)
+        files = body.get('files') if isinstance(body, dict) else None
+        return files if isinstance(files, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_tally(journal, files):
+    try:
+        tmp = '%s.%d.part' % (tally_path(journal), os.getpid())
+        with open(tmp, 'w') as fh:
+            json.dump({'v': 1, 'files': files}, fh)
+        os.replace(tmp, tally_path(journal))
+    except OSError:
+        pass                    # a read-only directory: counted again next tick
+
+
+def offers_held(journal, keep_from=None):
+    """Every offer this card holds, as the copy would count them: {pair: at}.
+    And, when `keep_from` is given, the live file's rows from then on, for
+    `rows_since` to send without reading the file a second time.
+
+    This is the reconciliation's own side, so it reads the whole chain (see
+    `chain_of`), and it used to read it as `JR.Journal(one).rows()` — a dict for
+    every line of every file, on every ten-minute tick, during shifts. An
+    archive does not change after the roll, so its pairs are counted once and
+    kept in `<journal>.tally` beside it, and only the live file is parsed each
+    time, once, streaming. A tally that cannot be written is only counted again
+    next time; one that cannot be read, or is for another file, is ignored.
+
+    Returns (held, live): `live` is (rows, oldest, keep_from) for rows_since,
+    or None when it was not asked for or the live file could not be read.
+    """
+    held = {}
+
+    def take(key, at):
+        # The first sighting, because the copy keeps the first it was sent and
+        # the rows go oldest first.
+        if key is not None and key not in held:
+            held[key] = at
+
+    cache, fresh = _load_tally(journal), {}
+    for one in chain_of(journal)[:-1]:
+        try:
+            key = _file_key(one)
+        except OSError:
+            continue
+        triples = cache.get(key)
+        if not (isinstance(triples, list)
+                and all(isinstance(t, list) and len(t) == 3 for t in triples)):
+            triples = _archive_offers(one)
+            if triples is None:
+                # Unreadable: nothing learned, and rows_since says so on stderr
+                # when a run reaches for it. Not kept, so it is tried again.
+                continue
+        fresh[key] = triples
+        for rid, seq, at in triples:
+            take(_pair({'id': rid, 'seq': seq}), _at({'at': at}))
+    if set(fresh) != set(cache):
+        _save_tally(journal, fresh)
+
+    def count(row, at):
+        if not row.get('kind'):
+            take(_pair(row), at)
+    floor = keep_from if keep_from is not None else float('inf')
+    kept, oldest, unreadable = read_live(journal, floor, count)
+    live = None if (unreadable or keep_from is None) else (kept, oldest, keep_from)
+    return held, live
 
 
 def send_config(base, path, token=None, timeout=TIMEOUT):
@@ -494,9 +725,12 @@ def main():
     # live file alone, a rolled card agrees with a copy that holds a fraction of
     # it, so the shortfall the count exists to find is exactly the one it cannot
     # see. This is the reconciliation, so it reads everything the card holds.
-    mine = [r for one in chain_of(args.journal)
-            for r in JR.Journal(one).rows()
-            if isinstance(r, dict) and not r.get('kind')]
+    #
+    # Counted as the copy counts: one per (id, seq) pair it would store, not one
+    # per line (see `_pair`). And read once — the archives from their tally, the
+    # live file streamed, keeping the rows an ordinary tick will send.
+    held_at, live = offers_held(args.journal,
+                                keep_from=newest - OVERLAP_MS if newest else None)
     # ...inside the window --days asked for. The first tick sent thirty days
     # as promised and the second saw the rig holding more offers than the
     # copy "up to that point" — the older ones, deliberately not sent — and
@@ -508,7 +742,12 @@ def main():
     # `newest` is the copy's newest row, so the two edges are never the same
     # instant and a row sitting between them would read as a gap for ever.
     since = newest - args.days * 86400000 + OVERLAP_MS if args.days else 0
-    settled = sum(1 for r in mine if since <= (r.get('at') or 0) <= newest)
+    settled = sum(1 for at in held_at.values() if since <= at <= newest)
+    # ...and all-time, up to the same instant. Bounded by `newest` for the
+    # reason the window is: a row written after the copy's count was taken is
+    # this shift's, not a gap. Undated rows stay counted, at 0, as the copy
+    # counts them.
+    settled_all = sum(1 for at in held_at.values() if at <= newest)
 
     # ...and the copy's count over the SAME window, which is the half that was
     # missing and the reason this stopped working at all.
@@ -527,8 +766,13 @@ def main():
     windowed = far_end(args.to, since=since) if since else None
     theirs_window = windowed.get('offersSince') if isinstance(windowed, dict) else None
 
+    # Which comparison found the gap decides where it is closed from. The
+    # window's can only be missing rows at or after `since`, so it sends from
+    # there; the two all-time ones cannot say where theirs is, so they send
+    # from the start.
+    narrow = False
     if isinstance(theirs_window, int):
-        short = settled > theirs_window
+        short = narrow = settled > theirs_window
         behind, held = theirs_window, settled
     else:
         # An older copy that does not understand the window, or no window at
@@ -536,7 +780,6 @@ def main():
         # is what this did before the window existed: it can re-send a history
         # the copy was never offered, but it never misses a real gap. Being
         # noisy is recoverable; being blind is not.
-        settled_all = sum(1 for r in mine if (r.get('at') or 0) <= newest)
         short = (isinstance(theirs, int) and settled_all > theirs)
         behind, held = theirs, settled_all
 
@@ -551,16 +794,34 @@ def main():
     # An all-time count, and only when the card has actually rolled, so the
     # ordinary un-rolled rig is untouched. It fires once — after it, the two
     # numbers are equal and it stays quiet.
+    #
+    # Up to `newest`, which it was not: it compared every row on the card now
+    # with the copy's count from the top of the run, so once a card had rolled,
+    # every tick with one new offer in it read as a gap and sent every archive
+    # and the live file again. Simulated with invented rows, 50 in `.1` and 10
+    # live, all on the copy, then one new offer: "holds 60 offers and this rig
+    # holds 61", and 61 rows sent for 1. A rolled card is 64MB a file, over a
+    # phone's hotspot, every ten minutes of a shift — and the newest rows ride
+    # in the last POST, the one a car leaving coverage loses.
     rolled = len(chain_of(args.journal)) > 1
-    if not short and rolled and isinstance(theirs, int) and len(mine) > theirs:
-        short = True
-        behind, held = theirs, len(mine)
+    if not short and rolled and isinstance(theirs, int) and settled_all > theirs:
+        short, narrow = True, False
+        behind, held = theirs, settled_all
 
-    if args.all or short:
+    if args.all:
         floor = 0
-        if short and not args.all:
-            say('%s holds %d offers and this rig holds %d up to that point — '
-                'sending everything to close the gap' % (args.to, behind, held))
+    elif short:
+        floor = since if narrow else 0
+        # stderr and not say(): a gap in the only backup is not the routine
+        # chatter --quiet is for, and a gap that re-opens every tick is a fault
+        # somebody has to hear about — it was through say() that the re-send
+        # above went unseen.
+        print('%s holds %d offers and this rig holds %d up to that point — '
+              'sending %s to close the gap'
+              % (args.to, behind, held,
+                 'from %s' % time.strftime('%Y-%m-%d %H:%M',
+                                           time.localtime(floor / 1000.0))
+                 if floor else 'everything'), file=sys.stderr)
     elif newest:
         floor = newest - OVERLAP_MS
     elif theirs == 0:
@@ -627,7 +888,7 @@ def main():
             say('%d tag(s) made on the copy came back, %d new here' % (pulled, came))
 
     damaged = []
-    rows, unreadable = rows_since(args.journal, floor, damaged)
+    rows, unreadable = rows_since(args.journal, floor, damaged, live=live)
     if damaged:
         # Not fatal, and not silent either. What is on the card and cannot be
         # read will never reach the copy, so this is the only notice that exists
