@@ -14189,10 +14189,12 @@ eq('[per mile] ...DoorDash\'s 5 are too few for any figure',
    {'n': 5, 'p25': None, 'p50': None, 'p75': None, 'p90': None})
 _cvr = _pm.get('cardVsReal') or {}
 eq('[card vs real] orders put down at the door only: the Drop press counted out, '
-   'the replaced one not at all; no driven miles on this route',
-   (_cvr.get('n'), _cvr.get('notAtDoor'), _cvr.get('miles')), (10, 1, None))
+   'the replaced one not at all, the one carried with another not measured; no driven '
+   'miles on this route',
+   (_cvr.get('n'), _cvr.get('notAtDoor'), _cvr.get('miles')), (9, 1, None))
 eq('[card vs real] ...an add-on left out and counted (its card\'s minutes are an '
-   'increment), one carried with another kept and counted',
+   'increment), and one carried with another left out and counted (its clock overlaps the '
+   'other\'s)',
    (_cvr.get('addons'), _cvr.get('together')), (1, 1))
 eq('[card vs real] ...and the orders taken say how many were in the car at the drop',
    sorted((t.get('id'), t.get('carried'), t.get('addon')) for t in _pm.get('taken') or []
@@ -14201,18 +14203,20 @@ eq('[card vs real] ...and the orders taken say how many were in the car at the d
 eq('[card vs real] ...per app: the median real/card, its middle half, the minutes over',
    [(a.get('app'), a.get('n'), a.get('ratio'), a.get('ratioP25'), a.get('ratioP75'),
      a.get('overMin')) for a in _cvr.get('apps') or []],
-   [('doordash', 5, 0.9, 0.8, 1.0, -3.0), ('uber', 5, 1.2, 1.2, 1.3, 4.0)])
+   [('doordash', 5, 0.9, 0.8, 1.0, -3.0), ('uber', 4, 1.25, 1.2, 1.35, 5.0)])
 _rpm = _pm.get('realByPerMile') or {}
-eq('[real by $/mi] pay over the real hours, by the card\'s $/mi band, with n and the median',
-   [(b.get('band'), b.get('n'), b.get('median')) for b in _rpm.get('bands') or []],
-   [('under $1/mi', 0, None), ('$1-1.50/mi', 1, 5.45), ('$1.50-2/mi', 0, None),
-    ('$2+/mi', 9, 20.0)])
+eq('[real by $/mi] pay over the real hours, by the card\'s $/mi band, with n and the median; '
+   'the order carried with another (its $1/mi band\'s one) left out and counted',
+   ([(b.get('band'), b.get('n'), b.get('median')) for b in _rpm.get('bands') or []],
+    _rpm.get('n'), _rpm.get('together')),
+   ([('under $1/mi', 0, None), ('$1-1.50/mi', 0, None), ('$1.50-2/mi', 0, None),
+     ('$2+/mi', 9, 20.0)], 9, 1))
 _rf = _pm.get('refigured') or {}
 eq('[refigured] each offer\'s $/hr with its app\'s measured ratio: how many cross the '
-   'line each way',
+   'line each way; Uber\'s four orders measured alone are under the five it needs',
    [(a.get('app'), a.get('runs'), a.get('ratio'), a.get('n'), a.get('toPass'),
      a.get('toAccept')) for a in _rf.get('apps') or []],
-   [('doordash', 5, 0.9, 5, 0, 2), ('uber', 5, 1.2, 13, 5, 0)])
+   [('doordash', 5, 0.9, 5, 0, 2), ('uber', 4, None, 0, 0, 0)])
 eq('[refigured] ...the minimum said and the one line every row was judged on',
    (_rf.get('minRuns'), _rf.get('target')), (5, 25))
 eq('[refigured] ...and nothing moved: every offer\'s own verdict and rate as written',
@@ -14222,6 +14226,46 @@ _pm_out = json.dumps({k: _pm.get(k) for k in ('perMileSeen', 'cardVsReal', 'real
                                              'refigured')})
 no_('[per mile] ...and no id, place or coordinate in the four fields',
     any(w in _pm_out for w in ('pmu', 'pmd', 'lat', 'lon', 'places', 'pickup', 'dropoff')))
+
+# Orders carried together, by hand: four invented pairs of 20-minute $15 Uber
+# cards, each order on a 30-minute clock, the second taken 10 minutes after
+# the first, so a pair took 40 minutes for its 40 card minutes. Both of each
+# pair carry `carried: 2` (each was put down with the other in the car, as
+# when the first is dropped with the second still in it and the second is
+# marked by the overlap). Kept in, the eight read 1.5x and $30/hr; the honest
+# figures for the pairs are 1.0x and $45/hr. Five orders driven alone at 24
+# minutes against 20 are what the ratio is taken from: 1.2x.
+_tg_rows = []
+for _p in range(4):
+    for _q in range(2):
+        _k = _p * 2 + _q
+        _tg_rows.append(_pm_offer('tgu%d' % _k, 'uber', 15.0, 4.0, 20.0, 40, _p * 50 + _q * 10))
+        _took = _PM0 + (_p * 50 + _q * 10) * 60000
+        _tg_rows.append({'v': 1, 'kind': 'drop', 'id': 'tgu%d' % _k, 'seq': 1, 'by': 'gps',
+                         'acceptedAt': _took, 'at': _took + 30 * 60000, 'carried': 2})
+for _a in range(5):
+    _tg_rows.append(_pm_offer('tga%d' % _a, 'uber', 15.0, 4.0, 20.0, 40, 300 + _a * 30))
+    _tg_rows.append(_pm_drop('tga%d' % _a, 'gps', 24, 300 + _a * 30))
+_tgd = tempfile.mkdtemp()
+write(os.path.join(_tgd, 'j.jsonl'), _tg_rows)
+_tgproc, _tgbase = start({'SCANNER': '0'}, os.path.join(_tgd, 'j.jsonl'))
+try:
+    _tgj = get(_tgbase, '/api/journal?days=0')
+finally:
+    stop(_tgproc)
+shutil.rmtree(_tgd, ignore_errors=True)
+_tgc = _tgj.get('cardVsReal') or {}
+eq('[card vs real] orders carried together are not timed against their cards: the ratio and '
+   'the minutes over are the five driven alone, and the eight are counted beside',
+   (_tgc.get('n'), _tgc.get('together'),
+    [(a.get('app'), a.get('n'), a.get('ratio'), a.get('overMin')) for a in _tgc.get('apps') or []]),
+   (5, 8, [('uber', 5, 1.2, 4.0)]))
+eq('[real by $/mi] ...and the real $/hr by band the five alone, $15 over 24 minutes',
+   [(b.get('band'), b.get('n'), b.get('median')) for b in (_tgj.get('realByPerMile') or {})
+    .get('bands') or [] if b.get('n')], [('$2+/mi', 5, 37.5)])
+eq('[refigured] ...and the ratio the offers are refigured with is the alone runs\' 1.2',
+   [(a.get('app'), a.get('runs'), a.get('ratio')) for a in (_tgj.get('refigured') or {})
+    .get('apps') or []], [('uber', 5, 1.2)])
 
 # --- what to aim for, the offers page's Targets box (30 Oct 2026) -----------
 # The owner: "the best areas to work in and realistic $/hr and $/mile to

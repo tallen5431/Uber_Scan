@@ -2845,7 +2845,8 @@ try:
         % (_err.get('lead') or '')[:260],
         '1 add-on is left out, since its card\'s minutes are only what it adds'
         in (_err.get('lead') or '')
-        and '3 of the 9 were in the car with another order' in (_err.get('lead') or ''))
+        and '3 were in the car with another order and are left out, since two clocks that '
+            'overlap count the shared minutes twice' in (_err.get('lead') or ''))
     eq('[card vs real] ...the median ratio, its middle half and the minutes over',
        [r['cells'] for r in _err.get('rows') or []],
        [['DoorDash', '6', '0.90×', '0.80–1.05', '-3.0'],

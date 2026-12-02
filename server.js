@@ -5376,12 +5376,22 @@ function storeWaitsOut() {
  *                minutes over. An Uber add-on is left out and counted
  *                (`addons`): its card's minutes are only what it adds to the
  *                trip ("+8 min"), and its real time is the trip's. An order
- *                carried with another stays in and is counted (`together`):
- *                its clock is still its own. Real MILES are not here: the per-order GPS
+ *                carried with another is left out too and counted beside
+ *                (`together`, from its drop row's `carried`). Its clock was
+ *                once called its own, and it is not: an order taken while
+ *                another was in the car runs Took to put-down across the
+ *                other's delivery as well, so two clocks that overlap count
+ *                the shared stretch twice. Worked by hand from tools/strategy
+ *                .js, which made the same choice: four invented pairs of
+ *                20-minute $15 cards on 30-minute clocks, the second taken 10
+ *                minutes after the first, read 1.5x the card and $30/hr,
+ *                where each pair's 40 minutes against its 40 card minutes was
+ *                1.0x and $45/hr. Real MILES are not here: the per-order GPS
  *                miles are worked out by the end-of-shift report off the
  *                GPS logs, one day per run, and nothing on this route has
  *                them; `miles` says so rather than inventing a figure.
- *   realByPerMile  for the same door-measured orders, pay over the real
+ *   realByPerMile  for the same door-measured orders (carried together left
+ *                out and counted, as above), pay over the real
  *                hours (gross, as takenRuns carries the pay) grouped by the
  *                card's $/mi band, with n and the median.
  *   refigured    each counted offer's $/hr with its card minutes scaled by
@@ -5480,8 +5490,18 @@ function doorRuns(taken) {
   });
 }
 
+// The door runs a ratio or a rate may be taken from: not one carried with
+// another order, whose clock overlaps the other's (see above).
+function aloneRuns(taken) {
+  return doorRuns(taken).filter(function (r) { return !r.together; });
+}
+
+function togetherRuns(taken) {
+  return doorRuns(taken).filter(function (r) { return r.together; }).length;
+}
+
 function cardVsReal(taken) {
-  var runs = doorRuns(taken);
+  var runs = aloneRuns(taken);
   var list = taken || [];
   return {
     n: runs.length,
@@ -5491,8 +5511,9 @@ function cardVsReal(taken) {
     }).length,
     // Add-ons put down at the door, left out (see above).
     addons: list.filter(function (t) { return atDoor(t) && t.addon === true; }).length,
-    // Of those measured, how many were in the car with another order.
-    together: runs.filter(function (r) { return r.together; }).length,
+    // Put down at the door while another order was in the car: left out of
+    // the ratios, and counted here (see above).
+    together: togetherRuns(taken),
     // No per-order driven miles reach this route; see above.
     miles: null,
     apps: appsOf(runs).map(function (app) {
@@ -5509,9 +5530,10 @@ function cardVsReal(taken) {
 }
 
 function realByPerMile(taken) {
-  var runs = doorRuns(taken).filter(function (r) { return r.ppm !== null; });
+  var runs = aloneRuns(taken).filter(function (r) { return r.ppm !== null; });
   return {
     n: runs.length,
+    together: togetherRuns(taken),
     bands: PER_MILE_RATES.map(function (b) {
       var rates = runs.filter(function (r) { return r.ppm >= b[0] && r.ppm < b[1]; })
         .map(function (r) { return r.pay / (r.real / 60); }).sort(function (a, b2) { return a - b2; });
