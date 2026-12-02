@@ -6520,6 +6520,25 @@ def card_span(where, legs=()):
     The legs keep one_card's narrower rule. Legs exist only on the Uber layout,
     which prints them after the money, so "after this payout and before the
     next" is the honest bound for them and two corpus cases pin it.
+
+    ...AND THE NEIGHBOUR-TO-NEIGHBOUR GAP WAS NOT RIGHT FOR BOTH. On the
+    payout-first layout, when find_pay chose the LOWER card (the larger
+    payout), the gap ran from the upper card's payout, so every field the
+    upper card prints after its money sat inside this card's span. An Uber
+    Eats card over a better-paid ride card, the window cutting the ride after
+    its first time (invented, shaped like row 410):
+
+        $6.53  Includes expected tip  36 min (7.9 mi) total  ...
+        $24.05 * 4.91  Verified  14 min                     <- frame ends
+
+    one_card trimmed the legs to `14 min`, and the lone distance then took
+    the Eats card's `(7.9 mi)`: $24.05 over 14 min and 7.9 mi, whole, green,
+    $92.91/hr, spoken and journalled. The Eats card's `6 items` leaked the
+    same way into a fully read ride under it (nine minutes of shopping). So
+    where the chosen headline has legs of its own after it — one_card kept
+    some, which is the payout-first layout — the card starts AT its payout,
+    as the one-payout crop below already does. The gap stays for a card
+    with no legs after it, the payout-last delivery card it was written for.
     """
     if len(where) < 2:
         # ...and the one-payout crop, where the card above has no payout in
@@ -6539,10 +6558,16 @@ def card_span(where, legs=()):
     top = max(where, key=lambda pair: pair[0])[1]
     before = [at for at in starts if at < top]
     after = [at for at in starts if at > top]
-    return (max(before) if before else 0, min(after) if after else None)
+    edge = min(after) if after else None
+    # The legs one_card keeps, asked the same way: after this payout and
+    # before the next. Any at all and this is the money-first layout.
+    if any(l['start'] > top and (edge is None or l['start'] < edge)
+           for l in legs):
+        return (top, edge)
+    return (max(before) if before else 0, edge)
 
 
-def half_a_ride(used, where, legs):
+def half_a_ride(used, where, legs, miles=None):
     """True when this card shares the frame with another and its journey is one
     bare leg — the first leg of a ride, whose second is off the bottom edge.
 
@@ -6585,10 +6610,24 @@ def half_a_ride(used, where, legs):
         apart is a question for the whole reader.
 
     On the week this fires on 4 frames, rows 410 and 450, and on no other.
+
+    ...and the same ride cut one token sooner: `14 min` with its bracket
+    below the edge, or `22 min (` with the distance unread. Such a leg has
+    no milesAfter, so it was not asked, and with the upper card's distance
+    lent to it (see card_span) it went out whole and green. A bare leg —
+    not a total, not labelled — with no distance anywhere on the card
+    (`miles`, the reading's, None) on a listed frame is the same half a
+    ride. A distance the card printed elsewhere (DoorDash's lone `2.4 mi`
+    beside a `20 min` whose lead was lost) leaves it alone: that card
+    printed its whole job.
     """
     listed = len(where) >= 2 or bool(where and a_card_above(legs, where[0][1]))
-    return (listed and len(used) == 1 and not used[0]['isTotal']
-            and used[0]['milesAfter'])
+    if not (listed and len(used) == 1 and not used[0]['isTotal']):
+        return False
+    if used[0]['milesAfter']:
+        return True
+    return (miles is None and used[0]['miles'] is None
+            and not used[0].get('labelled'))
 
 
 def only_card(text, span):
@@ -6708,7 +6747,17 @@ def parse(raw_text):
     travelled = [l for l in used
                  if l['miles'] is not None or l.get('labelled')]
     if miles is None and not travelled:
-        lone = LONE_MILES.search(mine)
+        # ...and never a distance inside a leg one_card cut off: that is the
+        # other card's journey, whatever span `mine` was given. card_span now
+        # starts a money-first card at its payout, which keeps the upper
+        # card's `(7.9 mi)` out of reach on row 410's shape; this holds the
+        # same line where a span still reaches a neighbour's leg. A leg this
+        # card kept is not asked: "l.S mi + 25 min" is one leg whose lead
+        # did not read, and its distance is exactly what this branch is for.
+        cut = [l for l in found_legs if l not in legs]
+        lone = next((one for one in LONE_MILES.finditer(mine)
+                     if not any(l['start'] <= one.start(1) < l['end']
+                                for l in cut)), None)
         # "4, Smi ~ fast charger" is on a real card, and S reads as 5. A lone
         # distance is already the least anchored number the parser takes; one
         # spelled entirely in stand-ins is not anchored at all.
@@ -6983,7 +7032,7 @@ def parse(raw_text):
         # ...and a card cut off by the bottom edge after its first leg is short
         # a timed leg too, one whose distance nobody read. See half_a_ride.
         'shortATime': (distance_without_a_time(mine, found_legs)
-                       or half_a_ride(used, _where, found_legs)),
+                       or half_a_ride(used, _where, found_legs, miles)),
         # ...and how far that leg was, which is what decides whether this is a
         # reading to hedge or one to refuse outright. See untimed_miles.
         'untimedMiles': untimed_miles(mine, found_legs),

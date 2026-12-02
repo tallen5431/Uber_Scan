@@ -625,7 +625,16 @@
    * exactly one payout and whichever side its own fields sit on.
    *
    * The legs keep oneCard's narrower rule: they exist only on the Uber layout,
-   * which prints them after the money, and two corpus cases pin it. */
+   * which prints them after the money, and two corpus cases pin it.
+   *
+   * ...and the gap was NOT right for both. On the money-first layout, with the
+   * LOWER card chosen, it ran from the upper card's payout, so the upper card's
+   * fields after its money were this card's: `$6.53 … 36 min (7.9 mi) total …
+   * $24.05 * 4.91 Verified 14 min` (frame ends) took the Eats card's 7.9 mi for
+   * the ride, whole and green at $92.91/hr, and its `6 items` leaked into a
+   * fully read ride the same way. Where oneCard keeps legs after the chosen
+   * payout, the card starts AT the payout, as the one-payout crop does; the gap
+   * stays for a card with no legs after it. See card_span's twin. */
   function cardSpan(where, legs) {
     if (!where || !where.length) return null;
     if (where.length < 2) {
@@ -646,7 +655,12 @@
       if (where[i].at < top.at && where[i].at > lo) lo = where[i].at;
       if (where[i].at > top.at && (hi === null || where[i].at < hi)) hi = where[i].at;
     }
-    return { lo: lo, hi: hi };
+    // The legs oneCard keeps, asked the same way: any at all and this is the
+    // money-first layout.
+    var kept = (legs || []).some(function (l) {
+      return l.start > top.at && (hi === null || l.start < hi);
+    });
+    return { lo: kept ? top.at : lo, hi: hi };
   }
 
   /* True when this card shares the frame with another and its journey is one
@@ -662,11 +676,19 @@
    * missing piece of unknown size already gets. Not asked of a total, of a
    * distance printed before its time (DoorDash's `8.3 mi + 36 min`), or of a
    * frame holding one card. Fires on 4 frames of the week, rows 410 and 450.
-   * See half_a_ride's twin. */
-  function halfARide(used, where, legs) {
+   *
+   * ...and the same ride cut one token sooner, `14 min` or `22 min (`, which
+   * has no milesAfter: a bare leg (not a total, not labelled) with no distance
+   * anywhere on the card (`miles`, the reading's, null) on a listed frame is
+   * the same half a ride. A distance printed elsewhere on the card (DoorDash's
+   * lone `2.4 mi` beside a `20 min`) leaves it alone. See half_a_ride's twin. */
+  function halfARide(used, where, legs, miles) {
     var listed = where.length >= 2
       || (where.length === 1 && aCardAbove(legs, where[0].at));
-    return listed && used.length === 1 && !used[0].isTotal && used[0].milesAfter;
+    if (!(listed && used.length === 1 && !used[0].isTotal)) return false;
+    if (used[0].milesAfter) return true;
+    return (miles === null || miles === undefined) && used[0].miles === null
+      && !used[0].labelled;
   }
 
   /* `text` with everything outside the chosen card blanked out.
@@ -4246,7 +4268,22 @@
       if (used[t].miles !== null || used[t].labelled) travelled.push(used[t]);
     }
     if (miles === null && !travelled.length) {
-      var lone = mine.match(LONE_MILES);
+      // ...and never a distance inside a leg oneCard cut off: that is the
+      // other card's journey, whatever span `mine` was given. A leg this card
+      // kept is not asked ("l.S mi + 25 min" is one leg whose lead did not
+      // read). See the Python twin.
+      var cut = foundLegs.filter(function (l) { return legs.indexOf(l) < 0; });
+      var lone = null, loneAll = new RegExp(LONE_MILES.source, 'gi'), lm;
+      while ((lm = loneAll.exec(mine)) !== null) {
+        // LONE_MILES spends one character in front of the figure where the
+        // Python twin looks behind, so the figure starts one in, except at
+        // the very start of the text.
+        var at1 = lm.index + (lm.index > 0 || lm[0].indexOf(lm[1]) !== 0 ? 1 : 0);
+        if (!cut.some(function (l) { return l.start <= at1 && at1 < l.end; })) {
+          lone = lm;
+          break;
+        }
+      }
       // "4, Smi ~ fast charger" is on a real card, and S reads as 5. A lone
       // distance is already the least anchored number the parser takes; one
       // spelled entirely in stand-ins is not anchored at all.
@@ -4462,7 +4499,7 @@
       // ...and a card cut off by the bottom edge after its first leg is short
       // a timed leg too, one whose distance nobody read. See halfARide.
       shortATime: distanceWithoutATime(mine, foundLegs)
-        || halfARide(used, payWhere, foundLegs),
+        || halfARide(used, payWhere, foundLegs, miles),
       // ...and how far that leg was, which is what decides whether this is a
       // reading to hedge or one to refuse outright. See untimedMiles.
       untimedMiles: untimedMiles(mine, foundLegs),

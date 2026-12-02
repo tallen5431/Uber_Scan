@@ -2946,6 +2946,49 @@
    "expect": {
     "product": null
    }
+  },
+  {
+   "name": "a ride under an Eats card, cut after its first time, does not borrow the Eats card's distance",
+   "_why": "Invented, shaped like row 410 one token shorter: the window ends at the ride's `14 min`, its bracket below the edge. card_span ran the $24.05 card from the $6.53 card's payout, so the lone distance took the Eats card's `(7.9 mi)`: 14 min over 7.9 mi, whole, a green $92.91/hr, spoken and journalled. The ride card starts at its own payout now; its one bare leg, with no distance anywhere on the card, is half a ride (half_a_ride) and the rig keeps looking.",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n14 min",
+   "expect": {
+    "pay": 24.05,
+    "minutes": 14,
+    "miles": null,
+    "shortATime": true
+   }
+  },
+  {
+   "name": "...and the same ride with its bracket opened and the distance unread",
+   "_why": "Invented: `22 min (` at the bottom edge. Before, 22 min over the Eats card's 7.9 mi, whole and green at $59.13/hr. The leg lost its miles and the card printed no distance of its own, so it is half a ride.",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n22 min (",
+   "expect": {
+    "pay": 24.05,
+    "minutes": 22,
+    "miles": null,
+    "shortATime": true
+   }
+  },
+  {
+   "name": "an Eats card's item count above a fully read ride is not the ride's",
+   "_why": "Invented. The upper card's `6 items` sat inside the $24.05 card's span, which ran from the $6.53: items 6, nine minutes of shopping at 90 s an item, $27.23/hr for a ride worth $34.03/hr. The ride card's span starts at its own payout, where its legs are.",
+   "text": "$6.53\nIncludes expected tip\n6 items (6 units)\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n14 min (3.7 mi)\nBirch Rd & Elm St, Harrowen\n22 min (8.4 mi) trip",
+   "expect": {
+    "pay": 24.05,
+    "minutes": 36,
+    "miles": 12.1,
+    "items": null
+   }
+  },
+  {
+   "name": "a distance inside the other card's leg is never this card's lone distance",
+   "_why": "Invented: the frame ends at the $24.05 payout, so the ride card has no legs in shot and its span still runs from the $6.53 (the gap a payout-last card needs). The lone distance took the Eats card's `(7.9 mi)`, a bracket inside a leg one_card had cut. It is that card's journey, and this one has no distance.",
+   "text": "$6.53 Includes expected tip 36 min (7.9 mi) total Wren Kitchen (12 Kestrel Rd) Oak Ave & Birch Ct, Harrowen $24.05 * 4.91 Verified",
+   "expect": {
+    "pay": 24.05,
+    "minutes": null,
+    "miles": null
+   }
   }
  ],
  "rate": [
@@ -3528,6 +3571,34 @@
     "perHour": 23.8,
     "doubt": null,
     "state": "warn"
+   }
+  },
+  {
+   "name": "a ride cut after its first time under an Eats card is withheld, not a green ACCEPT on the Eats card's miles",
+   "_why": "Invented, the first parse case of the same name's shape. Before: whole, `go`, $92.91/hr over 14 min and the Eats card's 7.9 mi.",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n14 min",
+   "settings": {
+    "target": 25,
+    "band": 15,
+    "costPerMile": 0.3
+   },
+   "expect": {
+    "state": "doubt",
+    "doubt": "leg"
+   }
+  },
+  {
+   "name": "...and with `22 min (` at the edge",
+   "_why": "Invented. Before: whole, `go`, $59.13/hr.",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n22 min (",
+   "settings": {
+    "target": 25,
+    "band": 15,
+    "costPerMile": 0.3
+   },
+   "expect": {
+    "state": "doubt",
+    "doubt": "leg"
    }
   }
  ],
@@ -5086,6 +5157,17 @@
    "_why": "16 Oct's unread `1hrO min`: the bracketed distance belongs to the hour-long leg, so nothing is left untimed.",
    "text": ">»\n$12.40 incl. tips\n3 stops (10.6 mi) - 1hrO min\n&@ Lark Owl Grill\n12 Fable Highway, Smallt...\nSe eee\n& Multiple dropoffs (2 stops)",
    "expect": true
+  },
+  {
+   "name": "a ride cut after its first time on a listed frame is not whole",
+   "_why": "Invented. Whole before, on the Eats card's 7.9 mi; the one bare leg with no distance on the card is half a ride.",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n14 min",
+   "expect": false
+  },
+  {
+   "name": "...nor with its bracket opened and unread",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n22 min (",
+   "expect": false
   }
  ]
 ,
