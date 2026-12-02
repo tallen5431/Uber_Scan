@@ -17415,11 +17415,32 @@ function earningsRoute(req, res, pathname) {
       fileLock('earnings', function (release) {
         var reply = function (code, body) { release(); answer(code, body); };
         earningsShots(function (shots) {
-          var kept = Object.keys(shots).filter(function (i) { return shots[i].shot; }).length;
-          if (kept >= EARNINGS_SHOTS_MAX) {
-            return reply(429, { ok: false, error: kept + ' screenshots are kept already, the most this keeps; '
-                                + 'delete the ones that have been read first' });
-          }
+          var kept = Object.keys(shots).filter(function (i) { return shots[i].shot; });
+          // ROOM MADE, NOT A REFUSAL (the owner, Dec 2026: uploads at the end
+          // of a shift must be easy). The cap used to refuse the 61st picture
+          // until the driver found "Delete the screenshots", tired, on a phone.
+          // A picture already read is only its pixels now: its rows and its
+          // `.ocr` text stay, the same as that button leaves them. So the
+          // oldest read pictures go to make room, and a refusal is left only
+          // for a folder that is all unread (tesseract missing), where
+          // deleting would lose what has not been read.
+          var room = function (then) {
+            var over = kept.length - EARNINGS_SHOTS_MAX + 1;
+            if (over <= 0) return then();
+            var read = kept.filter(function (i) { return shots[i].ocr; }).sort().slice(0, over);
+            if (read.length < over) {
+              return reply(429, { ok: false, error: kept.length + ' screenshots are kept and not yet read, the most '
+                                  + 'this keeps; install tesseract and press Read again first' });
+            }
+            var left = read.length;
+            read.forEach(function (i) {
+              fs.unlink(earningsPath(i, '.shot'), function (e) {
+                if (e) console.error('earnings: could not make room, ' + i + ': ' + e.message);
+                if (--left === 0) then();
+              });
+            });
+          };
+          room(function () {
           var now = Date.now();
           var id = earningsId(now);
           earningsWrite(earningsPath(id, '.shot'), buf, function (writeErr) {
@@ -17500,6 +17521,7 @@ function earningsRoute(req, res, pathname) {
               };
               readLate(0);
             }); });
+          });
           });
         });
       });

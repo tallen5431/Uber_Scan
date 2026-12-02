@@ -16052,8 +16052,20 @@ try:
     _eraw(_nb, '/api/earnings/shot', _day, 'image/png')
     eq('[earnings] past the most it keeps, refused (429) with what to do',
        _eraw(_nb, '/api/earnings/shot', _day, 'image/png'),
-       (429, {'ok': False, 'error': '2 screenshots are kept already, the most this keeps; '
-                                    'delete the ones that have been read first'}))
+       (429, {'ok': False, 'error': '2 screenshots are kept and not yet read, the most this keeps; '
+                                    'install tesseract and press Read again first'}))
+    # The oldest of them read (its `.ocr` beside it): the next upload makes
+    # room by deleting that picture, its reading kept, instead of refusing.
+    _nd = os.path.join(_nhome, 'earnings')
+    _nold = sorted(n[:-5] for n in os.listdir(_nd) if n.endswith('.shot'))
+    open(os.path.join(_nd, _nold[0] + '.ocr'), 'w').write('{"text": "Pretend Pizza"}')
+    _s, _a = _eraw(_nb, '/api/earnings/shot', _day, 'image/png')
+    _nnow = sorted(os.listdir(_nd))
+    eq('[earnings] at the most it keeps, the oldest READ picture goes to make room; its reading stays, '
+       'the unread one stays',
+       (_s, _nold[0] + '.shot' in _nnow, _nold[0] + '.ocr' in _nnow, _nold[1] + '.shot' in _nnow,
+        len([n for n in _nnow if n.endswith('.shot')])),
+       (200, False, True, True, 2))
     _s, _a = post(_nb, '/api/earnings/reread', {})
     eq('[earnings] "read again" without tesseract: each waiting picture said, the install said again',
        (_a.get('read'), [f.get('why') for f in _a.get('failed') or []], _a.get('install')),

@@ -1253,6 +1253,10 @@
     </div>
     <p class="note" id="reviewLead"></p>
     <div id="reviewList"></div>
+    <!-- The shift's other end-of-night step, a press away (the owner, Dec
+         2026: uploading the earnings screenshots must be easy). The Money
+         tab opens on the upload box. -->
+    <p class="note"><a href="#money">Then add Uber&rsquo;s earnings screenshots &rarr; Money</a></p>
   </details>
 
   <!-- TARGETS (the owner, 30 Oct: "the best areas to work in and realistic
@@ -5491,10 +5495,23 @@
     };
     var next = function (i) {
       if (i >= files.length) return finish();
-      say('Reading screenshot ' + (i + 1) + ' of ' + files.length + '…');
-      postEarnings('/api/earnings/shot?batch=' + batch + (day ? '&day=' + encodeURIComponent(day) : ''),
-                   files[i], files[i].type || 'image/png')
-        .then(function (ans) { got.push(ans); next(i + 1); });
+      // Keep the page open: the pictures go one at a time from this page,
+      // and a phone that locks or leaves it stops the ones not yet sent.
+      say('Reading screenshot ' + (i + 1) + ' of ' + files.length + '… keep this page open until it is done.');
+      var send = function () {
+        return postEarnings('/api/earnings/shot?batch=' + batch + (day ? '&day=' + encodeURIComponent(day) : ''),
+                            files[i], files[i].type || 'image/png');
+      };
+      // A dropped connection (the phone between Wi-Fi and data, end of a
+      // shift in the car park) is tried once more after a breath: sending a
+      // picture twice files its trips once, so the retry costs nothing. A
+      // refusal the server answered is not retried.
+      send().then(function (ans) {
+        if (ans && ans.error === 'could not reach the server') {
+          return new Promise(function (r) { setTimeout(r, 3000); }).then(send);
+        }
+        return ans;
+      }).then(function (ans) { got.push(ans); next(i + 1); });
     };
     next(0);
   }
