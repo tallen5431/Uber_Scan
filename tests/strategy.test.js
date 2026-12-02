@@ -354,6 +354,20 @@ var withCanceled = paidIn.concat([Object.assign(earned('c1', 'uber', 18, 9.5, 0,
 var pvc = S.cardVsPaid(withCanceled);
 eq('card vs paid: a trip canceled on the phone, matched to the order taken back, is counted and in no figure',
    [pvc.counts.canceled, pvc.all.n, pvc.all.card, pvc.all.paid], [1, 7, 52, 62]);
+// An amount read past a lost decimal point ("S2210" taken as $22.10, its
+// real line $2.10 behind a stray glyph) is shown on the Money tab and never
+// compared: earnings.js rangeSummary leaves it out, and so must this half,
+// or a restaurant's row reads +$12 "paid more than the card" here alone.
+var E = require('../earnings.js');
+var guessedIn = [earned('g1', 'uber', 18, 7, 9, 2, 'matched', 'Pretend Pizza'),
+                 Object.assign(earned('g2', 'uber', 18, 10.1, 22.1, null, 'matched', 'Sample Sushi'),
+                               { amountGuessed: true })];
+var pvg = S.cardVsPaid(guessedIn), rsg = E.rangeSummary(guessedIn, [], {});
+eq('card vs paid: an amount guessed past a lost decimal point is counted and in no figure, as rangeSummary has it',
+   [pvg.all.n, pvg.counts.guessed, pvg.all.paid, pvg.byRestaurant.length], [rsg.all.compared, rsg.all.guessed, 9, 1]);
+eq('...one compared, one guessed', [pvg.all.n, pvg.counts.guessed], [1, 1]);
+eq('...and the line names it beside the figure',
+   S.paidLines(pvg)[0].indexOf('over 1 matched order (1 amount read without the decimal point, left out), ') > 0, true);
 eq('card vs paid: the matched and settled are counted, the tip still processing left out and counted, '
    + 'the unmatched counted', [pv.all.n, pv.counts.pending, pv.counts.unmatched, pv.counts.entries], [7, 1, 2, 10]);
 eq('...cards, paid, the difference in all and the typical order\'s, the settled tips, more and less',

@@ -1713,7 +1713,7 @@ function groupBy(rows, key) {
  * Descriptive: nothing reads it but the two reports. */
 function cardVsPaid(earnings) {
   var used = [];
-  var counts = { entries: 0, matched: 0, pending: 0, unmatched: 0, noCard: 0, canceled: 0 };
+  var counts = { entries: 0, matched: 0, pending: 0, unmatched: 0, noCard: 0, canceled: 0, guessed: 0 };
   (earnings || []).forEach(function (e) {
     if (!e || typeof e.key !== 'string') return;
     counts.entries += 1;
@@ -1725,6 +1725,13 @@ function cardVsPaid(earnings) {
     if (e.status === 'canceled') { counts.canceled += 1; return; }
     if (num(e.amount) === null || num(m.cardPay) === null) { counts.noCard += 1; return; }
     if (e.tipStatus === 'pending' || e.tip === 'processing') { counts.pending += 1; return; }
+    // An amount guessed past a lost decimal point (earnings.js amountGuessed:
+    // "S2210" read as $22.10) is shown on the Money tab and never compared:
+    // compareOf, daySummary and rangeSummary all keep it out. This half had
+    // no such check, so one stray glyph put +$12 on a restaurant's row here
+    // while the Money tab left the same trip out. Counted, in no figure, in
+    // rangeSummary's order (canceled, no card, pending, then guessed).
+    if (e.amountGuessed) { counts.guessed += 1; return; }
     var at = E.startMs(e);
     var name = e.pickup && e.pickup.name ? String(e.pickup.name) : null;
     used.push({ app: e.app === 'uber' || e.app === 'doordash' ? e.app : 'unknown', name: name,
@@ -1768,7 +1775,10 @@ function cardVsPaid(earnings) {
 function paidLines(p) {
   if (!p || !p.counts.entries) return [];
   var a = p.all, c = p.counts;
-  var pend = c.pending ? ' (' + plural(c.pending, 'more', 'more') + ' with a tip still processing, left out)' : '';
+  var left = [];
+  if (c.pending) left.push(plural(c.pending, 'more', 'more') + ' with a tip still processing');
+  if (c.guessed) left.push(plural(c.guessed, 'amount') + ' read without the decimal point');
+  var pend = left.length ? ' (' + left.join('; ') + ', left out)' : '';
   if (!a.n) {
     return ['Card against what the app paid: no matched order with a settled figure yet' + pend
             + '; ' + plural(c.unmatched, 'trip') + ' not matched to an order.'];
