@@ -1631,6 +1631,25 @@ eq('[untrusted] card vs actual leaves it out and counts it: no -$122.40 gap from
 ok_('[untrusted] ...and says so',
     '1 whose card was not trusted at the Took (suspect or doubted), left out'
     in '\n'.join(SR.card_vs_actual_text(_vcv)))
+# ...and strategy.js times it no more than this file does (review, Dec
+# 2026): sent with no actual minutes or miles, it is counted unmeasured, out
+# of every actual figure there, its hold kept for section 6 and the overlap.
+_vso = {o['id']: o for o in SR.strategy_orders(_vrep['orders'])}
+eq('[untrusted] strategy_orders: no actual minutes or miles for it, its hold kept; the trusted order is timed',
+   [(i, _vso[i]['actualMinutes'] is None, _vso[i]['actualMiles'] is None, _vso[i]['tookAt'] is not None,
+     _vso[i]['endedAt'] is not None) for i in ('V1', 'V2')],
+   [('V1', True, True, True, True), ('V2', False, True, True, True)])
+_vsc = subprocess.run(['node', os.path.join(ROOT, 'tools', 'strategy.js')],
+                      input=json.dumps({'offers': SR.strategy_offers(SR.read_journal(_vj)[0],
+                                                                     _vrep['start'], _vrep['end']),
+                                        'orders': list(_vso.values()), 'target': None}).encode('utf-8'),
+                      stdout=subprocess.PIPE)
+_vsj = json.loads(_vsc.stdout.decode('utf-8'))
+eq('[untrusted] ...and strategy.js counts it unmeasured: one order timed of the two, no $690/hr in it',
+   (_vsj['counts']['orders'], _vsj['counts']['unmeasured']), (2, 1))
+eq('[untrusted] paid_cells prints the app\'s total and leaves paid less card blank: no -122.40',
+   SR.paid_cells(dict(_vby['V1'], paid={'amount': 13.6, 'tipStatus': 'none'})),
+   ('13.60', '', 'none', ''))
 eq('[untrusted] a doubt alone is enough; with no reading, the order record\'s card or its doubt flag says it',
    [SR.untrusted_why({'pay': 136.0, 'doubt': 'rate'}, {}, None),
     SR.untrusted_why({}, {'pay': 9.0, 'suspect': True}, {'card': {}}),
@@ -2113,6 +2132,21 @@ eq('[night] an untrusted card and a trip canceled on the phone are left out of t
        {'pay': 15.0}, {'pay': 136.0, 'untrusted': 'the reading was marked suspect'},
        {'pay': 9.0, 'paid': {'status': 'canceled', 'amount': 3.0}}]})]],
    [(15.0, 1, 1, 1)])
+_nu = SR.shift_figures({'orders': [
+    {'pay': 15.0, 'notes': []},
+    {'pay': 9.0, 'notes': ['unreliable: put down with #1 within 113 s of its Took; 1.9 min against '
+                           "the card's 20 is that order's Drop, not this one's delivery"]},
+    {'pay': 7.0, 'notes': ['unreliable: put down by the next Took, so its end is that Took, not a delivery']}]})
+eq('[night] an unreliable order\'s pay is in the cards, and counted beside them',
+   (_nu['card'], _nu['cardN'], _nu['unreliable']), (31.0, 3, 2))
+ok_('[night] ...and the text says how many, and that one may not have been delivered',
+    '; 2 of them unreliable (replaced, expired, no end, put down too soon or never driven), their pay '
+    'in though one may not have been delivered' in '\n'.join(SR.night_text(_nu)))
+_nneg = dict(_nf, netPerHour=-3.2)
+ok_('[night] a net $/hr below nothing prints its sign before the dollar: -$3.20, not $-3.20',
+    any(l.startswith('  net $/hr         -$3.20 after') for l in SR.night_text(_nneg))
+    and '$-' not in '\n'.join(SR.night_text(_nneg)))
+eq('[night] ...and a net a hair under nothing is $0.00', SR._usd(-0.001), '$0.00')
 with open(os.path.join(ROOT, 'shift.html'), encoding='utf-8') as fh:
     _shtml = fh.read()
 ok_('[night] shift.html draws the block, first, from the report\'s own figures',

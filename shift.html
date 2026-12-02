@@ -179,6 +179,13 @@
     var m = Math.round(seconds / 60);
     return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + ' min' : m + ' min';
   }
+  // Net $/hr is the one figure here that goes below nothing (a short night of
+  // dead miles): '-$3.20', as the report's text prints it, not '$-3.20'.
+  function signed(v) {
+    if (!num(v)) return money(v);
+    var c = Math.round(v * 100) / 100;
+    return c < 0 ? '-' + money(-c) : money(Math.abs(c));
+  }
   function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
 
   // The night in figures (shift_report.py shift_figures, the text's first
@@ -195,7 +202,10 @@
     var left = [[f.untrusted, 'not trusted at the Took'], [f.canceled, 'canceled on the phone'],
                 [f.noPay, 'with no pay read']].filter(function (p) { return p[0]; })
       .map(function (p) { return p[0] + ' ' + p[1]; });
+    // ...the unreliable among them are in, and counted: one put down too soon
+    // beside another may never have been delivered (shift_figures).
     kv(el.nightList, 'gross (cards)', money(f.card) + ' over ' + plural(f.cardN, 'order')
+      + (f.unreliable ? '; ' + f.unreliable + ' of them unreliable, pay in' : '')
       + (left.length ? '; left out: ' + left.join(', ') : ''));
     kv(el.nightList, 'paid (the app)', f.paidN || f.guessed
       ? money(f.paid) + ' over ' + plural(f.paidN, 'matched trip')
@@ -217,7 +227,7 @@
       ? ', ' + Math.round(100 * f.freeShare) + '% with no order held' : '')
       + ' (gaps not counted)');
     kv(el.nightList, 'net $/hr', num(f.netPerHour)
-      ? money(f.netPerHour) + ' after ' + money(f.costPerMile) + '/mi on every GPS mile'
+      ? signed(f.netPerHour) + ' after ' + money(f.costPerMile) + '/mi on every GPS mile'
       : 'none: ' + (f.netWhy || '?'));
     if (f.split) {
       kv(el.nightList, 'time', hm(f.split.free) + ' with no order, ' + hm(f.split.stores)

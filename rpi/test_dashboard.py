@@ -8717,6 +8717,13 @@ const framed = (page) => page.waitForFunction(
                  + 'delivery', '2 GPS gaps over 60 s bridged in a straight line (13.0 min)'],
                pin: 'no record (no drop row, or one from before the server wrote it)' })],
       pinning: { recorded: 3, pinned: 2, unrecorded: 1, rate: 67 },
+      // The night in figures (shift_report.py shift_figures), every count
+      // set so each line runs to its longest, and a net below nothing.
+      night: { card: 1234.56, cardN: 14, unreliable: 3, untrusted: 2, canceled: 1, noPay: 1,
+        paid: 1180.25, paidN: 12, guessed: 1, tipsPending: 2, onSeconds: 35940, gapSeconds: 780,
+        grossPerHour: 123.66, outside: 2, miles: 212.4, freeMiles: 98.1, freeShare: 0.462,
+        unbounded: 1, costPerMile: 0.67, netPerHour: -13.2, netWhy: null,
+        split: { free: 14400, stores: 5400, withOrder: 16140 } },
       summary: { reliable: 2, of: 4, byApp: [{ group: 'doordash', n: 1, ratio: 1.0, perHour: 25.0 },
         { group: 'uber', n: 1, ratio: 1.0, perHour: 25.0 }],
         byBand: [{ group: '30-45 min', n: 2, ratio: 1.0, perHour: 25.0 }] } };
@@ -8739,7 +8746,7 @@ const framed = (page) => page.waitForFunction(
       });
       const links = [].slice.call(document.querySelectorAll('.bottombar a'));
       return { wide: document.documentElement.scrollWidth > innerWidth, small: small,
-               sections: ['totals', 'orders', 'pinning', 'summary'].filter(
+               sections: ['night', 'totals', 'orders', 'pinning', 'summary'].filter(
                  (id) => shown(document.getElementById(id))),
                orders: document.querySelectorAll('#orderList .order').length,
                pins: document.querySelectorAll('#pins li').length,
@@ -9554,7 +9561,7 @@ try:
         _sp = got.get('shiftPage_%d' % _vw) or {}
         eq('[shift page] %d: every section drawn, an order each, a Pinning line each' % _vw,
            (_sp.get('sections'), _sp.get('orders'), _sp.get('pins')),
-           (['totals', 'orders', 'pinning', 'summary'], 4, 4))
+           (['night', 'totals', 'orders', 'pinning', 'summary'], 4, 4))
         ok_('[shift page] %d: upright with no sideways scroll, nothing under 12px (%r)'
             % (_vw, _sp.get('small')),
             _sp and not _sp.get('wide') and (_sp.get('small') or 0) >= 12)
@@ -9568,6 +9575,9 @@ try:
                                    'stopped', '112.4', 'card', 'actual', 'GPS drop', 'expired',
                                    'not timed', 'Pinned: 2 of 3 orders with a record (67%)',
                                    'end pinned by server')))
+        ok_('[shift page] %d: the night first, its net below nothing as -$13.20, never $-13.20' % _vw,
+            'net $/hr -$13.20 after $0.67/mi' in _st and '$-' not in _st
+            and '3 of them unreliable, pay in' in _st)
         eq('[shift page] %d: ...and it writes nothing' % _vw, _sp.get('writes'), [])
     _rr = got.get('roadRun_road') or {}
     _rn = got.get('roadRun_noRoad') or {}

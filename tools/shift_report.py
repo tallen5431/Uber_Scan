@@ -547,14 +547,22 @@ def paid_cells(o):
     """The records CSV's paid columns for one order: the total the app paid,
     the tip where it has settled, the tip's status ('settled', 'pending' or
     'none'), and the total less the card's pay. Blank where no screenshot was
-    matched. The offers page's paidCells, word for word.
+    matched. The offers page's paidCells, word for word, but for the two
+    blanks below.
 
     An amount read without its decimal point (earnings.js `amountGuessed`:
     "S2210" taken for $22.10) is printed and NOT set against the card: the
     real line may have been $2.10 behind a stray glyph, and paid-less-card
     would then say the trip paid $12 more than carded. earnings.js keeps such
     an amount "shown, never compared" (compareOf, rangeSummary), and the row's
-    notes say why the column is blank (GUESSED_NOTE)."""
+    notes say why the column is blank (GUESSED_NOTE).
+
+    A card the reader did not trust at the Took (untrusted_why) leaves the
+    column blank too: the invented $136 suspect reading against an app's
+    $13.60 printed -122.40, the very gap card_vs_actual refuses (review, Dec
+    2026). Here only: journal.html's paidCells sets rec.card.pay against the
+    app and has no trust field to ask; the row's notes say the card was not
+    trusted, so nothing reads the column as a gap."""
     e = o.get('paid')
     if not e or _num(e.get('amount')) is None:
         return ('', '', '', '')
@@ -562,7 +570,7 @@ def paid_cells(o):
     tip = _num(e.get('tip')) if status == 'settled' else None
     pay = o.get('pay')
     return ('%.2f' % e['amount'], '' if tip is None else '%.2f' % tip, status,
-            '' if _num(pay) is None or e.get('amountGuessed')
+            '' if _num(pay) is None or e.get('amountGuessed') or o.get('untrusted')
             else '%.2f' % _cents(e['amount'] - pay))
 
 
@@ -2226,7 +2234,15 @@ def shift_figures(rep):
     `card` is the summed card pay of the day's orders, over `cardN` of them:
     a card not trusted at the Took (untrusted_why), a trip Uber says was
     canceled on the phone, and an order with no pay read are left out, and
-    counted. `paid` is what the app paid over the `paidN` orders an earnings
+    counted. `unreliable` counts the orders IN the cards that this report
+    would not time (a note saying 'unreliable:': replaced, expired, no end,
+    put down too soon, never driven): their pay is in, as the order was
+    taken, but one put down 113 s after its Took beside another may never
+    have been delivered, so the text says how many (review, Dec 2026). Left
+    in and counted, not taken out: most of them were driven (a replaced
+    order's trip ran on; an expired one ended on its own clock), and taking
+    them out would read low by every one that was.
+    `paid` is what the app paid over the `paidN` orders an earnings
     screenshot was matched to, beside the cards and never mixed into them; an
     amount read without its decimal point is left out (`guessed`), and one
     whose tip is still processing is in at the amount before it (`tipsPending`).
@@ -2248,7 +2264,7 @@ def shift_figures(rep):
     orders_ = rep.get('orders') or []
     t = rep.get('totals')
     held = rep.get('held') or {}
-    out = {'card': 0.0, 'cardN': 0, 'untrusted': 0, 'canceled': 0, 'noPay': 0,
+    out = {'card': 0.0, 'cardN': 0, 'unreliable': 0, 'untrusted': 0, 'canceled': 0, 'noPay': 0,
            'paid': 0.0, 'paidN': 0, 'guessed': 0, 'tipsPending': 0,
            'onSeconds': None, 'gapSeconds': None, 'grossPerHour': None,
            'miles': None, 'freeMiles': None, 'freeShare': None, 'unbounded': held.get('unbounded', 0),
@@ -2274,6 +2290,8 @@ def shift_figures(rep):
         else:
             out['card'] += o['pay']
             out['cardN'] += 1
+            if any(isinstance(n, str) and n.startswith('unreliable:') for n in o.get('notes') or []):
+                out['unreliable'] += 1
             counted.append(o.get('took'))
     out['card'], out['paid'] = round(out['card'], 2), round(out['paid'], 2)
     if not t:
@@ -2310,6 +2328,11 @@ def shift_figures(rep):
     return out
 
 
+def _usd(v):
+    """A dollar figure with its sign before the dollar sign: '-$3.20'."""
+    return '%s$%.2f' % ('-' if v < 0 and round(v, 2) != 0 else '', abs(v))
+
+
 def night_text(f):
     """The night in figures as lines of text: one block, at the top."""
     if not f:
@@ -2321,8 +2344,12 @@ def night_text(f):
     left = ['%d %s' % (n, w) for n, w in ((f['untrusted'], 'whose card was not trusted at the Took'),
                                           (f['canceled'], 'canceled on the phone'),
                                           (f['noPay'], 'with no pay read')) if n]
-    row('gross (cards)', '$%.2f over %d order%s%s'
-        % (f['card'], f['cardN'], s(f['cardN']), '; left out: ' + ', '.join(left) if left else ''))
+    row('gross (cards)', '$%.2f over %d order%s%s%s'
+        % (f['card'], f['cardN'], s(f['cardN']),
+           '; %d of them unreliable (replaced, expired, no end, put down too soon or never '
+           'driven), their pay in though one may not have been delivered' % f['unreliable']
+           if f.get('unreliable') else '',
+           '; left out: ' + ', '.join(left) if left else ''))
     if f['paidN'] or f['guessed']:
         row('paid (the app)', '$%.2f over the %d order%s an earnings screenshot was matched to%s%s'
             % (f['paid'], f['paidN'], s(f['paidN']),
@@ -2352,9 +2379,11 @@ def night_text(f):
                                                                                   s(f['unbounded']))
     row('GPS miles', miles)
     if f['netPerHour'] is not None:
-        row('net $/hr', "$%.2f after $%.2f/mi, the rig's own cost setting, on every GPS mile "
+        # The one figure here that goes below nothing (a short night of dead
+        # miles): '-$3.20', not '$-3.20' (_usd).
+        row('net $/hr', "%s after $%.2f/mi, the rig's own cost setting, on every GPS mile "
             "(miles in a gap not counted, so the cost is the least it was)"
-            % (f['netPerHour'], f['costPerMile']))
+            % (_usd(f['netPerHour']), f['costPerMile']))
     else:
         row('net $/hr', 'none: %s' % f['netWhy'])
     sp = f['split']
@@ -2942,8 +2971,9 @@ def strategy_offers(rows, start, end):
 def strategy_orders(orders_):
     """This file's orders in strategy.js's shape. The hold runs Took to the
     order's end however it ended (an expiry's moment for an expired one); the
-    minutes and miles are given only for a RELIABLE order, so an order this
-    report would not time is not timed there either."""
+    minutes and miles are given only for a RELIABLE order whose card was
+    trusted at the Took, so an order this report would not time, or would
+    time and not rate, is not timed there either."""
     out = []
     for o in orders_:
         # An order with no Took is placed at its card's first sighting only
@@ -2974,13 +3004,22 @@ def strategy_orders(orders_):
         together = (carried is not None and carried >= 2) or o.get('alongside') == 'yes'
         if together and (carried is None or carried < 2):
             carried = 2
+        # A card the reader did not trust at the Took (untrusted_why) goes
+        # with no actual minutes and miles, so timedOf counts it unmeasured
+        # and it is in none of strategy.js's actual figures: the invented $136
+        # suspect reading over 11.8 min came back at about $690/hr and sat in
+        # the pooled actual/card ratio, r(T), byRate and paidLines, while this
+        # report's own table said it was in no $/hr (review, Dec 2026). Its
+        # hold stays, for section 6 and the overlap. Not pay=None alone:
+        # timedOf would take the offer row's pay in its place.
+        measured = o['reliable'] and not o.get('untrusted')
         out.append({'id': o['id'], 'tookAt': took, 'endedAt': end, 'app': o.get('app'),
                     'timedBy': o.get('timedBy'),
                     'pay': o.get('pay'), 'cardMinutes': o.get('cardMinutes'),
                     'cardMiles': o.get('cardMiles'), 'addon': bool(o.get('addon')),
                     'carried': carried, 'together': bool(together),
-                    'actualMinutes': o.get('actualMinutes') if o['reliable'] else None,
-                    'actualMiles': o.get('gpsMiles') if o['reliable'] else None,
+                    'actualMinutes': o.get('actualMinutes') if measured else None,
+                    'actualMiles': o.get('gpsMiles') if measured else None,
                     'clockStepped': any(isinstance(f, str) and f.startswith('the clock stepped')
                                         for f in flags)})
     return out
