@@ -1021,10 +1021,10 @@ eq('[too soon] [never driven] an add-on pressed down 2 min into "+10", parked, i
 code_js, out_js = run(['--journal', JOURNAL, '--gps', GPSDIR, '--day', '2026-03-03', '--json'])
 eq('[json] the CLI exits 0 with --json', code_js, 0)
 _js = json.loads(out_js)
-eq('[json] one object: the day, the GPS, the night in figures, the totals, the orders, the pinning, '
-   'the summary, the waits, the card against actual',
-   sorted(_js), ['cardVsActual', 'day', 'end', 'gps', 'night', 'orders', 'pinning', 'start', 'summary',
-                 'totals', 'unreadable', 'waits'])
+eq('[json] one object: the day, the GPS, the night in figures, the drive tally, the totals, the orders, '
+   'the pinning, the summary, the waits, the card against actual',
+   sorted(_js), ['cardVsActual', 'day', 'drive', 'end', 'gps', 'night', 'orders', 'pinning', 'start',
+                 'summary', 'totals', 'unreadable', 'waits'])
 eq('[json] the orders as the text has them, by number and with no id',
    [(o['n'], o['how'], o['reliable']) for o in _js['orders']],
    [(i + 1, o['how'], o['reliable']) for i, o in enumerate(rep['orders'])])
@@ -2152,6 +2152,113 @@ with open(os.path.join(ROOT, 'shift.html'), encoding='utf-8') as fh:
 ok_('[night] shift.html draws the block, first, from the report\'s own figures',
     '<section id="night"' in _shtml and _shtml.index('id="night"') < _shtml.index('id="totals"')
     and 'rep.night' in _shtml and 'netWhy' in _shtml)
+
+# --- the drive tally (Dec 2026) -------------------------------------------------
+#
+# The rig's own `kind: 'drive'` rows (rpi/scan_pi.py drive_row), one every five
+# minutes, carrying counts and no position. The same invented evening of the
+# 20th, 18:00-19:40, twenty windows of 300 s, the figures chosen so the sums
+# are known:
+#
+#   18:00-18:10 parked        2 x (0 mi, 300 s stopped)
+#   18:10-18:20 driving       2 x (1.2 mi, 300 s moving)
+#   18:20-18:50 N1 held       6 x (1.0 mi held, 240 s moving, 60 s stopped held)
+#   18:50-19:00 driving       2 x (1.2 mi, 300 s moving)
+#   19:00-19:20 N2 held       4 x (1.5 mi held, 300 s moving)
+#   19:20-19:30 driving       2 x (1.0 mi, 280 s moving, 20 s with no fix)
+#   19:30-19:40 parked        2 x (0 mi, 300 s stopped)
+#
+# By hand: 18.8 mi, 12.0 with an order held, 6.8 (36%) with none; moving
+# 4,400 s; stopped 1,560 s, 360 of them with an order, so 1,200 s (20 min)
+# waiting; 40 s with no fix; held 3,000 s. By hour: 18:00 twelve windows,
+# 10.8 mi, 6.0 held; 19:00 eight, 8.0 mi, 6.0 held. Net against the log's
+# hours: ($25.00 - 0.30 x 18.8) / 1 h 40 min = $11.62/hr.
+def _drow(i, miles=0.0, held_mi=0.0, moving=0, stopped=0, stopped_held=0, held=0, no_fix=0):
+    began = _N(18, 0) + i * 300000
+    return {'v': 1, 'kind': 'drive', 'at': began + 300000, 'id': 'drive-%d' % (began + 300000),
+            'seq': 1, 'from': began, 'miles': miles, 'milesHeld': held_mi, 'moving': moving,
+            'stopped': stopped, 'stoppedHeld': stopped_held, 'held': held, 'noFix': no_fix}
+
+
+_drows = ([_drow(i, stopped=300) for i in (0, 1)]
+          + [_drow(i, miles=1.2, moving=300) for i in (2, 3)]
+          + [_drow(i, miles=1.0, held_mi=1.0, moving=240, stopped=60, stopped_held=60, held=300)
+             for i in range(4, 10)]
+          + [_drow(i, miles=1.2, moving=300) for i in (10, 11)]
+          + [_drow(i, miles=1.5, held_mi=1.5, moving=300, held=300) for i in range(12, 16)]
+          + [_drow(i, miles=1.0, moving=280, no_fix=20) for i in (16, 17)]
+          + [_drow(i, stopped=300) for i in (18, 19)])
+# ...and three that must not count: the last window written twice (journal.py
+# appends a row again when the fsync after it raised), one with a figure that
+# is not a number of nothing or more, and one of the day before.
+_dbad = [dict(_drows[-1]), dict(_drow(20, miles=-3.0, moving=300), id='drive-bad'),
+         dict(_drow(0, miles=50.0, moving=300), id='drive-yesterday', at=_N(18, 5) - 86400000,
+              **{'from': _N(18, 0) - 86400000})]
+_ndj = os.path.join(work, 'night-drive.jsonl')
+with open(_ndj, 'w') as fh:
+    for r in _nrows + _nearn + _drows + _dbad:
+        fh.write(json.dumps(r) + '\n')
+_ndrep = SR.report(_ndj, _ndir, '2026-03-20')
+_nd = _ndrep['drive']
+eq('[drive] the day\'s tally summed: twenty windows of 300 s, the copy and the bad rows not among them',
+   (_nd['windows'], _nd['seconds'], _nd['first'], _nd['last']), (20, 6000.0, _N(18, 0), _N(19, 40)))
+eq('[drive] ...its miles, held miles and seconds as built',
+   tuple(round(_nd[k], 6) for k in SR.DRIVE_FIELDS), (18.8, 12.0, 4400, 1560, 360, 3000, 40))
+eq('[drive] ...and by the hour each window began in, in the day\'s order',
+   [(h, b['windows'], round(b['miles'], 6), round(b['milesHeld'], 6)) for h, b in _nd['hours'].items()],
+   [('18:00', 12, 10.8, 6.0), ('19:00', 8, 8.0, 6.0)])
+_ndf = _ndrep['night']
+eq('[drive] the night\'s miles come from the tally where the day has one; the hours from the log still',
+   (_ndf['milesFrom'], _ndf['hoursFrom'], round(_ndf['miles'], 6), round(_ndf['freeMiles'], 6),
+    round(_ndf['freeShare'], 6), _ndf['onSeconds']),
+   ('drive tally', 'GPS log', 18.8, 6.8, round(6.8 / 18.8, 6), 6000))
+eq('[drive] ...the minutes stopped waiting (no order held), stopped with one, and with no fix',
+   (_ndf['stoppedWaiting'], _ndf['stoppedHeld'], _ndf['noFix']), (1200.0, 360.0, 40.0))
+near('[drive] ...and the net on the tally\'s miles', _ndf['netPerHour'], (25.0 - 0.3 * 18.8) / (6000 / 3600.0),
+     1e-9)
+eq('[drive] the night without a tally keeps the log\'s miles, and says whose', (_nf['milesFrom'],
+   _nf['hoursFrom'], _nf['stoppedWaiting']), ('GPS log', 'GPS log', None))
+_ndt = SR.text(_ndrep)
+ok_('[drive] the text says where the miles came from, and the stops (%r)'
+    % _ndt[_ndt.index('GPS miles'):_ndt.index('GPS miles') + 300],
+    "  GPS miles        18.8 by the drive tally (the rig's own count every 5 min; miles with no usable fix "
+    "not counted), 36% of them (6.8) driven with no order held\n" in _ndt
+    and '  stopped          20 min with no order held (waiting), 6 min with one (stores and doors), 1 min with '
+        'no usable fix; by the drive tally\n' in _ndt)
+ok_('[drive] ...and the tally by hour block, after the totals',
+    _ndt.index('Drive tally, by the hour') > _ndt.index('Shift totals')
+    and '  18:00   10.8 mi,  6.0 with an order   44 min moving   10 min stopped with no order    6 min '
+        'stopped with one    0 min no usable fix\n' in _ndt
+    and '  19:00    8.0 mi,  6.0 with an order   29 min moving   10 min stopped with no order    0 min '
+        'stopped with one    1 min no usable fix\n' in _ndt)
+ok_('[drive] ...a description, and no place in it',
+    not re.search(r'should|declin|accept|target|Imaginary|Nowhere|Example|Pretend|Faketown|12\.34|45\.67',
+                  _ndt[_ndt.index('Drive tally'):_ndt.index('20 windows)')], re.I))
+eq('[drive] the JSON carries the tally beside the night', SR.as_json(_ndrep)['drive'], _nd)
+# A reader of offers is not moved by a drive row: the same orders, the same
+# summary and the same card-against-actual, row for row, with and without.
+eq('[drive] the orders, the summary and card against actual are the same with the drive rows as without',
+   json.dumps([_ndrep[k] for k in ('orders', 'summary', 'cardVsActual')], sort_keys=True, default=str),
+   json.dumps([_nrep[k] for k in ('orders', 'summary', 'cardVsActual')], sort_keys=True, default=str))
+eq('[drive] ...and the cost per mile is still the offers\' own', _ndf['costPerMile'], 0.3)
+
+# The NucBox: the same journal and no GPS log. The tally is the only account
+# of the hours and the miles, and the night has them where it had none.
+_ndn = SR.report(_ndj, None, '2026-03-20')['night']
+eq('[drive] no GPS log: the hours are the tally\'s windows, the miles its miles',
+   (_ndn['hoursFrom'], _ndn['onSeconds'], _ndn['milesFrom'], round(_ndn['miles'], 6), _ndn['outside']),
+   ('drive tally', 6000.0, 'drive tally', 18.8, 0))
+near('[drive] ...gross $/hr over them', _ndn['grossPerHour'], 15.0, 1e-9)
+near('[drive] ...and a net where there was none', _ndn['netPerHour'], (25.0 - 0.3 * 18.8) / (6000 / 3600.0),
+     1e-9)
+eq('[drive] ...the time split off the tally\'s held seconds, adding up to the hours',
+   (_ndn['split']['free'], round(sum(_ndn['split'].values()), 6)), (3000.0, 6000.0))
+_ndnt = '\n'.join(SR.night_text(_ndn))
+ok_('[drive] ...and the text says the hours are the tally\'s (%r)' % _ndnt[:400],
+    "  hours on shift   1 h 40 min, the drive tally's windows (the rig running with its GPS; no GPS log "
+    "here)" in _ndnt)
+ok_('[drive] shift.html draws where the hours and the miles came from, and the stops',
+    'hoursFrom' in _shtml and 'milesFrom' in _shtml and 'stoppedWaiting' in _shtml)
 
 shutil.rmtree(work)
 print('FAILED: %d of %d' % (bad, ok + bad) if bad

@@ -30,6 +30,10 @@ verdict needs:
     link after another.
   - the newest full-resolution frame kept between reads for the richer snap
     (EXPERIMENTAL): ~12 MB held alive for a snap lite does not offer.
+  - the drive tally (gps.DriveTally, scan_pi.DriveRows): miles and minutes a
+    five-minute window at a time, a `drive` row each, for the NucBox's shift
+    report. A report lite has no copy to send to; no tally is kept and no
+    row written.
 
 What it never turns off: the reader, the parser, every money-safety rule, the
 verdict, speech and the journal (the small local offers log). Those are not
@@ -90,7 +94,8 @@ def on_file(path, environ=None):
 
 
 # Said once at the scanner's start, so a lite rig's log explains why the map
-# label, the bands and the spare cores' rescue reads are never mentioned again.
+# label, the bands, the spare cores' rescue reads and the drive tally are
+# never mentioned again.
 SAYS = ('lite edition: the card, its verdict and the offers log only - no map '
-        'label reads, no map bands, no rescue reads ahead on spare cores '
-        '(rpi/lite.py)')
+        'label reads, no map bands, no rescue reads ahead on spare cores, '
+        'no drive tally (rpi/lite.py)')

@@ -146,6 +146,15 @@ eq('...and every call that moves the spare cores asks that name first',
 eq('...keeps no full frame between reads under it, and the full rig does',
    (len(re.findall(r"full_frame = \{'frame': frame", _sp)),
     len(re.findall(r"if not lite:\n\s*full_frame = \{'frame': frame", _sp))), (1, 1))
+# ...and keeps no drive tally under it (scan_pi.DriveRows, gps.DriveTally):
+# a report for the NucBox a lite rig never syncs to, so the Phone is never
+# asked to keep one (its keep_tally is DriveRows' first act) and no `drive` row
+# is written. The one place a DriveRows is built is the full rig's branch.
+ok_('...keeps no drive tally under it, and the full rig with a GPS and a journal does', re.search(
+    r"if lite:\n(?:\s*#.*\n)*\s*log\('drive tally off \(lite\)'\)\n"
+    r"\s*elif phone is not None and offer_log is not None:\n\s*drive = DriveRows\(", _sp))
+eq('...and that is the only DriveRows, and the only tally a Phone is asked to keep',
+   (len(re.findall(r'DriveRows\(', _sp)), len(re.findall(r'keep_tally', _sp))), (2, 1))
 # The spare switch itself, both ways, on the reader's own pool: off, a link
 # asked for is read in place (None) and no spare thread is ever started; on,
 # it is taken by a spare thread. The answer is the chain's either way

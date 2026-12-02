@@ -42,6 +42,19 @@ counted, so the cost is the least it was), and the time split into waiting
 with no order, at stores, and with an order. With no GPS log there are no
 hours and no net, and the block says so. It describes; nothing reads it.
 
+THE DRIVE TALLY, where the journal has one (drive_figures; Dec 2026). The GPS
+logs never leave the Pi, so on the NucBox's copy the block above had no hours,
+no miles and no net. Since this round the full rig writes a `kind: 'drive'`
+row every five minutes (rpi/scan_pi.py DriveRows, rpi/gps.py DriveTally): the
+miles it saw the car move, those moved with an order in the car (the note
+server.js leaves for the scanner), and the seconds moving, stopped, stopped
+with an order in the car, with an order in the car at all, and with no usable
+fix — counts only, no position. Where the day has those rows the GPS miles,
+the share with no order held and the minutes stopped waiting come from them,
+and the hours too when there is no GPS log; with none, everything is as it
+was. A drive-tally section prints the same figures per hour block. Miles in a
+stretch with no usable fix are in neither source, and the text says so.
+
 A REPORT, AND NOTHING DECIDES ON IT. Nothing on the rig imports this file or
 its output: not the live rating, not the target, not advice.js, not the panel.
 One thing shows it: since 22 Oct 2026 the phone's shift page (shift.html)
@@ -1934,6 +1947,68 @@ def held_figures(orders_, fixes, lo, hi):
     return out
 
 
+DRIVE_FIELDS = ('miles', 'milesHeld', 'moving', 'stopped', 'stoppedHeld', 'held', 'noFix')
+
+
+def drive_figures(rows, start, end):
+    """The day's drive tally (the rig's `kind: 'drive'` rows, rpi/scan_pi.py
+    drive_row) summed, over the rows that ended in [start, end) ms, or None
+    with none: {'windows', 'seconds', 'first', 'last', 'hours'} and each of
+    DRIVE_FIELDS (miles, else seconds). `first` and `last` are the ms the
+    first window began and the last ended. `hours` is the same sums by the
+    local hour each window began in, {'HH:00': {...}}, in order: a window
+    falls inside one hour, closed on the wall clock's five-minute marks.
+
+    A row written twice (journal.py's append after a failed fsync) is counted
+    once, by its id. A row with a figure that is not a number of nothing or
+    more is left out whole: half a window would make the three kinds of
+    second not add up to the hours they are set against."""
+    seen, out = set(), None
+    for r in rows:
+        if r.get('kind') != 'drive' or not isinstance(r.get('id'), str) or r['id'] in seen:
+            continue
+        at, began = _num(r.get('at')), _num(r.get('from'))
+        if at is None or began is None or not start <= at < end or began > at:
+            continue
+        figs = [_num(r.get(k)) for k in DRIVE_FIELDS]
+        if any(v is None or v < 0 for v in figs):
+            continue
+        seen.add(r['id'])
+        if out is None:
+            out = dict({k: 0.0 for k in DRIVE_FIELDS}, windows=0, seconds=0.0,
+                       first=began, last=at, hours={})
+        hour = time.strftime('%H:00', time.localtime(began / 1000.0))
+        block = out['hours'].setdefault(hour, dict({k: 0.0 for k in DRIVE_FIELDS},
+                                                   windows=0, seconds=0.0))
+        for into in (out, block):
+            into['windows'] += 1
+            into['seconds'] += (at - began) / 1000.0
+            for k, v in zip(DRIVE_FIELDS, figs):
+                into[k] += v
+        out['first'], out['last'] = min(out['first'], began), max(out['last'], at)
+    if out is not None:
+        out['hours'] = dict(sorted(out['hours'].items(),
+                                   key=lambda kv: (int(kv[0][:2]) - day_starts_at()) % 24))
+    return out
+
+
+def drive_text(d):
+    """The drive tally by hour block, as lines of text, or none without one."""
+    if not d:
+        return []
+    out = ['', 'Drive tally, by the hour each five-minute window began (the rig\'s own count off '
+               'its GPS; no place):']
+    for hour, b in d['hours'].items():
+        out.append('  %s  %5.1f mi, %4.1f with an order  %3.0f min moving  %3.0f min stopped with '
+                   'no order  %3.0f min stopped with one  %3.0f min no usable fix'
+                   % (hour, b['miles'], b['milesHeld'], b['moving'] / 60.0,
+                      (b['stopped'] - b['stoppedHeld']) / 60.0, b['stoppedHeld'] / 60.0,
+                      b['noFix'] / 60.0))
+    out.append('  (miles while there was no usable fix are not counted; %d window%s)'
+               % (d['windows'], '' if d['windows'] == 1 else 's'))
+    return out
+
+
 def cost_per_mile(rows, start, end):
     """The driver's cost per mile on the day, as the rig rated its offers:
     the newest offer row in [start, end) ms that carries `costPerMile` (every
@@ -2111,6 +2186,10 @@ def report(journal, gps_dir, day, read=None):
            # window as the totals, and the driver's cost per mile.
            'held': held_figures(mine, fixes, start / 1000.0, end / 1000.0),
            'costPerMile': cost_per_mile(rows, start, end),
+           # ...and the rig's drive tally, where the day has one (drive_figures):
+           # the miles, the held miles and the minutes stopped waiting, and the
+           # hours where there is no GPS log, which on the NucBox is always.
+           'drive': drive_figures(rows, start, end),
            'day': day, 'start': start, 'end': end}
     rep['night'] = shift_figures(rep)
     return rep
@@ -2258,18 +2337,32 @@ def shift_figures(rep):
     why there is none. `split` is the logged time with no order held, waiting
     at stores (wait_totals), and with an order otherwise (driving, the door).
 
+    Where the day has the rig's drive tally (`drive`, drive_figures), the
+    miles, the miles with no order held and the share come from it instead
+    (`milesFrom` 'drive tally', else 'GPS log'), with `stoppedWaiting` (the
+    seconds stopped with no order in the car), `stoppedHeld` and `noFix`
+    beside them; and with no GPS log the hours are the tally's windows
+    (`hoursFrom`), the time split off its held seconds, and `outside` counts
+    against its first and last window. The tally's held miles are the
+    server's own note of an order in the car, so `unbounded` (an order with
+    no end on record, which the log's holds cannot count) is nought there.
+
     DESCRIPTIVE ONLY. It is what the night did; nothing reads it, it reaches
     no verdict and no line, and no figure here is a rule (Settled: no $/mile
     rules, no floors)."""
     orders_ = rep.get('orders') or []
     t = rep.get('totals')
     held = rep.get('held') or {}
+    d = rep.get('drive')
     out = {'card': 0.0, 'cardN': 0, 'unreliable': 0, 'untrusted': 0, 'canceled': 0, 'noPay': 0,
            'paid': 0.0, 'paidN': 0, 'guessed': 0, 'tipsPending': 0,
            'onSeconds': None, 'gapSeconds': None, 'grossPerHour': None,
-           'miles': None, 'freeMiles': None, 'freeShare': None, 'unbounded': held.get('unbounded', 0),
+           'miles': None, 'freeMiles': None, 'freeShare': None,
+           'unbounded': 0 if d else held.get('unbounded', 0),
            'costPerMile': rep.get('costPerMile'), 'netPerHour': None, 'netWhy': None,
-           'split': None, 'outside': 0}
+           'split': None, 'outside': 0,
+           'hoursFrom': None, 'milesFrom': None,
+           'stoppedWaiting': None, 'stoppedHeld': None, 'noFix': None}
     counted = []
     for o in orders_:
         e = o.get('paid') if isinstance(o.get('paid'), dict) else None
@@ -2294,21 +2387,37 @@ def shift_figures(rep):
                 out['unreliable'] += 1
             counted.append(o.get('took'))
     out['card'], out['paid'] = round(out['card'], 2), round(out['paid'], 2)
-    if not t:
+    if not t and not d:
         out['netWhy'] = 'no GPS log for the day, so no hours on shift and no GPS miles'
         return out
-    # The pay is the day's; the hours are the log's. An order taken while the
-    # log was not running (the rig off, the receiver unplugged) or with no
-    # Took to place it by is in the cards and not in the hours, and the $/hr
-    # reads high by it: counted, and the text says so.
+    # The pay is the day's; the hours are the log's (or the tally's). An order
+    # taken while it was not running (the rig off, the receiver unplugged) or
+    # with no Took to place it by is in the cards and not in the hours, and
+    # the $/hr reads high by it: counted, and the text says so.
+    lo, hi = (t['on'], t['off']) if t else (d['first'] / 1000.0, d['last'] / 1000.0)
     out['outside'] = sum(1 for took in counted
-                         if took is None or not t['on'] <= took / 1000.0 <= t['off'])
-    on = t['off'] - t['on'] - t['gapSeconds']
-    out['gapSeconds'] = t['gapSeconds']
-    out['miles'] = t['miles']
-    if held.get('miles') is not None and t['miles'] > 0:
-        out['freeMiles'] = max(0.0, t['miles'] - held['miles'])
-        out['freeShare'] = out['freeMiles'] / t['miles']
+                         if took is None or not lo <= took / 1000.0 <= hi)
+    if t:
+        on = t['off'] - t['on'] - t['gapSeconds']
+        out['gapSeconds'] = t['gapSeconds']
+        out['hoursFrom'] = 'GPS log'
+    else:
+        on = d['seconds']
+        out['hoursFrom'] = 'drive tally'
+    # The miles, and those with no order held: the rig's tally where the day
+    # has one (the NucBox has nothing else), else the log's.
+    if d:
+        miles, held_miles = d['miles'], d['milesHeld']
+        out['milesFrom'] = 'drive tally'
+        out['stoppedWaiting'] = max(0.0, d['stopped'] - d['stoppedHeld'])
+        out['stoppedHeld'], out['noFix'] = d['stoppedHeld'], d['noFix']
+    else:
+        miles, held_miles = t['miles'], held.get('miles')
+        out['milesFrom'] = 'GPS log'
+    out['miles'] = miles
+    if held_miles is not None and miles > 0:
+        out['freeMiles'] = max(0.0, miles - held_miles)
+        out['freeShare'] = out['freeMiles'] / miles
     if on <= 0:
         out['netWhy'] = 'the GPS log holds no stretch of time on this day'
         return out
@@ -2320,8 +2429,8 @@ def shift_figures(rep):
     elif out['costPerMile'] is None:
         out['netWhy'] = 'no cost per mile on the day\'s offer rows'
     else:
-        out['netPerHour'] = (out['card'] - out['costPerMile'] * t['miles']) / hours
-    held_s = min(held.get('seconds') or 0.0, on)
+        out['netPerHour'] = (out['card'] - out['costPerMile'] * miles) / hours
+    held_s = min((held.get('seconds') if t else d['held']) or 0.0, on)
     wt = rep.get('waitTotals') or {}
     stores = min(wt.get('waitSeconds') or 0.0, held_s)
     out['split'] = {'free': on - held_s, 'stores': stores, 'withOrder': held_s - stores}
@@ -2362,15 +2471,23 @@ def night_text(f):
     if f['onSeconds'] is None:
         row('hours on shift', 'none: %s, so no $/hr and no GPS net' % f['netWhy'])
         return out
-    row('hours on shift', '%s, rig on to rig off by the GPS log%s'
-        % (_hm(f['onSeconds']), ', its gaps (%s) taken out' % _mins(f['gapSeconds'])
-           if f['gapSeconds'] else ''))
+    if f.get('hoursFrom') == 'drive tally':
+        row('hours on shift', "%s, the drive tally's windows (the rig running with its GPS; no "
+            "GPS log here)" % _hm(f['onSeconds']))
+    else:
+        row('hours on shift', '%s, rig on to rig off by the GPS log%s'
+            % (_hm(f['onSeconds']), ', its gaps (%s) taken out' % _mins(f['gapSeconds'])
+               if f['gapSeconds'] else ''))
     row('gross $/hr', '$%.2f, the cards over those hours%s'
         % (f['grossPerHour'], '; %d of the orders taken outside rig on to rig off or with no Took: '
                               'their pay is in, their time is not, so it reads high'
                               % f['outside'] if f.get('outside') else '')
         if f['grossPerHour'] is not None else 'none: no card pay')
-    miles = '%.1f by the GPS log (miles in a gap in the log not counted)' % f['miles']
+    if f.get('milesFrom') == 'drive tally':
+        miles = ("%.1f by the drive tally (the rig's own count every 5 min; miles with no usable "
+                 "fix not counted)" % f['miles'])
+    else:
+        miles = '%.1f by the GPS log (miles in a gap in the log not counted)' % f['miles']
     if f['freeShare'] is not None:
         miles += ', %.0f%% of them (%.1f) driven with no order held' % (100.0 * f['freeShare'],
                                                                       f['freeMiles'])
@@ -2378,6 +2495,10 @@ def night_text(f):
             miles += ' (%d order%s with no end on record not counted as held)' % (f['unbounded'],
                                                                                   s(f['unbounded']))
     row('GPS miles', miles)
+    if f.get('stoppedWaiting') is not None:
+        row('stopped', '%s with no order held (waiting), %s with one (stores and doors), %s with no '
+            'usable fix; by the drive tally' % (_hm(f['stoppedWaiting']), _hm(f['stoppedHeld']),
+                                               _hm(f['noFix'])))
     if f['netPerHour'] is not None:
         # The one figure here that goes below nothing (a short night of dead
         # miles): '-$3.20', not '$-3.20' (_usd).
@@ -2496,6 +2617,7 @@ def text(rep):
     if not info['gpsMissing']:
         out.append('')
         out.extend(totals_text(rep.get('totals'), len(rep['orders'])))
+    out.extend(drive_text(rep.get('drive')))
     out.append('')
     table = [('#',) + COLUMNS] + [(str(i + 1),) + cells(o) for i, o in enumerate(rep['orders'])]
     widths = [max(len(r[c]) for r in table) for c in range(len(table[0]))]
@@ -2893,6 +3015,9 @@ def as_json(rep):
         # The night in figures (shift_figures): dollars, seconds, miles and
         # counts, built field by field there; no place and no id.
         'night': rep.get('night') or shift_figures(rep),
+        # ...and the rig's drive tally by hour block (drive_figures): miles,
+        # seconds and counts under an hour's name, no place.
+        'drive': rep.get('drive'),
         'totals': None if info['gpsMissing'] else totals_json(rep.get('totals')),
         'orders': [{'n': i + 1, 'app': o['app'], 'pay': o['pay'],
                     'cardMinutes': o['cardMinutes'], 'cardMiles': o['cardMiles'],

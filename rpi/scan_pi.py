@@ -2867,6 +2867,105 @@ def worth_recording(tally):
     return bool(tally) and bool(tally.get('saw') or tally.get('kept'))
 
 
+# THE DRIVE TALLY'S ROWS (gps.DriveTally): one `kind: 'drive'` row a window,
+# so the miles and the minutes leave the Pi on the sync like the `seen` rows.
+# How often the loop asks whether an order is in the car: the note server.js
+# leaves (order_held), one small file read every DRIVE_HELD_EVERY, so a Took
+# or a Drop moves the held miles at most this late. The loop turns many times
+# a second and the note changes a few times an hour.
+DRIVE_HELD_EVERY = 15.0
+
+
+def drive_row(fig, at):
+    """One window's figures (gps.DriveTally.close) as a journal row ending at
+    `at` (ms).
+
+    What it carries is ALL it carries: when the window began (`from`, ms) and
+    ended (`at`), the miles moved and those moved with an order in the car,
+    and seconds — moving, stopped, stopped with an order in the car, with an
+    order in the car at all, and with no usable fix. No coordinate, no place,
+    no address: it is a count, it keeps the row at about 250 bytes, and
+    nothing that draws a map can draw it (Settled: no heat map on the rig).
+    A `kind` so every reader of offers passes over it as it passes over
+    `seen`, and an id and a seq because the sync keys on that pair."""
+    s = lambda k: int(round(fig[k]))                                 # noqa: E731
+    return {'v': JR.SCHEMA, 'kind': 'drive', 'at': at,
+            'id': 'drive-%d' % at, 'seq': 1,
+            'from': at - int(round(fig['seconds'] * 1000.0)),
+            'miles': round(fig['miles'], 3), 'milesHeld': round(fig['milesHeld'], 3),
+            'moving': s('moving'), 'stopped': s('stopped'),
+            'stoppedHeld': s('stoppedHeld'), 'held': s('held'), 'noFix': s('noFix')}
+
+
+class DriveRows(object):
+    """The scan loop's side of the drive tally: tick() on every pass.
+
+    Every DRIVE_HELD_EVERY it tells the tally whether an order is held, and
+    when the wall clock has passed one of gps.DRIVE_EVERY's five-minute marks
+    it closes the window and appends its row — so a window falls inside one
+    hour block and the reports can split by hour without apportioning. Twice
+    DRIVE_EVERY on the monotonic clock closes it anyway, for a wall clock
+    stepped back or stuck. A window in which not one fix arrived is not
+    written: the receiver unplugged for a shift would otherwise leave twelve
+    empty rows an hour that say nothing about driving (the `seen` row's rule,
+    worth_recording).
+
+    FAILS SAFE. A note that cannot be read is no order (order_held's own
+    rule). A row the journal cannot take is said once in the log and
+    dropped: the tally is a report, and nothing on the panel or in a verdict
+    waits on it. Built only by the full rig with a GPS and a journal; lite
+    never builds one (rpi/lite.py), so a Zero 2 W pays nothing for it."""
+
+    def __init__(self, phone, journal, held=order_held,
+                 wall=time.time, mono=time.monotonic):
+        # A reader with no tally to keep — a stand-in for the phone, as the
+        # loop's suites hand this — is no tally and no rows, not a crash at
+        # the start of a shift.
+        keep = getattr(phone, 'keep_tally', None)
+        self.phone = keep() if callable(keep) else None
+        self.journal = journal
+        self._held, self._wall, self._mono = held, wall, mono
+        self.mark = int(wall() // GPS.DRIVE_EVERY)
+        self.opened = self.asked = mono()
+        self.said = None
+
+    def tick(self, force=False):
+        """The row written on this pass, or None. `force` closes the window
+        now (a clean stop)."""
+        now = self._mono()
+        if self.phone is None or (not force and now - self.asked < DRIVE_HELD_EVERY):
+            return None
+        self.asked = now
+        try:
+            held = bool(self._held())
+        except Exception:              # noqa: BLE001 - no order, as order_held says
+            held = False
+        self.phone.tally_held(held)
+        mark = int(self._wall() // GPS.DRIVE_EVERY)
+        if not force and mark == self.mark and now - self.opened < 2 * GPS.DRIVE_EVERY:
+            return None
+        self.mark, self.opened = mark, now
+        fig = self.phone.tally_close()
+        if not fig or not fig.get('fixes'):
+            return None
+        row = drive_row(fig, JR.now_ms())
+        try:
+            landed = self.journal.append(row)
+        except Exception as e:         # noqa: BLE001 - a report, never in the way
+            landed, why = False, '%s: %s' % (type(e).__name__, e)
+        else:
+            why = 'the journal did not take it'
+        if not landed:
+            if why != self.said:
+                self.said = why
+                log('drive tally: a window\'s row was not written (%s); '
+                    'skipped, and the next is tried in %d min'
+                    % (why, GPS.DRIVE_EVERY // 60))
+            return None
+        self.said = None
+        return row
+
+
 def _fmt_roi(roi):
     return 'whole screen' if not roi else '[%.2f %.2f %.2f %.2f]' % tuple(roi)
 
@@ -6332,6 +6431,15 @@ def main():
     # says so for both. --no-journal writes none of them, which is what it asks.
     updown = UpDown(offer_log.journal if offer_log is not None else None,
                     asked_gps=bool(args.gps))
+    # ...and the drive tally's rows (DriveRows), into the same file: the full
+    # rig with a GPS and a journal only. No receiver, no miles to count.
+    drive = None
+    if lite:
+        # A report for the NucBox, which a lite rig never syncs to
+        # (rpi/lite.py): no tally kept, no rows.
+        log('drive tally off (lite)')
+    elif phone is not None and offer_log is not None:
+        drive = DriveRows(phone, offer_log.journal)
     def digest(out, frame, read_at=None, whole=False, began=None, geom=None):
         """Everything a read means, once the reading itself is done.
 
@@ -8489,6 +8597,10 @@ def main():
             # fault worth showing.
             if args.json:
                 beat(sight)
+            # ...and the drive tally: the held note every 15 s, a row on the
+            # five-minute marks, one clock read on every other pass.
+            if drive is not None:
+                drive.tick()
 
             # 📷 Snap, asking for what only this process has. Here, after the
             # read that finished and before the capture, so the answer is the
@@ -8838,6 +8950,10 @@ def main():
         map_labels.close()
         if map_bands is not None:
             map_bands.close()
+        # The last window's row, short, on a stop a person made: the minutes
+        # since the last five-minute mark would otherwise be in no row.
+        if clean and drive is not None:
+            drive.tick(force=True)
         if phone is not None:
             phone.stop()
         cam.stop()

@@ -3527,6 +3527,23 @@ never count one that sat there for a whole shift. The cost is that a single card
 can be seen in one window and kept in the next, and that costs nothing, because
 both totals are added up over the whole range before anything divides them.
 
+### The drive tally
+
+The GPS logs hold the car's track and never leave the Pi, so the copy at home
+could not say how far the car went between jobs or how long it sat. With
+`--gps` on the full rig, every five minutes (on the clock's :00, :05, ...) the
+scanner writes one `kind: "drive"` row: when the window began and ended, the
+miles moved and those moved with an order in the car, and seconds moving,
+stopped, stopped with an order, with an order at all, and with no usable fix.
+No position, place or address — counts only, about 250 bytes. The miles are
+counted from the fixes `gps.py` already judges: while parked, only once the
+car is 25 m from where it stood (a parked receiver's own wander), and nothing
+across a stretch with no usable fix. A window with no fix at all writes
+nothing; lite writes none. `tools/shift_report.py` takes the night's miles,
+the share with no order and the minutes stopped waiting from these rows, and
+the hours too where there is no GPS log, and prints them by hour block. It is
+a description; nothing decides on it.
+
 ### When the reading cannot be true
 
 Not every misread is noise. In one shift of 234 offers, three had lost a decimal

@@ -217,15 +217,24 @@
       kv(el.nightList, 'hours on shift', 'none: ' + (f.netWhy || 'no GPS log'));
       return;
     }
-    kv(el.nightList, 'hours on shift', hm(f.onSeconds) + ', rig on to off by the GPS log'
-      + (f.gapSeconds ? ', its gaps (' + mins(f.gapSeconds) + ') out' : ''));
+    // ...the hours, the miles and the stops off the rig's drive tally where
+    // the day has one (shift_figures' hoursFrom and milesFrom): on the NucBox
+    // there is no GPS log, and the tally is the only account of either.
+    kv(el.nightList, 'hours on shift', hm(f.onSeconds) + (f.hoursFrom === 'drive tally'
+      ? ", the drive tally's windows"
+      : ', rig on to off by the GPS log'
+        + (f.gapSeconds ? ', its gaps (' + mins(f.gapSeconds) + ') out' : '')));
     kv(el.nightList, 'gross $/hr', num(f.grossPerHour)
       ? money(f.grossPerHour) + (f.outside ? '; ' + plural(f.outside, 'order')
         + ' outside rig on to off or with no Took: pay in, time not, so it reads high' : '')
       : 'none: no card pay');
     kv(el.nightList, 'GPS miles', fixed(f.miles, 1) + (num(f.freeShare)
       ? ', ' + Math.round(100 * f.freeShare) + '% with no order held' : '')
-      + ' (gaps not counted)');
+      + (f.milesFrom === 'drive tally' ? ' (drive tally; no fix, not counted)' : ' (gaps not counted)'));
+    if (num(f.stoppedWaiting)) {
+      kv(el.nightList, 'stopped', hm(f.stoppedWaiting) + ' with no order (waiting), '
+        + hm(f.stoppedHeld) + ' with one, ' + hm(f.noFix) + ' with no fix');
+    }
     kv(el.nightList, 'net $/hr', num(f.netPerHour)
       ? signed(f.netPerHour) + ' after ' + money(f.costPerMile) + '/mi on every GPS mile'
       : 'none: ' + (f.netWhy || '?'));

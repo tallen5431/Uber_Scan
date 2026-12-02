@@ -648,6 +648,158 @@ def _ecef(msg, out):
                        'the ECEF position is used' % gap)
 
 
+# THE DRIVE TALLY: how far the car went and how it spent its minutes, kept a
+# window at a time so that it can leave the Pi in the journal. AUDITS.md, Open
+# (Trends round, Nov 2026): miles driven between jobs could not be read off
+# the journal at all — offer rows carry one fix each, `seen` rows none, order
+# rows the drive's total and no track — and the GPS logs that hold the track
+# never leave the car. So the NucBox's reports had no miles and no hours.
+#
+# Fed by Phone.take() from the fixes it already judges, one at a time, under
+# its lock: a few additions a fix, no thread, no list kept. It never holds a
+# position past the next fix, and what it hands out (close()) holds none: a
+# distance, some seconds, a count. Only the full rig keeps one (scan_pi; lite
+# never asks, rpi/lite.py).
+#
+# DRIVE_EVERY is the window, 5 min. The reports read the night per hour block,
+# so a window must be well inside an hour and fall inside one (scan_pi closes
+# it on the wall clock's five-minute marks); 12 rows an hour of about 250
+# bytes is 25 KB over an eight-hour shift, against a journal that takes a few
+# MB a week. Shorter buys nothing the reports can show.
+DRIVE_EVERY = 300.0
+
+# How long one fix speaks for. The interval to the next fix is what this one
+# said the car was doing (moving, stopped, or no usable fix) for at most
+# DRIVING_HOLD — the same ten seconds the driving state outlives its last
+# usable fix, measured above — and beyond that it is minutes with no fix. A
+# phone that stops sending sends nothing that would say so, so close() asks
+# the same question of the time since the last fix.
+FIX_SPEAKS_FOR = DRIVING_HOLD
+
+# Parked jitter, kept out of the miles. While the driving state is off a step
+# counts only once the car is PARKED_STEP from where the miles last stopped:
+# ECEF_MOVED, the 25 m measured over this receiver's own stated one-sigma
+# figures indoors on the rig, already the bound past which a parked receiver
+# is not read as a car moving. Measured as a reason: the 12 Oct shift's
+# parked minutes read p99 0.42 m/s, and a 2 m wander a second summed as miles
+# would be 4.5 mi an hour of a car standing at a store. While driving every
+# step between usable fixes counts, as the totals in tools/shift_report.py do.
+PARKED_STEP = ECEF_MOVED
+
+# A step between two usable fixes faster than this is a jump, not a car:
+# 70 m/s is 157 mph. Chosen, not measured. The gate refuses a frozen lat/lon
+# only after FROZEN_AFTER, so the first usable fix after a few frozen seconds
+# can land kilometres off the last good one inside FIX_SPEAKS_FOR, and
+# without this those kilometres would be miles.
+DRIVE_JUMP = 70.0
+
+
+class DriveTally(object):
+    """One window's miles and minutes, fed one fix at a time.
+
+    Phone.take() calls take() with each fix as it arrives, held() says
+    whether the web side has an order in the car, and close() ends the window
+    and starts the next one at the same instant, so the seconds of the two
+    windows tile the clock with nothing counted twice or dropped at the
+    boundary. Everything is on the clock Phone runs on (monotonic): seconds
+    only, never a time of day.
+
+    Pure arithmetic and no lock of its own: Phone calls it holding its lock.
+    """
+
+    def __init__(self, now):
+        # What the last fix said, until FIX_SPEAKS_FOR after it: 'moving',
+        # 'stopped' or None (a fix the gate refused).
+        self._last_at = None
+        self._said = None
+        # Where the miles last stood, and the last usable fix (for the jump
+        # test). Positions, kept only until the next fix replaces them.
+        self._anchor = None
+        self._good = None
+        self._held = False
+        self._open(now)
+
+    def _open(self, now):
+        self.since = now
+        self._counted_to = now
+        self.metres = self.metres_held = 0.0
+        self.moving = self.stopped = self.stopped_held = self.held_s = 0.0
+        self.fixes = 0
+
+    def _count(self, now):
+        """Give the seconds since the last count to what the last fix said,
+        as far as FIX_SPEAKS_FOR after it, and the held seconds to `held`."""
+        lo = self._counted_to
+        if now <= lo:
+            return
+        if self._held:
+            self.held_s += now - lo
+        if self._last_at is not None and self._said is not None:
+            hi = min(now, self._last_at + FIX_SPEAKS_FOR)
+            if hi > lo:
+                if self._said == 'moving':
+                    self.moving += hi - lo
+                else:
+                    self.stopped += hi - lo
+                    if self._held:
+                        self.stopped_held += hi - lo
+        self._counted_to = now
+
+    def held(self, held, now):
+        """Whether an order is in the car from `now` on."""
+        self._count(now)
+        self._held = bool(held)
+
+    def take(self, fix, now, ok, driving):
+        """One fix, as it arrives. `ok` is usable()'s answer for it at age 0
+        and `driving` the driving state once it was taken."""
+        self._count(now)
+        self.fixes += 1
+        self._last_at = now
+        self._said = ('moving' if driving else 'stopped') if ok else None
+        if not ok:
+            return
+        here = (fix['lat'], fix['lon'], now)
+        good, self._good = self._good, here
+        # A usable fix after FIX_SPEAKS_FOR with none: the miles start again
+        # from here. Driven in a gap is not counted (a straight line across
+        # it is the least the car went, and a car can go round a block).
+        if good is None or self._anchor is None or now - good[2] > FIX_SPEAKS_FOR:
+            self._anchor = here
+            return
+        if now > good[2] and metres_apart(good[0], good[1], here[0], here[1]) \
+                > DRIVE_JUMP * (now - good[2]):
+            # A jump: neither counted nor stood on. The next fix is judged
+            # against the last one that was believable.
+            self._good = good
+            return
+        step = metres_apart(self._anchor[0], self._anchor[1], here[0], here[1])
+        if driving or step >= PARKED_STEP:
+            self.metres += step
+            if self._held:
+                self.metres_held += step
+            self._anchor = here
+
+    def close(self, now):
+        """End the window at `now`: its figures, and a new window begun.
+
+        {'seconds', 'miles', 'milesHeld', 'moving', 'stopped', 'stoppedHeld',
+        'held', 'noFix', 'fixes'}: seconds unless named miles. `noFix` is the
+        window less moving and stopped — the seconds no usable fix spoke for —
+        so the three always make the window."""
+        self._count(now)
+        span = max(0.0, now - self.since)
+        out = {'seconds': span,
+               'miles': self.metres / 1609.344,
+               'milesHeld': self.metres_held / 1609.344,
+               'moving': self.moving, 'stopped': self.stopped,
+               'stoppedHeld': self.stopped_held, 'held': min(self.held_s, span),
+               'noFix': max(0.0, span - self.moving - self.stopped),
+               'fixes': self.fixes}
+        self._open(now)
+        return out
+
+
 class Phone(object):
     """The phone's GPS, read on a thread, never in the way.
 
@@ -691,6 +843,9 @@ class Phone(object):
         self._sock = None
         # Whether the session now open has taken a fix: see _run.
         self._took = False
+        # The drive tally, only once the rig asks for one (keep_tally): see
+        # DriveTally. None costs take() one comparison a fix.
+        self._tally = None
 
     # --- what the rig asks -------------------------------------------------
 
@@ -736,9 +891,35 @@ class Phone(object):
             self._at = self._clock()
             self._held(got, self._at)
             self._moving(got, self._at)
+            if self._tally is not None:
+                self._tally.take(got, self._at, usable(
+                    got, age=0.0, stale_after=self.stale_after)[0], self._driving)
             self._fix = got
             self._state = 'fixed'
             self._error = None
+
+    # --- the drive tally (DriveTally) -------------------------------------
+
+    def keep_tally(self):
+        """Start keeping the drive tally, its first window opening now.
+        Asked once by the full rig's scanner; never by lite."""
+        with self._lock:
+            if self._tally is None:
+                self._tally = DriveTally(self._clock())
+        return self
+
+    def tally_held(self, held):
+        """Whether an order is in the car from now on, for the tally's
+        held miles and minutes. Nothing without a tally."""
+        with self._lock:
+            if self._tally is not None:
+                self._tally.held(held, self._clock())
+
+    def tally_close(self):
+        """The window's figures, the next window begun now; None without a
+        tally. See DriveTally.close."""
+        with self._lock:
+            return None if self._tally is None else self._tally.close(self._clock())
 
     def _newest(self):
         with self._lock:
