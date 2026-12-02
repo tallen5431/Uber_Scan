@@ -12,8 +12,8 @@
 <style>
   /* Today's shift as the end-of-shift report has it (tools/shift_report.py,
      run by server.js for GET /api/shift; the owner, 22 Oct 2026), on the
-     phone held upright: the totals, each order's card against what it really
-     took, and how each order's end was pinned. Read parked, so it scrolls
+     phone held upright: the night in figures, the totals, each order's card
+     against what it really took, and how each order's end was pinned. Read parked, so it scrolls
      like the offers page and lets text be selected. It reads and never
      writes: there is no control here but the way back and "again".
      It describes; it recommends nothing, as the report does not. */
@@ -73,6 +73,12 @@
   <h1>◷ Shift</h1>
   <p id="lead">Asking the rig…</p>
   <button type="button" id="again">Again</button>
+  <section id="night" hidden>
+    <h2>The night</h2>
+    <dl class="kv" id="nightList"></dl>
+    <p class="sub" id="nightNote">What it paid against the hours and the GPS miles: a description,
+      nothing decides on it.</p>
+  </section>
   <section id="totals" hidden>
     <h2>Totals</h2>
     <dl class="kv" id="totalsList"></dl>
@@ -113,7 +119,8 @@
   var ASK_MS = 70000;
 
   var el = {};
-  ['lead', 'again', 'totals', 'totalsList', 'gapsHead', 'gaps', 'stopsHead', 'stops',
+  ['lead', 'again', 'night', 'nightList', 'totals', 'totalsList', 'gapsHead', 'gaps',
+   'stopsHead', 'stops',
    'orders', 'ordersHead', 'orderList', 'pinning', 'pins', 'pinRate', 'summary',
    'summaryHead', 'summaryList'].forEach(function (id) {
     el[id] = document.getElementById(id);
@@ -165,6 +172,57 @@
   function kv(list, k, v) {
     list.appendChild(node('dt', null, k));
     list.appendChild(node('dd', null, v));
+  }
+
+  function hm(seconds) {
+    if (!num(seconds)) return '?';
+    var m = Math.round(seconds / 60);
+    return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60 < 10 ? '0' : '') + (m % 60) + ' min' : m + ' min';
+  }
+  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+
+  // The night in figures (shift_report.py shift_figures, the text's first
+  // block): the cards, what the app paid beside them, the hours on shift as
+  // the GPS log has them, gross and net $/hr on every GPS mile, and where the
+  // time went. The report's own figures, drawn as they come; a description,
+  // and nothing here decides on it. An answer from a build before the block
+  // has no `night`, and the section stays hidden.
+  function drawNight(rep) {
+    var f = rep.night;
+    el.nightList.textContent = '';
+    el.night.hidden = !f;
+    if (!f) return;
+    var left = [[f.untrusted, 'not trusted at the Took'], [f.canceled, 'canceled on the phone'],
+                [f.noPay, 'with no pay read']].filter(function (p) { return p[0]; })
+      .map(function (p) { return p[0] + ' ' + p[1]; });
+    kv(el.nightList, 'gross (cards)', money(f.card) + ' over ' + plural(f.cardN, 'order')
+      + (left.length ? '; left out: ' + left.join(', ') : ''));
+    kv(el.nightList, 'paid (the app)', f.paidN || f.guessed
+      ? money(f.paid) + ' over ' + plural(f.paidN, 'matched trip')
+        + (f.tipsPending ? '; ' + f.tipsPending + ' tip' + (f.tipsPending === 1 ? '' : 's')
+           + ' still processing' : '')
+        + (f.guessed ? '; ' + f.guessed + ' read without the decimal point, left out' : '')
+      : 'no earnings screenshot matched');
+    if (!num(f.onSeconds)) {
+      kv(el.nightList, 'hours on shift', 'none: ' + (f.netWhy || 'no GPS log'));
+      return;
+    }
+    kv(el.nightList, 'hours on shift', hm(f.onSeconds) + ', rig on to off by the GPS log'
+      + (f.gapSeconds ? ', its gaps (' + mins(f.gapSeconds) + ') out' : ''));
+    kv(el.nightList, 'gross $/hr', num(f.grossPerHour)
+      ? money(f.grossPerHour) + (f.outside ? '; ' + plural(f.outside, 'order')
+        + ' outside rig on to off or with no Took: pay in, time not, so it reads high' : '')
+      : 'none: no card pay');
+    kv(el.nightList, 'GPS miles', fixed(f.miles, 1) + (num(f.freeShare)
+      ? ', ' + Math.round(100 * f.freeShare) + '% with no order held' : '')
+      + ' (gaps not counted)');
+    kv(el.nightList, 'net $/hr', num(f.netPerHour)
+      ? money(f.netPerHour) + ' after ' + money(f.costPerMile) + '/mi on every GPS mile'
+      : 'none: ' + (f.netWhy || '?'));
+    if (f.split) {
+      kv(el.nightList, 'time', hm(f.split.free) + ' with no order, ' + hm(f.split.stores)
+        + ' at stores, ' + hm(f.split.withOrder) + ' with an order otherwise');
+    }
   }
 
   function drawTotals(rep) {
@@ -307,6 +365,7 @@
         + clock(rep.start) + ' · as of ' + clock(a.at)
         + (rep.unreadable ? ' · ' + rep.unreadable + ' unreadable journal line'
            + (rep.unreadable === 1 ? '' : 's') + ' skipped' : '');
+      drawNight(rep);
       drawTotals(rep);
       drawOrders(rep);
       drawPinning(rep);
