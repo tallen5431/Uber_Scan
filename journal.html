@@ -1731,6 +1731,18 @@
         <p class="hint" id="trWeekNote"></p>
       </section>
 
+      <!-- Uber paid per hour online (the codebase review, Dec 2026): what
+           Uber's uploaded earnings screens say it paid, over the hours the
+           rig was online, by day and by block of the week. trends.js
+           paidOnline does every sum; drawPaid only words it. Shown once the
+           range holds an Uber trip read off an upload; off in lite with the
+           rest of this tab. -->
+      <details class="trfold" id="trPaid" hidden>
+        <summary><h4 id="trPaidHead">Uber paid per hour online</h4></summary>
+        <div id="trPaidBody"></div>
+        <p class="hint" id="trPaidNote"></p>
+      </details>
+
       <p class="outlier" id="trOvOutliers" hidden></p>
       <div class="tw" id="trOvOutList" hidden></div>
     </section>
@@ -8928,7 +8940,7 @@
        squares are coloured); the rest — how it is worked out — goes to the
        one "How this is measured" fold, under the chart's name. */
     var HOW_ORDER = ['trOvWhen', 'trOvWhere', 'trGridNote', 'trHourNote', 'trCalNote', 'trTimeNote', 'trThirdsNote',
-                     'trSameNote', 'trDailyNote', 'trGoodNote', 'trWeekNote', 'trScatterNote'];
+                     'trSameNote', 'trDailyNote', 'trGoodNote', 'trWeekNote', 'trPaidNote', 'trScatterNote'];
     var HOW = Object.create(null);
     function how(id, title, text) {
       HOW[id] = { title: title, text: text };
@@ -10001,6 +10013,7 @@
     function drawWeek(rows) {
       var keys = T.weekKeys(rows, got.runs);
       got.weekKeys = keys;
+      drawPaid();
       if (!keys.length) { $('trWeek').hidden = true; return; }
       $('trWeek').hidden = false;
       if (!st.week || keys.indexOf(st.week) < 0) st.week = keys[keys.length - 1];
@@ -10065,6 +10078,7 @@
           : row('net', 'Earned / hr online, net', '—', 'no offer in this range carries the rig\'s cost per mile, so '
             + 'nothing is taken off and no figure is chosen for you');
         html += paidRow(wr, row);
+        html += paidHourRow(wr, row);
         var sl = wr.slots;
         var none = sl.met + ' of ' + sl.of + ' weekday × block slot' + (sl.of === 1 ? '' : 's') + ' had ' + sl.floorHours
           + ' h online, and none differed clearly from this range\'s ' + (wr.ref === null ? '—' : wr.ref.toFixed(1)) + ' good/h';
@@ -10115,12 +10129,161 @@
       }
       return row('money', k, a.compared && a.median !== null ? esc(signedMoney(a.median) + ' median') : '—', esc(sub));
     }
+    /* --- Uber paid per hour online (the codebase review, Dec 2026) -----------
+       trends.js paidOnline does every sum, over the Money tab's earnings
+       (`money:held`) and this tab's runs; this only words it. It needs
+       earnings.js's startMs: the Money tab fetches earnings.js only for a
+       matched trip, so a range of unmatched uploads fetches it here, once.
+       EVERY run and row, never the left-out ones (got.allRuns, got.all): a
+       trip cannot be left out with its special day, so if that day's hours
+       went it would read as a trip outside every run. The range starts at
+       its first whole driver day (got.floor falls inside one), and a week
+       before the range began at the range's start, for the same reason. */
+    var paidLib = false;
+    function uberUploads() {
+      return !!(money && Array.isArray(money.entries) && money.entries.some(function (e) {
+        return e && (!e.app || e.app === 'uber');
+      }));
+    }
+    function paidFigures(from, to) {
+      if (!got || !uberUploads() || typeof T.paidOnline !== 'function') return null;
+      var E = window.Earnings;
+      if (!E || typeof E.startMs !== 'function') {
+        // The Money tab's own fetch, if it is under way, says money:held
+        // when it lands, and the week is drawn again.
+        if (!paidLib && !document.querySelector('script[src="earnings.js"]')) {
+          paidLib = true;
+          var sc = document.createElement('script');
+          sc.src = 'earnings.js';
+          sc.onload = function () { if (got && got.rows.length && showing()) drawWeek(got.rows); };
+          document.head.appendChild(sc);
+        }
+        return null;
+      }
+      var floor = got.floor > 0 ? got.floor : null;
+      return T.paidOnline(money.entries, got.allRuns, got.all, { startMs: E.startMs, to: to,
+        bandMin: [E.START_EARLY_FULL, E.START_LATE_FULL],
+        from: from === null ? floor : floor === null ? from : Math.max(from, floor) });
+    }
+    function perHr(v) { return v === null ? '—' : money2(v) + '/h'; }
+    function paidThin(h, n, fl) {
+      return 'thin: ' + h.toFixed(1) + ' h, ' + plural(n, 'trip') + ' (a rate needs ' + fl.hours + ' h online and '
+        + fl.trips + ' trips)';
+    }
+    function dayNames(list, max) {
+      return list.slice(0, max).map(dayWords).join(', ') + (list.length > max ? ' and ' + (list.length - max) + ' more' : '');
+    }
+    // What a figure is short of, in the Money tab's own words.
+    function paidShort(u) {
+      var b = [];
+      if (u.pending) b.push(plural(u.pending, 'tip') + ' still processing, not in Uber\'s amount yet (the figure is short by them)');
+      if (u.guessed) b.push(plural(u.guessed, 'amount') + ' read without the decimal point, left out');
+      if (u.noAmount) b.push(plural(u.noAmount, 'trip') + ' with no amount read, left out');
+      if (u.canceled) b.push(plural(u.canceled, 'canceled trip') + ' at what Uber paid for it');
+      return b;
+    }
+    function ddWords(dd) {
+      if (!dd.takes && !dd.unpaid) return '';
+      return 'DoorDash, a floor: at least ' + perHr(dd.rate) + ', the card pay of ' + plural(dd.takes, 'ticked take')
+        + ' (' + money2(dd.card) + ') over ' + dd.hours.toFixed(1) + ' h online' + (dd.unpaid ? ', ' + dd.unpaid
+        + ' more with the pay not trusted' : '') + '. No DoorDash earnings screen is read, so its tips and every order '
+        + 'not ticked are missing' + (dd.thin ? ' · thin' : '') + '.';
+    }
+    function paidHourRow(wr, row) {
+      var k = 'Uber paid / hr online';
+      if (!uberUploads()) return row('money', k, '—', 'no Uber earnings screenshot read in this range · upload them on the Money tab');
+      var p = paidFigures(wr.span[0], wr.span[1]);
+      if (!p) return row('money', k, '—', 'worked out once the earnings script has loaded');
+      var u = p.uber, c = p.coverage, o = p.outside;
+      var sub = c.daysUploaded + ' of ' + c.daysOnline + ' day' + (c.daysOnline === 1 ? '' : 's') + ' online with an upload'
+        + (c.partial ? ' (none for ' + esc(dayNames(c.noUpload, 3)) + ': unknown, left out, not $0)' : '');
+      if (u.hours > 0) {
+        sub = esc(money2(u.paid)) + ' over ' + u.hours.toFixed(1) + ' h online, ' + plural(u.trips, 'trip') + ' · ' + sub;
+        if (u.thin) sub += ' · ' + paidThin(u.hours, u.trips, p.floors);
+      }
+      var short = paidShort(u);
+      if (short.length) sub += ' · ' + esc(short.join('; '));
+      if (o.trips) sub += ' · ' + plural(o.trips, 'trip') + ' outside a recorded run, ' + esc(money2(o.paid)) + ', not in the rate';
+      var dd = ddWords(p.doordash);
+      if (dd) sub += ' · ' + esc(dd);
+      return row('paid', k, u.hours > 0 ? esc(perHr(u.rate)) : '—', sub);
+    }
+    function drawPaid() {
+      var box = $('trPaid');
+      var p = paidFigures(null, null);
+      // Hidden, its "How this is measured" entry goes with it: left, the
+      // fold explained a section a range with no upload no longer shows.
+      if (!p) { box.hidden = true; $('trPaidNote').textContent = ''; how('trPaidNote', '', ''); return; }
+      box.hidden = false;
+      var u = p.uber, c = p.coverage, o = p.outside, fl = p.floors, html = '';
+      function para(t) { html += '<p>' + t + '</p>'; }
+      para(u.hours > 0
+        ? '<b>' + esc(perHr(u.rate)) + '</b> · ' + esc(money2(u.paid)) + ' paid over ' + u.hours.toFixed(1) + ' h online, '
+          + plural(u.trips, 'trip') + ' started inside a run' + (u.thin ? ' · ' + paidThin(u.hours, u.trips, fl) : '')
+        : '<b>—</b> · no day in this range has both an upload and an hour online');
+      para('Uploads: ' + c.daysUploaded + ' of ' + c.daysOnline + ' day' + (c.daysOnline === 1 ? '' : 's') + ' online'
+        + (c.partial ? '. No upload for ' + esc(dayNames(c.noUpload, 6)) + ': unknown, not $0, so ' + (c.noUpload.length === 1
+          ? 'its' : 'their') + ' hours are left out of every rate here' : ', every one')
+        + (c.uploadedOffline ? '; ' + plural(c.uploadedOffline, 'uploaded day') + ' with no hour online' : '')
+        + '. Whether an upload holds all of a day\'s trips is checked against Uber\'s own day total on the Money tab.');
+      var short = paidShort(u);
+      if (short.length) para(esc(short.join('; ')) + '.');
+      if (u.tipped) {
+        para('Tips: ' + esc(money2(u.tips)) + ' of it' + (u.tipShare === null ? '' : ' (' + Math.round(u.tipShare * 100) + '%)')
+          + ', on ' + plural(u.tipped, 'trip') + ' with a settled tip line.');
+      }
+      para(o.trips || o.guessed || o.noAmount
+        ? 'Trips outside a recorded run: ' + plural(o.trips, 'trip') + ', ' + esc(money2(o.paid)) + ' paid, on '
+          + plural(c.outsideDays, 'day') + (o.guessed ? ' (and ' + plural(o.guessed, 'guessed amount') + ' left out)' : '')
+          + '. The rig was off, or a card was seen and not kept: they have no hours here and are in no rate.'
+        : 'Trips outside a recorded run: none.');
+      if (c.noStart) para(plural(c.noStart, 'trip') + ' with no time Uber printed, so not placed against a run.');
+      var dd = ddWords(p.doordash);
+      if (dd) para(esc(dd) + ' Hours online are shared: on an hour both apps were on, each figure is part of what that hour paid.');
+
+      // By day, newest first.
+      var DAYS_SHOWN = 31, dl = p.days.slice().reverse();
+      html += '<h4>By day</h4><div class="tw"><table><thead><tr><th>day</th><th>online</th><th>upload</th><th>trips</th>'
+        + '<th>Uber paid</th><th>$/h</th><th>outside a run</th><th>DoorDash ✓ card</th></tr></thead><tbody>'
+        + dl.slice(0, DAYS_SHOWN).map(function (d) {
+          var up = d.uploaded;
+          return '<tr><td>' + esc(dayWords(d.day)) + '</td><td>' + d.hours.toFixed(1) + ' h</td><td>' + (up ? 'yes' : 'no')
+            + '</td><td>' + (up ? d.inside.trips : '—') + '</td><td>' + (up ? esc(money2(d.inside.paid)) : 'unknown')
+            + '</td><td>' + (d.rate === null ? '—' : esc(perHr(d.rate)) + (d.thin ? ' <small>thin</small>' : ''))
+            + '</td><td>' + (d.outside.trips ? d.outside.trips + ' · ' + esc(money2(d.outside.paid)) : '—')
+            + '</td><td>' + (d.dd.takes ? esc(money2(d.dd.card)) + ' <small>(' + d.dd.takes + ')</small>' : '—') + '</td></tr>';
+        }).join('') + '</tbody></table></div>'
+        + (dl.length > DAYS_SHOWN ? '<p class="hint">The newest ' + DAYS_SHOWN + ' days of ' + dl.length + '.</p>' : '');
+
+      // By block of the week, over the uploaded days only.
+      html += '<h4>By block of the week <small>· uploaded days only</small></h4>';
+      html += p.blocks.length
+        ? '<div class="tw"><table><thead><tr><th>block</th><th>days</th><th>online</th><th>trips</th><th>Uber paid</th>'
+          + '<th>$/h</th><th>tips</th></tr></thead><tbody>' + p.blocks.map(function (b) {
+            return '<tr><td>' + esc(b.name) + '</td><td>' + b.days + '</td><td>' + b.hours.toFixed(1) + ' h</td><td>' + b.trips
+              + '</td><td>' + esc(money2(b.paid)) + '</td><td>' + (b.rate === null ? '—' : esc(perHr(b.rate))
+              + (b.thin ? ' <small>thin</small>' : '')) + '</td><td>' + (b.tipShare === null ? '—'
+              : Math.round(b.tipShare * 100) + '%') + '</td></tr>';
+          }).join('') + '</tbody></table></div>'
+        : '<p class="hint">No block yet: no uploaded day had an hour online.</p>';
+      $('trPaidBody').innerHTML = html;
+      note('trPaidNote', 'Uber paid per hour online', 'Uber only, off the earnings screenshots you uploaded, over the hours '
+        + 'the rig was reading cards. A trip counts against the hours only where it started inside a run of scanning, '
+        + 'on the rig\'s clock: by the card it was matched to, else by Uber\'s start, allowing the few minutes the rig '
+        + 'sees a card after the phone does and any clock difference the matcher measured; trips outside every '
+        + 'run are their own line. A day with no upload is unknown, not $0: its hours are in no rate. A trip is in the '
+        + 'block it started in. A rate under ' + fl.hours + ' h online or ' + fl.trips + ' trips is marked thin: it is those '
+        + 'few trips. Tips are the settled ones; a tip still processing is not in yet. Nothing here moves the verdict, '
+        + 'the line or the target: it is what was paid, not advice.');
+    }
+
     // A line pressed: the view that explains it, set to the figure it reads.
     function weekGo(where) {
       function to(id) { setTimeout(function () { var e = $(id); if (e) e.scrollIntoView({ block: 'start' }); }, 0); }
       function tab(v) { var b = document.querySelector('#tabs button[data-view="' + v + '"]'); if (b) b.click(); }
       if (where === 'runs') { tab('runs'); return; }
       if (where === 'money') { tab('money'); to('paidRange'); return; }
+      if (where === 'paid') { $('trPaid').open = true; to('trPaid'); return; }
       if (where === 'week') {
         document.dispatchEvent(new CustomEvent('trends:day', { detail: { from: st.week, to: T.addDays(st.week, 6),
                                                                         said: 'the week of ' + shortDay(st.week) } }));

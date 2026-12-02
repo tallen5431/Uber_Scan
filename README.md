@@ -805,6 +805,19 @@ So the Pi scanner keeps one line per offer it was confident about, in
   end-of-shift report's file too. Reading only, like the rest: nothing reaches
   the verdict, the target, the panel or any rule, and lite, which refuses
   `/api/earnings`, never shows it.
+
+  **Uber paid per hour online.** On the Trends tab, a line on the week card
+  and a fold under it: what Uber's uploaded screens say it paid, over the
+  hours the rig was reading cards, for the range, by day and by weekday ×
+  three-hour block. Only trips that started inside a run of scanning count,
+  placed on the rig's clock by the card each was matched to (Uber's start is
+  minutes before the rig saw it);
+  trips with the rig off are listed apart as *trips outside a recorded run*
+  and are in no rate. A day online with no upload is unknown, not $0: it is
+  named and its hours are left out of every rate. Hours and trips beside each
+  rate, "thin" under 2 h or 5 trips. Uber only; DoorDash's ticked card pay
+  sits beside it as a floor, since its earnings screen is not read. Reading
+  only, and off in lite with the rest of Trends.
 * **tick the ones you took.** The scanner cannot see the Accept button and never
   touches it, so it cannot know — but you can tell it, and once you do the page
   shows what you actually worked against what you were offered, per day and
