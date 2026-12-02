@@ -3237,6 +3237,47 @@ if _at is not None and _at + 1 < len(_locks):
        _locks[_at], False)
     eq('...which its own second read does', _locks[_at + 1], True)
 
+# ...and the partner frame of a paired read does not undo its twin. settle ran
+# _consider over both frames in turn, and an incomplete one reset the counter,
+# so a partner that lost its payout or its journey wiped the agreement the
+# good frame had just added. Asked of settle() and read_the_money directly, the
+# way the loop folds a batch and picks the frame it publishes, on invented
+# parses: before, [good, good], [good, no journey], [good, good] published
+# locked True, False, True, and a steady [good, no payout] never locked.
+def _lp(pay, minutes=23.0, miles=8.4):
+    return {'pay': pay, 'minutes': minutes, 'miles': miles,
+            'complete': pay is not None and minutes is not None}
+
+
+def _published_locks(batches):
+    sc = PL.Scanner(quad=None, roi=None)
+    got = []
+    for b in batches:
+        outs = sc.settle([{'parsed': dict(p), 'dropped': 0, 'recovered': 0,
+                           'rescued': 0} for p in b], None)
+        got.append(outs[SP.read_the_money(outs)]['locked'])
+    return got
+
+
+_LG, _LNJ, _LNP = _lp(16.05), _lp(16.05, None, None), _lp(None)
+eq('[lock] a steady good frame beside a partner with no payout locks on the '
+   'second read', _published_locks([[_LG, _LNP]] * 4), [False, True, True, True])
+eq('[lock] a partner that lost its journey does not unlock the read it is published '
+   'for', _published_locks([[_LG, _LG], [_LG, _LNJ], [_LG, _LG]]), [True, True, True])
+eq('[lock] a batch with nothing complete in it still resets: the card back after a '
+   'map needs two reads again',
+   _published_locks([[_LG, _LG], [_LNP, _LNP], [_LG, _LNP], [_LG, _LNP]]),
+   [True, False, False, True])
+eq('[lock] a replacement card still needs two agreeing complete frames',
+   _published_locks([[_LG, _LG], [_lp(9.25, 18.0, 5.2), _LNP],
+                     [_lp(9.25, 18.0, 5.2), _LNP]]), [True, False, True])
+# The partner carries the lock only over the locked payout: a glare misread of
+# $5.00 with no journey, published because it is the last frame with a payout,
+# is not confirmed by its twin's $16.05 — or the journal gate would write it.
+eq('[lock] a partner with another payout and no journey is not published as '
+   'confirmed', _published_locks([[_LG, _LG], [_LG, _lp(5.0, None, None)]]),
+   [True, False])
+
 # --- what the phone showed after a card landed ------------------------------
 #
 # The rig cannot see the Accept press and must never make it, so the only
