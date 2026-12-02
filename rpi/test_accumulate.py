@@ -1840,6 +1840,26 @@ for _i in range(50):
 _ms = (_time.perf_counter() - _t0) / 50 * 1e3
 ok_('...and an add after them still costs under 2 ms (%.2f ms)' % _ms, _ms < 2.0)
 
+# --- a distance read with its point lost under the speed line ----------------
+# parse() flags `50 min (45 mi) total` milesUncertain: 54 mph, so nothing above
+# MAX_MPH sees it, and Uber prints that distance to one decimal place. The
+# merge rebuilt milesUncertain from its own legs and dropped the flag, so three
+# frames of it went out a trusted 45 miles at $0.35, PASS, where each frame
+# alone was CLOSE CALL. Invented card.
+_pl = OfferAccumulator()
+for _i in range(3):
+    _plr = _pl.add(P.parse('$11.20 Includes expected tip 50 min (45 mi) total'),
+                   now=7000.0 + _i)
+eq('a distance read with no point at 10 mi or more stays uncertain across frames',
+   _plr['milesUncertain'], True)
+eq('...and is not charged, so the verdict is capped, not PASS',
+   P.rate(_plr, {'target': 12, 'band': 15, 'costPerMile': 0.35})['state'], 'warn')
+eq('...the distance kept as read', _plr['miles'], 45.0)
+_plr = _pl.add(P.parse('$11.20 Includes expected tip 50 min (45.0 mi) total'),
+               now=7004.0)
+eq('...until a frame reads the same figure with its point',
+   _plr['milesUncertain'], False)
+
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d accumulator checks passed' % ok)
 sys.exit(1 if bad else 0)

@@ -194,8 +194,15 @@ PAY_SPLIT = re.compile(
 # ($12 to $12.68 and $12.78, $11 to $11.35, $10 to $10.77, $6 to $6.15, $5 to
 # $5.50, $4 to $4.20), and every one of those offers was journalled at the
 # whole dollar: the cut reading won its window each time.
+#
+# ...nor a count: "$7 12 items (12 units)" is a whole-dollar card whose label
+# did not read, followed by its item line, and it was journalled at $7.12, a
+# figure the card never printed, while the next frame that read the label
+# keyed the same card at $7 (invented, both ports). Items, stops, units and
+# orders are what a card counts right after the money; none is cents.
 PAY_CENTS_SPLIT = re.compile(
-    r'\$\s*(' + DC + r'{1,3})[.,]?\s+(\d)\s?(\d)(?![.,])(?!\s?\d)(?!\s*m(?:i|[il1|]n))',
+    r'\$\s*(' + DC + r'{1,3})[.,]?\s+(\d)\s?(\d)(?![.,])(?!\s?\d)(?!\s*m(?:i|[il1|]n))'
+    r'(?!\s*(?:items?|stops?|units?|orders?)\b)',
     re.IGNORECASE | ASCII)
 
 # ...and the cents the card printed and the reader did not: a decimal point
@@ -1352,6 +1359,17 @@ def find_pay(text, where=None, printed=None, figures=None, labelled=None,
     for m in PAY_SPLIT.finditer(text):
         if in_chip(m):
             continue
+        # ...nor a join whose first half is a chip's own figure. in_chip asks
+        # for the WHOLE match inside a chip, and a join runs past the chip
+        # into the headline: "Peak Pay +$1 12.50 Guaranteed" matched PAY_PART
+        # on "Peak Pay +$1", and the split took that $1 and the $12.50 after
+        # it for $112.50, green at $110/hr over an hour (invented, both
+        # ports). A figure that is part of the pay is never half of the pay.
+        # A lone `$1` with no chip around it ("$1 11.47 Guaranteed") is still
+        # joined: a headline genuinely cut there reads the same, and refusing
+        # every join over $100 would undercount that card instead.
+        if any(start <= m.start(1) < end for start, end in chips):
+            continue
         # Both halves, because joining two guessed halves is the same two
         # guesses stacked with an extra step in between.
         if not (HAS_DIGIT.search(m.group(1)) and HAS_DIGIT.search(m.group(2))):
@@ -1591,6 +1609,24 @@ def find_legs(text):
                 and text[:m.start(4)].rstrip().endswith('(')
                 and re.match(r'[0Oo]\d', side) and not had_decimal):
             miles = None
+        # ...and the same lost point UNDER the speed line, where nothing above
+        # can see it. recover_decimal and check_distance act only past MAX_MPH,
+        # so a ten-times distance at a believable speed stayed a trusted one:
+        # `50 min (45 mi) total` for a 4.5 mile job is 54 mph, charged 45 miles
+        # at $0.35, -$5.46/hr and PASS where the card is $11.55/hr. The card's
+        # own printing is the signal. Uber prints the distance after its time
+        # to one decimal place, `(8.0 mi)`, so one of 10 or more with no point
+        # is suspect. Over the corpus's strings 432 such distances carry a
+        # point and 30 do not, 23 of those 10 mi or more, and nearly all are
+        # visibly lost points that only the speed line was catching:
+        # `(69 mi)` on 25 min, `(76 mi)` on 23. Flagged, not corrected: the
+        # distance stays what was read and the reading's milesUncertain says
+        # so, which charges no mileage and caps the verdict at CLOSE CALL
+        # (rate()'s uncosted rule) until a frame of the card reads the point.
+        # Not DoorDash's `8.3 mi + 36 min`, whose distance comes before its
+        # time and is left as it was.
+        point_lost = bool(miles is not None and miles >= 10 and not had_decimal
+                          and not leg_corrected and m.group(4) is not None)
 
         tail = text[m.end():m.end() + 14].lower()
         legs.append({
@@ -1631,6 +1667,9 @@ def find_legs(text):
             # mi)`, the Uber layout — rather than before it, `8.3 mi + 36 min`,
             # DoorDash's one-line summary of a whole job. See half_a_ride.
             'milesAfter': m.group(4) is not None,
+            # A distance after its time, 10 mi or more, with no point read.
+            # See point_lost above and distance_point_lost.
+            'pointLost': point_lost,
             # Where this leg sat in the text, so the address printed after it
             # can be found without searching the whole card again.
             'start': start, 'end': m.end(),
@@ -2162,6 +2201,16 @@ def leg_travels(leg):
     """
     return (leg.get('miles') is not None or bool(leg.get('labelled'))
             or bool(leg.get('lostMiles')))
+
+
+def distance_point_lost(legs):
+    """True when a leg priced into the journey carries a distance of 10 mi or
+    more printed after its time with no decimal point read (find_legs'
+    `pointLost`): a distance the reading must not charge until a frame reads
+    the point. Asked of one frame's legs by parse() and of the merged legs by
+    accumulate.py, so one frame and a window agree about the same card."""
+    return any(l.get('pointLost') and l.get('miles') is not None
+               for l in legs or ())
 
 
 def legs_short_a_distance(legs, miles=None):
@@ -6520,6 +6569,29 @@ def card_span(where, legs=()):
     The legs keep one_card's narrower rule. Legs exist only on the Uber layout,
     which prints them after the money, so "after this payout and before the
     next" is the honest bound for them and two corpus cases pin it.
+
+    ...AND THE NEIGHBOUR-TO-NEIGHBOUR GAP WAS NOT RIGHT FOR BOTH. On the
+    payout-first layout, when find_pay chose the LOWER card (the larger
+    payout), the gap ran from the upper card's payout, so every field the
+    upper card prints after its money sat inside this card's span. An Uber
+    Eats card over a better-paid ride card, the window cutting the ride after
+    its first time (invented, shaped like row 410):
+
+        $6.53  Includes expected tip  36 min (7.9 mi) total  ...
+        $24.05 * 4.91  Verified  14 min                     <- frame ends
+
+    one_card trimmed the legs to `14 min`, and the lone distance then took
+    the Eats card's `(7.9 mi)`: $24.05 over 14 min and 7.9 mi, whole, green,
+    $92.91/hr, spoken and journalled. The Eats card's `6 items` leaked the
+    same way into a fully read ride under it (nine minutes of shopping). So
+    where the chosen headline has legs of its own after it — one_card kept
+    some, which is the payout-first layout — the card starts just after the
+    other card's last leg above its payout. Not AT the payout, as the first
+    version of this did: the card's own `+ ` (an add-on) and `Boost +$3.00`
+    are printed over its headline, and starting at the money blanked both on
+    every two-payout frame. The gap stays for a card with no legs after it,
+    the payout-last delivery card it was written for, and for one with no
+    other card's leg above it.
     """
     if len(where) < 2:
         # ...and the one-payout crop, where the card above has no payout in
@@ -6539,10 +6611,36 @@ def card_span(where, legs=()):
     top = max(where, key=lambda pair: pair[0])[1]
     before = [at for at in starts if at < top]
     after = [at for at in starts if at > top]
-    return (max(before) if before else 0, min(after) if after else None)
+    edge = min(after) if after else None
+    lo = max(before) if before else 0
+    # The legs one_card keeps, asked the same way: after this payout and
+    # before the next. Any at all and this is the money-first layout, and the
+    # card starts just after the last leg that ends before its payout: the
+    # other card's journey, with its `6 items` above it. NOT at the payout
+    # itself. That blanked this card's own words printed over its headline,
+    # the `+ ` that makes it an add-on and Uber's `Boost +$3.00` chip, on
+    # every frame with two payouts, the upper card chosen too, where nothing
+    # of another card sits before it: `+ $9.50 … $4.20` read addon False and
+    # `Boost +$3.00 $14.48 … $6.53` boost None in both ports. A payout with
+    # no leg before it keeps the gap, which on the upper card is 0.
+    #
+    # The leg has to be another card's, as a_card_above asks it: one after
+    # the previous payout (that card printed its money first), or a total
+    # (a whole journey above a payout belongs to something printed earlier).
+    # A bare `12 min` over an upper payout with nothing before it is no such
+    # leg: on `… 4 items 0.6 mi 12 min $14.00 … 12 items 9.4 mi 25 min $8.00`
+    # starting after it gave the $14.00 the lower card's 9.4 mi and 12 items,
+    # where the gap reads its own 0.6 and 4.
+    if any(l['start'] > top and (edge is None or l['start'] < edge)
+           for l in legs):
+        lo = max([lo] + [l['end'] for l in legs
+                         if l['end'] <= top
+                         and ((before and l['start'] > max(before))
+                              or l['isTotal'])])
+    return (lo, edge)
 
 
-def half_a_ride(used, where, legs):
+def half_a_ride(used, where, legs, miles=None):
     """True when this card shares the frame with another and its journey is one
     bare leg — the first leg of a ride, whose second is off the bottom edge.
 
@@ -6585,10 +6683,24 @@ def half_a_ride(used, where, legs):
         apart is a question for the whole reader.
 
     On the week this fires on 4 frames, rows 410 and 450, and on no other.
+
+    ...and the same ride cut one token sooner: `14 min` with its bracket
+    below the edge, or `22 min (` with the distance unread. Such a leg has
+    no milesAfter, so it was not asked, and with the upper card's distance
+    lent to it (see card_span) it went out whole and green. A bare leg —
+    not a total, not labelled — with no distance anywhere on the card
+    (`miles`, the reading's, None) on a listed frame is the same half a
+    ride. A distance the card printed elsewhere (DoorDash's lone `2.4 mi`
+    beside a `20 min` whose lead was lost) leaves it alone: that card
+    printed its whole job.
     """
     listed = len(where) >= 2 or bool(where and a_card_above(legs, where[0][1]))
-    return (listed and len(used) == 1 and not used[0]['isTotal']
-            and used[0]['milesAfter'])
+    if not (listed and len(used) == 1 and not used[0]['isTotal']):
+        return False
+    if used[0]['milesAfter']:
+        return True
+    return (miles is None and used[0]['miles'] is None
+            and not used[0].get('labelled'))
 
 
 def only_card(text, span):
@@ -6708,7 +6820,18 @@ def parse(raw_text):
     travelled = [l for l in used
                  if l['miles'] is not None or l.get('labelled')]
     if miles is None and not travelled:
-        lone = LONE_MILES.search(mine)
+        # ...and never a distance inside a leg one_card cut off: that is the
+        # other card's journey, whatever span `mine` was given. card_span
+        # now starts a money-first card just after the other card's leg,
+        # which keeps the upper card's `(7.9 mi)` out of reach on row 410's
+        # shape; this holds the same line where a span still reaches a
+        # neighbour's leg. A leg this
+        # card kept is not asked: "l.S mi + 25 min" is one leg whose lead
+        # did not read, and its distance is exactly what this branch is for.
+        cut = [l for l in found_legs if l not in legs]
+        lone = next((one for one in LONE_MILES.finditer(mine)
+                     if not any(l['start'] <= one.start(1) < l['end']
+                                for l in cut)), None)
         # "4, Smi ~ fast charger" is on a real card, and S reads as 5. A lone
         # distance is already the least anchored number the parser takes; one
         # spelled entirely in stand-ins is not anchored at all.
@@ -6775,6 +6898,9 @@ def parse(raw_text):
     # so nothing else moves.
     short_a_leg = legs_short_a_distance(used, miles)
     uncertain = uncertain or short_a_leg
+    # ...and a distance whose point was lost under the speed line. See
+    # find_legs' point_lost: the miles stay as read, uncharged.
+    uncertain = uncertain or distance_point_lost(used)
 
     _whose = []
     # The reader's own line breaks go with it, as offsets into `text` — which
@@ -6930,7 +7056,10 @@ def parse(raw_text):
         'legDetail': [{'minutes': l['minutes'], 'miles': l['miles'],
                        'isTotal': l['isTotal'], 'labelled': l['labelled'],
                        'isApproach': l['isApproach'],
-                       'lostMiles': l['lostMiles']}
+                       'lostMiles': l['lostMiles'],
+                       # ...so the window can ask distance_point_lost of
+                       # its merged legs too. See accumulate.py.
+                       'pointLost': l['pointLost']}
                       for l in used],
         # How much of the sum above is the drive to the pickup rather than the
         # job. Null whenever the card did not split it, which is most delivery
@@ -6983,7 +7112,7 @@ def parse(raw_text):
         # ...and a card cut off by the bottom edge after its first leg is short
         # a timed leg too, one whose distance nobody read. See half_a_ride.
         'shortATime': (distance_without_a_time(mine, found_legs)
-                       or half_a_ride(used, _where, found_legs)),
+                       or half_a_ride(used, _where, found_legs, miles)),
         # ...and how far that leg was, which is what decides whether this is a
         # reading to hedge or one to refuse outright. See untimed_miles.
         'untimedMiles': untimed_miles(mine, found_legs),

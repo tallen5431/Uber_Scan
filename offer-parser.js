@@ -249,10 +249,11 @@
      and nothing after them that makes them a number of their own: no decimal
      point, no third digit even a space away ("$1 1 1 5" is $11.15 cut three
      times), and no unit ("$12 68 min" is a payout beside a duration). The
-     Python twin, PAY_CENTS_SPLIT, has the measurements. */
+     Python twin, PAY_CENTS_SPLIT, has the measurements. Nor a count: "$7 12
+     items" is a whole-dollar card over its item line, not $7.12. */
   var PAY_CENTS_SPLIT = new RegExp(
     '\\$\\s*(' + DC + '{1,3})[.,]?\\s+(\\d)\\s?(\\d)(?![.,])(?!\\s?\\d)'
-    + '(?!\\s*m(?:i|[il1|]n))', 'gi');
+    + '(?!\\s*m(?:i|[il1|]n))(?!\\s*(?:items?|stops?|units?|orders?)\\b)', 'gi');
 
   /* ...and the cents the card printed and the reader did not: a decimal point
      with nothing after it ("$4. io 1" for $4.21), or a mark where the point
@@ -404,6 +405,15 @@
         if (chips[c].index <= all[i].index
             && all[i].index + all[i].match.length
                <= chips[c].index + chips[c].match.length) {
+          inChip = true;
+          break;
+        }
+        // ...nor a join whose first half is a chip's own figure: "Peak Pay
+        // +$1 12.50 Guaranteed" joined the chip's $1 to the headline for
+        // $112.50. A lone `$1` with no chip ("$1 11.47") is still joined.
+        // See the Python twin.
+        if (all[i].split && chips[c].index <= all[i].first
+            && all[i].first < chips[c].index + chips[c].match.length) {
           inChip = true;
           break;
         }
@@ -625,7 +635,17 @@
    * exactly one payout and whichever side its own fields sit on.
    *
    * The legs keep oneCard's narrower rule: they exist only on the Uber layout,
-   * which prints them after the money, and two corpus cases pin it. */
+   * which prints them after the money, and two corpus cases pin it.
+   *
+   * ...and the gap was NOT right for both. On the money-first layout, with the
+   * LOWER card chosen, it ran from the upper card's payout, so the upper card's
+   * fields after its money were this card's: `$6.53 … 36 min (7.9 mi) total …
+   * $24.05 * 4.91 Verified 14 min` (frame ends) took the Eats card's 7.9 mi for
+   * the ride, whole and green at $92.91/hr, and its `6 items` leaked into a
+   * fully read ride the same way. Where oneCard keeps legs after the chosen
+   * payout, the card starts just after the other card's last leg above it (not
+   * AT the payout, which blanked this card's own `+ ` and Boost chip); the gap
+   * stays for a card with no legs after it. See card_span's twin. */
   function cardSpan(where, legs) {
     if (!where || !where.length) return null;
     if (where.length < 2) {
@@ -646,6 +666,27 @@
       if (where[i].at < top.at && where[i].at > lo) lo = where[i].at;
       if (where[i].at > top.at && (hi === null || where[i].at < hi)) hi = where[i].at;
     }
+    // The legs oneCard keeps, asked the same way: any at all and this is the
+    // money-first layout, and the card starts just after the last leg ending
+    // before its payout (the other card's journey). Not at the payout: that
+    // blanked this card's own `+ ` and `Boost +$3.00` printed over its
+    // headline, upper card chosen or lower. The leg has to be another card's
+    // as aCardAbove asks it: after the previous payout, or a total. A bare
+    // `12 min` over an upper payout is the payout-last card's own, and
+    // starting after it read the lower card's 9.4 mi. See card_span's twin.
+    var prev = null;
+    for (i = 0; i < where.length; i++) {
+      if (where[i].at < top.at && (prev === null || where[i].at > prev)) prev = where[i].at;
+    }
+    var kept = (legs || []).some(function (l) {
+      return l.start > top.at && (hi === null || l.start < hi);
+    });
+    if (kept) {
+      for (i = 0; i < legs.length; i++) {
+        var other = (prev !== null && legs[i].start > prev) || legs[i].isTotal;
+        if (other && legs[i].end <= top.at && legs[i].end > lo) lo = legs[i].end;
+      }
+    }
     return { lo: lo, hi: hi };
   }
 
@@ -662,11 +703,19 @@
    * missing piece of unknown size already gets. Not asked of a total, of a
    * distance printed before its time (DoorDash's `8.3 mi + 36 min`), or of a
    * frame holding one card. Fires on 4 frames of the week, rows 410 and 450.
-   * See half_a_ride's twin. */
-  function halfARide(used, where, legs) {
+   *
+   * ...and the same ride cut one token sooner, `14 min` or `22 min (`, which
+   * has no milesAfter: a bare leg (not a total, not labelled) with no distance
+   * anywhere on the card (`miles`, the reading's, null) on a listed frame is
+   * the same half a ride. A distance printed elsewhere on the card (DoorDash's
+   * lone `2.4 mi` beside a `20 min`) leaves it alone. See half_a_ride's twin. */
+  function halfARide(used, where, legs, miles) {
     var listed = where.length >= 2
       || (where.length === 1 && aCardAbove(legs, where[0].at));
-    return listed && used.length === 1 && !used[0].isTotal && used[0].milesAfter;
+    if (!(listed && used.length === 1 && !used[0].isTotal)) return false;
+    if (used[0].milesAfter) return true;
+    return (miles === null || miles === undefined) && used[0].miles === null
+      && !used[0].labelled;
   }
 
   /* `text` with everything outside the chosen card blanked out.
@@ -747,8 +796,11 @@
       // Both halves kept beside the joined value: the real-digit rule has to
       // see them separately, or "$1 O.SO" passes on the strength of the 1 and
       // joins a confirmed digit to a guessed one.
+      // `first` is where the first half starts: m[0] opens with the `$` and
+      // spaces, and the half starts with a digit or its stand-in.
       out.push({ value: m[1].trim() + m[2].trim(), index: m.index, match: m[0],
-                 halves: [m[1].trim(), m[2].trim()], split: true });
+                 halves: [m[1].trim(), m[2].trim()], split: true,
+                 first: m.index + m[0].indexOf(m[1]) });
       if (m.index === re.lastIndex) re.lastIndex++;
     }
     return out;
@@ -3620,6 +3672,16 @@
           && /^[0Oo]\d/.test(side) && !hadDecimal) {
         miles = null;
       }
+      // ...and the same lost point UNDER the speed line, where recoverDecimal
+      // and checkDistance cannot see it: `50 min (45 mi) total` for a 4.5 mile
+      // job is 54 mph, charged 45 miles, -$5.46/hr PASS where the card is
+      // $11.55/hr. Uber prints the distance after its time to one decimal
+      // place, so one of 10 or more with no point is suspect. Flagged, not
+      // corrected: the reading's milesUncertain charges no mileage and caps
+      // the verdict at CLOSE CALL until a frame reads the point. Not DoorDash's
+      // `8.3 mi + 36 min`. See point_lost in the Python port.
+      var pointLost = miles !== null && miles >= 10 && !hadDecimal && !fixed.corrected
+        && m[4] !== undefined && m[4] !== null;
 
       // Uber labels a combined figure "total"; a card that has one is not also
       // listing its legs, so mixing the two would double count the trip.
@@ -3654,6 +3716,9 @@
         // the Uber layout — rather than before it, `8.3 mi + 36 min`,
         // DoorDash's one-line summary of a whole job. See halfARide.
         milesAfter: m[4] !== undefined && m[4] !== null,
+        // A distance after its time, 10 mi or more, with no point read. See
+        // pointLost above and distancePointLost.
+        pointLost: pointLost,
         // Where this leg sat in the text, so the address printed after it can
         // be found without searching the whole card again.
         start: start, end: m.index + m[0].length
@@ -4094,6 +4159,16 @@
      has no distance at all - which is also the default, so a caller that
      forgets to say lands on doubt rather than on a number nobody checked. */
 
+  /* True when a leg priced into the journey carries a distance of 10 mi or
+     more printed after its time with no decimal point read (findLegs'
+     `pointLost`). Asked of one frame's legs by parse() and, in the Python
+     port, of a window's merged legs. See distance_point_lost. */
+  function distancePointLost(legs) {
+    return (legs || []).some(function (l) {
+      return !!(l && l.pointLost && l.miles !== null && l.miles !== undefined);
+    });
+  }
+
   function legsShortADistance(legs, miles) {
     var list = [], i;
     for (i = 0; i < (legs || []).length; i++) if (legs[i]) list.push(legs[i]);
@@ -4246,7 +4321,22 @@
       if (used[t].miles !== null || used[t].labelled) travelled.push(used[t]);
     }
     if (miles === null && !travelled.length) {
-      var lone = mine.match(LONE_MILES);
+      // ...and never a distance inside a leg oneCard cut off: that is the
+      // other card's journey, whatever span `mine` was given. A leg this card
+      // kept is not asked ("l.S mi + 25 min" is one leg whose lead did not
+      // read). See the Python twin.
+      var cut = foundLegs.filter(function (l) { return legs.indexOf(l) < 0; });
+      var lone = null, loneAll = new RegExp(LONE_MILES.source, 'gi'), lm;
+      while ((lm = loneAll.exec(mine)) !== null) {
+        // LONE_MILES spends one character in front of the figure where the
+        // Python twin looks behind, so the figure starts one in, except at
+        // the very start of the text.
+        var at1 = lm.index + (lm.index > 0 || lm[0].indexOf(lm[1]) !== 0 ? 1 : 0);
+        if (!cut.some(function (l) { return l.start <= at1 && at1 < l.end; })) {
+          lone = lm;
+          break;
+        }
+      }
       // "4, Smi ~ fast charger" is on a real card, and S reads as 5. A lone
       // distance is already the least anchored number the parser takes; one
       // spelled entirely in stand-ins is not anchored at all.
@@ -4295,6 +4385,9 @@
        delivery" card is No a few lines before the lone branch makes it Yes.
        The multi-leg branch does not look at miles at all. */
     dist.uncertain = dist.uncertain || legsShortADistance(used, miles);
+    // ...and a distance whose point was lost under the speed line. See
+    // pointLost in findLegs: the miles stay as read, uncharged.
+    dist.uncertain = dist.uncertain || distancePointLost(used);
 
     var whose = [];
     // The reader's own line breaks go with it, as offsets into `text` - which
@@ -4422,7 +4515,7 @@
         // survive the trip is a rule that quietly stops working.
         return { minutes: l.minutes, miles: l.miles, isTotal: l.isTotal,
                  labelled: l.labelled, isApproach: l.isApproach,
-                 lostMiles: l.lostMiles };
+                 lostMiles: l.lostMiles, pointLost: l.pointLost };
       }),
       // How much of the sum above is the drive to the pickup rather than the
       // job. Null whenever the card did not split it, which is most delivery
@@ -4462,7 +4555,7 @@
       // ...and a card cut off by the bottom edge after its first leg is short
       // a timed leg too, one whose distance nobody read. See halfARide.
       shortATime: distanceWithoutATime(mine, foundLegs)
-        || halfARide(used, payWhere, foundLegs),
+        || halfARide(used, payWhere, foundLegs, miles),
       // ...and how far that leg was, which is what decides whether this is a
       // reading to hedge or one to refuse outright. See untimedMiles.
       untimedMiles: untimedMiles(mine, foundLegs),

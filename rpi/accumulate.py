@@ -94,7 +94,8 @@ class OfferAccumulator:
         self.last_add = 0.0
         self.legs = []          # [{'minutes': [...], 'miles': [...], 'isTotal': bool,
                                 #   'labelled': bool, 'isApproach': bool,
-                                #   'lostSeen': n, 'seen': n}]
+                                #   'lostSeen': n, 'seen': n,
+                                #   'noPoint': {miles}, 'pointed': {miles}}]
         # Every vote below is a TALLY, {value: frames that read it}, not a list
         # of what each frame read. A list grew by one a frame for as long as a
         # card sat there, and the slot lookups and votes walked all of it on
@@ -391,7 +392,8 @@ class OfferAccumulator:
             return found
         self.legs.append({'minutes': {}, 'miles': {}, 'isTotal': False,
                           'labelled': False, 'isApproach': False,
-                          'lostSeen': 0, 'seen': 0})
+                          'lostSeen': 0, 'seen': 0,
+                          'noPoint': set(), 'pointed': set()})
         return len(self.legs) - 1
 
     def _is_a_different_card(self, parsed, detail, now):
@@ -674,6 +676,12 @@ class OfferAccumulator:
             _tally(slot['minutes'], leg['minutes'])
             if leg.get('miles') is not None:
                 _tally(slot['miles'], leg['miles'])
+                # Which distances some frame read with no point at 10 mi or
+                # more (OP's pointLost), and which some frame read otherwise.
+                # Asked of the winning distance below: suspect until a frame
+                # of the card reads that figure with its point.
+                (slot['noPoint'] if leg.get('pointLost')
+                 else slot['pointed']).add(leg['miles'])
             # One frame calling it a total is enough; the word is rarely
             # hallucinated and missing it is the common failure.
             slot['isTotal'] = slot['isTotal'] or bool(leg.get('isTotal'))
@@ -909,7 +917,12 @@ class OfferAccumulator:
                         'isApproach': slot['isApproach'],
                         # A strict majority of the frames that saw this slot.
                         # See where lostSeen is counted.
-                        'lostMiles': slot['lostSeen'] * 2 > slot['seen']}
+                        'lostMiles': slot['lostSeen'] * 2 > slot['seen'],
+                        # The winning distance read only without its point.
+                        # See where noPoint is gathered.
+                        'pointLost': bool(slot['miles']) and (
+                            _consensus(slot['miles']) in slot['noPoint']
+                            and _consensus(slot['miles']) not in slot['pointed'])}
                        for slot in used]
 
         # One definition of the rule, in the parser, asked about the merge's own
@@ -998,7 +1011,13 @@ class OfferAccumulator:
         _, _, uncertain = OP.check_distance(merged['minutes'], merged['miles'],
                                             had_decimal=True)
         short_a_leg = OP.legs_short_a_distance(merged_legs, merged['miles'])
-        merged['milesUncertain'] = uncertain or short_a_leg or lone_uncertain
+        # ...and a distance read with its point lost under the speed line,
+        # which parse() flags per frame and this projection would otherwise
+        # drop: three frames of `50 min (45 mi) total` merged to a trusted 45
+        # miles, PASS, where every one of them alone was CLOSE CALL.
+        point_lost = OP.distance_point_lost(merged_legs)
+        merged['milesUncertain'] = (uncertain or short_a_leg or lone_uncertain
+                                    or point_lost)
         # Correcting is only ever advisory — it colours a note, it does not move
         # money — so it is remembered across the window rather than taken from
         # whichever frame happened to be last. If any frame needed a decimal put

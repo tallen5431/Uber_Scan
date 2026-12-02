@@ -157,10 +157,21 @@
   },
   {
    "name": "53 mph is fast but real, so untouched",
+   "_why": "Not corrected: 53 mph is under MAX_MPH. Uncertain since the point-lost rule: Uber prints this distance to one decimal place, so `(40 mi)` with no point at 10 mi or more is a point the reader may have lost, and is not charged until a frame reads it. The sibling below prints its point and is trusted.",
    "text": "$60.00 45 min (40 mi) trip",
    "expect": {
     "miles": 40,
-    "milesCorrected": false
+    "milesCorrected": false,
+    "milesUncertain": true
+   }
+  },
+  {
+   "name": "...and 53 mph printed with its point is trusted",
+   "text": "$60.00 45 min (40.0 mi) trip",
+   "expect": {
+    "miles": 40,
+    "milesCorrected": false,
+    "milesUncertain": false
    }
   },
   {
@@ -2946,6 +2957,174 @@
    "expect": {
     "product": null
    }
+  },
+  {
+   "name": "a ride under an Eats card, cut after its first time, does not borrow the Eats card's distance",
+   "_why": "Invented, shaped like row 410 one token shorter: the window ends at the ride's `14 min`, its bracket below the edge. card_span ran the $24.05 card from the $6.53 card's payout, so the lone distance took the Eats card's `(7.9 mi)`: 14 min over 7.9 mi, whole, a green $92.91/hr, spoken and journalled. The ride card starts just after the Eats card's leg now; its one bare leg, with no distance anywhere on the card, is half a ride (half_a_ride) and the rig keeps looking.",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n14 min",
+   "expect": {
+    "pay": 24.05,
+    "minutes": 14,
+    "miles": null,
+    "shortATime": true
+   }
+  },
+  {
+   "name": "...and the same ride with its bracket opened and the distance unread",
+   "_why": "Invented: `22 min (` at the bottom edge. Before, 22 min over the Eats card's 7.9 mi, whole and green at $59.13/hr. The leg lost its miles and the card printed no distance of its own, so it is half a ride.",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n22 min (",
+   "expect": {
+    "pay": 24.05,
+    "minutes": 22,
+    "miles": null,
+    "shortATime": true
+   }
+  },
+  {
+   "name": "an Eats card's item count above a fully read ride is not the ride's",
+   "_why": "Invented. The upper card's `6 items` sat inside the $24.05 card's span, which ran from the $6.53: items 6, nine minutes of shopping at 90 s an item, $27.23/hr for a ride worth $34.03/hr. The ride card's span starts just after the Eats card's leg, and an Eats card prints its count above its leg.",
+   "text": "$6.53\nIncludes expected tip\n6 items (6 units)\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n14 min (3.7 mi)\nBirch Rd & Elm St, Harrowen\n22 min (8.4 mi) trip",
+   "expect": {
+    "pay": 24.05,
+    "minutes": 36,
+    "miles": 12.1,
+    "items": null
+   }
+  },
+  {
+   "name": "a distance inside the other card's leg is never this card's lone distance",
+   "_why": "Invented: the frame ends at the $24.05 payout, so the ride card has no legs in shot and its span still runs from the $6.53 (the gap a payout-last card needs). The lone distance took the Eats card's `(7.9 mi)`, a bracket inside a leg one_card had cut. It is that card's journey, and this one has no distance.",
+   "text": "$6.53 Includes expected tip 36 min (7.9 mi) total Wren Kitchen (12 Kestrel Rd) Oak Ave & Birch Ct, Harrowen $24.05 * 4.91 Verified",
+   "expect": {
+    "pay": 24.05,
+    "minutes": null,
+    "miles": null
+   }
+  },
+  {
+   "name": "an add-on above another card keeps the plus printed before its own payout",
+   "_why": "Invented. Two payouts in shot and the add-on is the upper, larger one. card_span had started the card AT the chosen payout wherever it kept legs, and the `+ ` three characters before it was blanked: addon false, so a Took on it would replace the order in the car instead of joining its trip. Nothing of another card sits before the first payout, so the span starts at 0 as it did.",
+   "text": "+ $9.50\nGuaranteed (incl. tip)\n8 min (1.3 mi) total\nWren Kitchen\n$4.20\nGuaranteed (incl. tip)\n6 min (0.9 mi) total",
+   "expect": {
+    "pay": 9.5,
+    "minutes": 8,
+    "miles": 1.3,
+    "addon": true
+   }
+  },
+  {
+   "name": "...and an add-on below another card keeps it too",
+   "_why": "Invented. The add-on is the lower card: its span starts just after the upper card's leg, which leaves the upper card's journey out and the `+ ` over this payout in.",
+   "text": "$4.20\nGuaranteed (incl. tip)\n6 min (0.9 mi) total\nWren Kitchen\n+ $9.50\nGuaranteed (incl. tip)\n8 min (1.3 mi) total",
+   "expect": {
+    "pay": 9.5,
+    "minutes": 8,
+    "miles": 1.3,
+    "addon": true
+   }
+  },
+  {
+   "name": "a Boost chip printed over the upper card's headline is still that card's boost",
+   "_why": "Invented. Uber prints `Boost +$3.00` above the headline. With the card started AT its payout the chip was outside it and boost read null; boost is journalled and counted by trends.js.",
+   "text": "Boost +$3.00\n$14.48\nIncludes expected tip\n31 min (9.0 mi) total\nWren Kitchen\n$6.53\nIncludes expected tip\n18 min (2.9 mi) total",
+   "expect": {
+    "pay": 14.48,
+    "minutes": 31,
+    "miles": 9,
+    "boost": 3
+   }
+  },
+  {
+   "name": "...and over the lower card's headline, after the upper card's leg",
+   "_why": "Invented. The chip sits between the upper card's leg and the chosen payout, inside the span that starts just after that leg.",
+   "text": "$6.53\nIncludes expected tip\n18 min (2.9 mi) total\nWren Kitchen\nBoost +$3.00\n$14.48\nIncludes expected tip\n31 min (9.0 mi) total",
+   "expect": {
+    "pay": 14.48,
+    "minutes": 31,
+    "miles": 9,
+    "boost": 3
+   }
+  },
+  {
+   "name": "a payout-last card's own bare leg above its payout does not move its span past its fields",
+   "_why": "Invented, a shape the apps may not print: two payout-last cards, the upper one larger, a minutes token on each. one_card keeps the `25 min` after the $14.00, so card_span took it for the money-first layout and started the card at the payout: the lower card's 9.4 mi, 12 items and Wren Kitchen. The `12 min` above it is no other card's leg (no payout before it, not a total), so the span stays at 0. The minutes are the kept leg's, wrong before this change too.",
+   "text": "Deliver by 6:39 PM Cherry Cricket 4 items 0.6 mi 12 min $14.00 Deliver by 7:15 PM Wren Kitchen 12 items 9.4 mi 25 min $8.00",
+   "expect": {
+    "pay": 14,
+    "miles": 0.6,
+    "items": 4,
+    "pickup": "Cherry Cricket"
+   }
+  },
+  {
+   "name": "...while a cropped card's total above the upper of two payouts still bounds it",
+   "_why": "Invented: three cards, the first one's payout off the top of the frame, its `6 items` and total left above the chosen $11.06. No payout sits before the $11.06, so only a TOTAL says the leg is another card's (as a_card_above asks it); the span starts after it and the cropped card's count is not this card's nine minutes of shopping.",
+   "text": "6 items (6 units)\n15 min (5.4 mi) total\nQuill Pizza (40 Heron Way)\n$11.06\nIncludes expected tip\n25 min (8.1 mi) total\nWren Kitchen (12 Kestrel Rd)\n$4.00\nIncludes expected tip\n9 min (2.0 mi) total",
+   "expect": {
+    "pay": 11.06,
+    "minutes": 25,
+    "miles": 8.1,
+    "items": null
+   }
+  },
+  {
+   "name": "...and an upper card's unlabelled legs after its payout bound the card below as its total would",
+   "_why": "Invented: the Eats card prints two bare legs (row 908's frames print one) and no total. They come after the $6.53, so they are that card's journey and the $24.05 card starts after them; its `6 items` is not the ride's.",
+   "text": "$6.53\nIncludes expected tip\n6 items (6 units)\n5 min (2.1 mi)\nQuill Pizza (40 Heron Way)\n18 min (6.0 mi)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n14 min (3.7 mi)\nBirch Rd & Elm St, Harrowen\n22 min (8.4 mi) trip",
+   "expect": {
+    "pay": 24.05,
+    "minutes": 36,
+    "miles": 12.1,
+    "items": null
+   }
+  },
+  {
+   "name": "a distance after its time, 10 mi or more with no point, is kept as read and flagged uncertain",
+   "_why": "Invented. `(45 mi)` for a 4.5 mile job over 50 minutes is 54 mph, under MAX_MPH, so recover_decimal and check_distance let it stand and it was a trusted 45 miles. Uber prints that distance to one decimal place; one of 10 or more without a point is a point the reader may have lost. Not corrected (the 45 stays), only not trusted.",
+   "text": "$11.20 Includes expected tip 50 min (45 mi) total",
+   "expect": {
+    "miles": 45,
+    "milesCorrected": false,
+    "milesUncertain": true
+   }
+  },
+  {
+   "name": "...and one under 10 mi with no point is left as it was",
+   "_why": "Invented. The rule is about a figure of 10 or more: `(9 mi)` may be 0.9 but the speed line is the one that judges it, as before.",
+   "text": "$11.20 Includes expected tip 50 min (9 mi) total",
+   "expect": {
+    "miles": 9,
+    "milesUncertain": false
+   }
+  },
+  {
+   "name": "a chip's +$1 is never the first half of a cut headline",
+   "_why": "Invented. PAY_PART takes `Peak Pay +$1` as a part of the pay, but in_chip asked for the whole PAY_SPLIT match inside a chip, and the join ran past it into the headline: $1 and 12.50 made $112.50, `go` at $110.16/hr over an hour. A join whose first half starts inside a chip is refused. The headline lost its own `$`, so the card has no payout and the panel says to check the pay.",
+   "text": "Peak Pay +$1 12.50 Guaranteed (incl. tips) 3 stops (7.8 mi) · 60 min",
+   "expect": {
+    "pay": null,
+    "minutes": 60,
+    "miles": 7.8
+   }
+  },
+  {
+   "name": "...while a headline cut after its first digit, with no chip, is still put back together",
+   "_why": "Invented. `$1 11.47` is what a $111.47 headline cut by the reader looks like, and also what a stray `$1` glyph one space before an $11.47 headline whose `$` was lost looks like. Nothing on the card tells them apart, so the join stands (a rule refusing every second half over $10 would undercount the real card); this pins that the chip rule above did not reach it.",
+   "text": "$1 11.47 Guaranteed (incl. tip) 45 min (12.0 mi) total",
+   "expect": {
+    "pay": 111.47,
+    "minutes": 45
+   }
+  },
+  {
+   "name": "a whole-dollar payout over its item count is not given the count as cents",
+   "_why": "Invented. PAY_CENTS_SPLIT refused a following `min` or `mi` and nothing else, so `$7 12 items` read $7.12: a figure the card never printed, and a second key for the same card beside the frames that read $7. Items, stops, units and orders after the figure are a count.",
+   "text": "$7 12 items (12 units) 34 min (3.6 mi) total",
+   "expect": {
+    "pay": 7,
+    "items": 12,
+    "minutes": 34
+   }
   }
  ],
  "rate": [
@@ -3527,6 +3706,49 @@
     "fromDeadline": true,
     "perHour": 23.8,
     "doubt": null,
+    "state": "warn"
+   }
+  },
+  {
+   "name": "a ride cut after its first time under an Eats card is withheld, not a green ACCEPT on the Eats card's miles",
+   "_why": "Invented, the first parse case of the same name's shape. Before: whole, `go`, $92.91/hr over 14 min and the Eats card's 7.9 mi.",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n14 min",
+   "settings": {
+    "target": 25,
+    "band": 15,
+    "costPerMile": 0.3
+   },
+   "expect": {
+    "state": "doubt",
+    "doubt": "leg"
+   }
+  },
+  {
+   "name": "...and with `22 min (` at the edge",
+   "_why": "Invented. Before: whole, `go`, $59.13/hr.",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n22 min (",
+   "settings": {
+    "target": 25,
+    "band": 15,
+    "costPerMile": 0.3
+   },
+   "expect": {
+    "state": "doubt",
+    "doubt": "leg"
+   }
+  },
+  {
+   "name": "a lost point under 55 mph is not charged ten times over",
+   "_why": "Invented. Before: 45 miles at $0.35 took $15.75 off an $11.20 card, -$5.46/hr, PASS, where the card's 4.5 miles is $11.55/hr. Uncertain miles are not charged, so the rate is a ceiling and the verdict is capped at CLOSE CALL until a frame reads the point.",
+   "text": "$11.20 Includes expected tip 50 min (45 mi) total",
+   "settings": {
+    "target": 12,
+    "band": 15,
+    "costPerMile": 0.35
+   },
+   "expect": {
+    "milesUncertain": true,
+    "uncosted": true,
     "state": "warn"
    }
   }
@@ -5086,6 +5308,17 @@
    "_why": "16 Oct's unread `1hrO min`: the bracketed distance belongs to the hour-long leg, so nothing is left untimed.",
    "text": ">»\n$12.40 incl. tips\n3 stops (10.6 mi) - 1hrO min\n&@ Lark Owl Grill\n12 Fable Highway, Smallt...\nSe eee\n& Multiple dropoffs (2 stops)",
    "expect": true
+  },
+  {
+   "name": "a ride cut after its first time on a listed frame is not whole",
+   "_why": "Invented. Whole before, on the Eats card's 7.9 mi; the one bare leg with no distance on the card is half a ride.",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n14 min",
+   "expect": false
+  },
+  {
+   "name": "...nor with its bracket opened and unread",
+   "text": "$6.53\nIncludes expected tip\n36 min (7.9 mi) total\nWren Kitchen (12 Kestrel Rd)\nOak Ave & Birch Ct, Harrowen\n$24.05 * 4.91\nVerified\n22 min (",
+   "expect": false
   }
  ]
 ,
