@@ -116,7 +116,9 @@ def head():
 # with the fields autoupdate.sh reads, and /api/journal/newest. A BROKEN file
 # in the clone's working tree is code that cannot serve (500); SCANNER_FALLS
 # is a scanner that falls over once restarted. Its "process" was started when
-# the restart command last wrote MARK; with no mark, an hour ago.
+# the restart command last wrote MARK; with no mark, an hour ago. CRASHLOOP is
+# a server its manager restarts every two seconds (its upMs never older than
+# that); FLAKY one that answers its status once and is then gone (500).
 MARK = os.path.join(work, 'restarted-at')
 RESTARTS = os.path.join(work, 'restarts.log')
 state = {}
@@ -152,6 +154,10 @@ class Stub(http.server.BaseHTTPRequestHandler):
             else:
                 state['after'] -= 1
         mode = state['mode']
+        if self.path.startswith('/api/status') and os.path.exists(os.path.join(clone, 'FLAKY')):
+            state['flaky'] = state.get('flaky', 0) + 1
+            if state['flaky'] > 1:
+                return self.answer(500, {'error': 'gone'})
         if mode == 'down' or os.path.exists(os.path.join(clone, 'BROKEN')):
             return self.answer(500, {'error': 'broken'})
         if self.path.startswith('/api/journal/newest'):
@@ -162,6 +168,8 @@ class Stub(http.server.BaseHTTPRequestHandler):
             up = (time.time() - float(open(MARK).read())) * 1000
         except (OSError, ValueError):
             up = 6 * 3600 * 1000
+        if os.path.exists(os.path.join(clone, 'CRASHLOOP')):
+            up %= 2000
         falls = os.path.exists(os.path.join(clone, 'SCANNER_FALLS'))
         st = {'scanner': {'enabled': True, 'running': not falls, 'fell': 2 if falls else 0},
               'holding': None, 'offerAgeMs': None, 'lastAgeMs': None, 'upMs': round(up),
@@ -678,7 +686,9 @@ try:
     eq('a power cut after a good commit\'s restart: pending', (head(), (status().get('pending') or {}).get('to')),
        (good, good))
     n = len(restarts())
-    got = run()
+    # server_age=None: the stand-in's process is the one the cut run's restart
+    # started, after the marker, as a rig booted again would have.
+    got = run(server_age=None)
     eq('the next run, the server answering: updated, kept, no restart, the marker gone',
        (outcome()[0], status().get('from'), status().get('to'), head(), len(restarts()),
         'pending' in status()), ('updated', v19, good, good, n, False))
@@ -703,7 +713,131 @@ try:
     got = run()
     eq('...which finds the server answering and settles it', (outcome()[0], 'pending' in status(), head()),
        ('updated', False, good))
-    latest = good
+
+    # --- the later check is the health check, not one answer ---------------------
+    # A first version kept any commit whose server answered once: a server
+    # that listens and dies (its manager restarting it forever) and a scanner
+    # the new code breaks were both recorded "updated" and never rolled back.
+    def cut_then_check(name, files, remove=(), settle='0'):
+        """A commit cut short after its restart, then the next run. Its sha,
+        the commit before it, whether the cut left it pending, the outcome."""
+        reset_state()
+        before = head()
+        sha = push(name, files, remove=remove)
+        got = run(extra={'RESTART_CMD': cut_cmd})
+        cut_ok = (got.returncode, head(), (status().get('pending') or {}).get('to')) == (-9, sha, sha)
+        got = run(extra={'HEALTH_SETTLE': settle}, server_age=None)
+        return sha, before, cut_ok, got
+
+    sha, before, cut_ok, got = cut_then_check('v23 answers once', {'FLAKY': 'x\n'}, settle='1')
+    ok_('a server that answers once, then 500s: cut short and pending', cut_ok)
+    eq('...the next run sees it gone at the settle: rolled back, exit 3, refused',
+       (got.returncode, outcome()[0], head(), restarts()[-1], status().get('refused'), 'pending' in status()),
+       (3, 'rolled back', before, before, sha, False))
+    ok_('...said why (%r)' % (outcome()[1],), 'no answer' in (outcome()[1] or ''))
+
+    sha, before, cut_ok, got = cut_then_check('v24 crash loop', {'CRASHLOOP': 'x\n'}, remove=['FLAKY'],
+                                              settle='3')
+    ok_('a server restarted every two seconds by its manager: cut short and pending', cut_ok)
+    eq('...the next run: answered, but not the same process at the settle: rolled back',
+       (got.returncode, outcome()[0], head(), status().get('refused')), (3, 'rolled back', before, sha))
+    ok_('...said why (%r)' % (outcome()[1],), 'restarted itself' in (outcome()[1] or ''))
+
+    sha, before, cut_ok, got = cut_then_check('v25 scanner falls', {'SCANNER_FALLS': 'x\n'},
+                                              remove=['CRASHLOOP'])
+    ok_('a commit whose scanner falls over, a scanner running before it: cut short', cut_ok)
+    eq('...the next run: the server answers, its scanner does not stay up: rolled back',
+       (got.returncode, outcome()[0], head(), status().get('refused')), (3, 'rolled back', before, sha))
+    ok_('...said why (%r)' % (outcome()[1],), 'scanner' in (outcome()[1] or ''))
+
+    # ...a scanner that fell once earlier in the process's life and runs now is
+    # a hiccup the camera came back from, not this commit: kept. The count is
+    # lifetime, and the later check may come an hour into a shift.
+    reset_state()
+    hiccup = push('v26', {'server.txt': 'v26\n'}, remove=['SCANNER_FALLS'])
+    got = run(extra={'RESTART_CMD': cut_cmd})
+    eq('a good commit cut short: pending, a scanner remembered', (head(), (status().get('pending') or {})
+                                                                  .get('scanner')), (hiccup, True))
+    real_handler = Stub.do_GET
+
+    def hiccuped(self):
+        # The stand-in's own answer, with one fall already behind it.
+        real_answer = self.answer
+
+        def answer(code, body):
+            if isinstance(body, dict) and isinstance(body.get('scanner'), dict):
+                body['scanner']['fell'] = 1
+            return real_answer(code, body)
+        self.answer = answer
+        return real_handler(self)
+    Stub.do_GET = hiccuped
+    try:
+        got = run(extra={'HEALTH_SETTLE': '1'}, server_age=None)
+    finally:
+        Stub.do_GET = real_handler
+    eq('...the next run, its scanner up after one fall long before: updated, kept',
+       (outcome()[0], head(), 'pending' in status()), ('updated', hiccup, False))
+
+    # --- the new code not started yet: an old process still answering -----------
+    # A run killed after its merge but before its restart (no power cut: the
+    # old server is still up): that process answering is not the new code.
+    fresh = push('v27', {'server.txt': 'v27\n'})
+    n = len(restarts())
+    got = run(extra={'RESTART_CMD': 'kill -9 $PPID'})
+    eq('killed before its restart: the commit checked out, pending, nothing restarted',
+       (got.returncode, head(), (status().get('pending') or {}).get('to'), len(restarts())), (-9, fresh, fresh, n))
+    got = run()
+    eq('...the next run, the process answering older than the merge: skipped, still pending, no restart',
+       (outcome()[0], head(), (status().get('pending') or {}).get('to'), len(restarts())),
+       ('skipped', fresh, fresh, n))
+    ok_('...said why (%r)' % (outcome()[1],), 'not yet started' in (outcome()[1] or ''))
+    got = run(server_age=1)
+    eq('...and once a new process answers (restarted, or a boot): updated',
+       (outcome()[0], head(), 'pending' in status()), ('updated', fresh, False))
+
+    # ...but across a reboot the clock cannot say which came first (a Pi has no
+    # RTC), and the boot id can: a process up longer than the marker's age on a
+    # new boot is the boot's own start, and new.
+    if os.path.exists('/proc/sys/kernel/random/boot_id'):
+        boot = push('v28', {'server.txt': 'v28\n'})
+        got = run(extra={'RESTART_CMD': cut_cmd})
+        st = status()
+        ok_("the marker holds this boot's id", len((st.get('pending') or {}).get('boot') or '') > 8)
+        st['pending'] = dict(st.get('pending') or {}, boot='another-boot')
+        write(STATUS, json.dumps(st))
+        got = run()
+        eq('...on a later boot, a process "older" than the marker is not the old one: updated',
+           (outcome()[0], head(), 'pending' in status()), ('updated', boot, False))
+
+    # --- a rollback cut short after its reset ---------------------------------
+    # The second restart (the rollback's) kills the run: HEAD is back at the
+    # commit before, as after a cut before the merge, and only the marker's
+    # "rolling" says this commit was tried and failed.
+    flag = os.path.join(work, 'restarted-once')
+    roll_cut = os.path.join(work, 'restart-cut-second.sh')
+    write(roll_cut, '#!/bin/sh\nsh "%s"\nif [ -e "%s" ]; then kill -9 "$1"; fi\ntouch "%s"\n'
+          % (restart_sh, flag, flag))
+    reset_state()
+    before = head()
+    rolled = push('v29 cannot serve', {'BROKEN': 'x\n'})
+    got = run(extra={'RESTART_CMD': 'sh "%s" "$PPID"' % roll_cut})
+    eq('a rollback cut at its restart: back at the commit before, the marker rolling',
+       (got.returncode, head(), (status().get('pending') or {}).get('rolling'), status().get('refused')),
+       (-9, before, True, None))
+    n = len(restarts())
+    got = run()
+    eq('...the next run finishes it: rolled back, the commit refused, the marker gone, no restart',
+       (got.returncode, outcome()[0], status().get('refused'), 'pending' in status(), len(restarts()), head()),
+       (3, 'rolled back', rolled, False, n, before))
+    ok_('...said so (%r)' % (outcome()[1],), 'rollback was cut short' in (outcome()[1] or ''))
+    got = run()
+    ok_('...and that commit is not merged again (%r)' % (outcome(),),
+        outcome()[0] == 'skipped' and 'rolled back before' in (outcome()[1] or '') and head() == before)
+    # A clean tree on origin again, for what follows.
+    tidy = push('v30', {'server.txt': 'v30\n'}, remove=['BROKEN'])
+    got = run()
+    eq('...and the next commit is taken as ever', (outcome()[0], head()), ('updated', tidy))
+    latest = tidy
 
     # --- the installer ------------------------------------------------------------
     # A copy of the two scripts inside the clone (as they are in a checkout),

@@ -9495,7 +9495,7 @@ python3 rpi/test_loop.py        # 401 on the scan loop re-telling a card once
                                 #     the rest of it arrives, going quiet when
                                 #     a read never returns, and saying so when
                                 #     a button press is refused
-python3 tools/test_autoupdate.py    # 155 on the update on a real git: a shift,
+python3 tools/test_autoupdate.py    # 177 on the update on a real git: a shift,
                                     #     a dirty tree, a diverged branch, the
                                     #     lock and a dependency change each a
                                     #     skip, and a shift begun in the fetch;

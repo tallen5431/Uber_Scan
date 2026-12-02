@@ -1324,7 +1324,9 @@ quiet window and not a clock is what lets it act.
   try that commit again; the next one on the branch is taken as usual. The
   merge is marked pending in the status file before it is made, so a car
   switched off before the check finishes is finished by the next run, at any
-  hour: kept if the server answers, rolled back if it does not. Just before
+  hour: kept if the server passes the same health check (a process started
+  after the merge, still the same one a moment later, its scanner staying
+  up), rolled back if it does not. Just before
   the merge it asks again whether a shift began during the fetch.
 * **No installs.** A change to a requirements file, `package.json`'s
   dependencies or `lite/install.sh`'s package list is skipped with "needs a
