@@ -43,7 +43,7 @@ rigs talk to), a touch screen, or a lot of the Pi's time:
 | Map view and the map pins it posts | ▣ Set box and the settings, from a phone on the same Wi-Fi |
 | DoorDash's map-label reads and the map bands (scanner threads) | The reader and every money-safety rule |
 | The places report and the shift report | The verdict: $/hr, $/mi, pay, minutes, miles, against your target and cost per mile |
-| Earnings screenshots | Spoken verdict (optional) |
+| Earnings screenshots, snaps and the Trends tab | Spoken verdict (optional) |
 | Journal sync to a machine at home | The offers log, on the Pi |
 
 The page at `/api/lite` on the rig lists the same, from the running program.
@@ -140,6 +140,9 @@ and opens the card full screen on the display at every boot:
   screen blanking off.
 - **Without one (Lite)**, through `cage`, a one-window kiosk, on the screen
   the Pi boots to.
+
+If the program is slow to start (a Zero 2 W's first boot), the screen says
+**WAITING FOR THE SERVER** and opens the card by itself once it answers.
 
 Options, given before `bash`:
 
