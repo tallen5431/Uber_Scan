@@ -1288,6 +1288,238 @@ finally:
     gap_roll.close()
 
 
+# --- ...and a rolled card level with the copy sends only what is new ---------
+#
+# The all-time comparison that closes the gap above compared every row on the
+# card NOW with the copy's count from the top of the run. During a shift the rig
+# writes between ticks, so once a card had rolled every tick with one new offer
+# in it read as a gap and sent every archive and the live file again: 50 rows in
+# `.1` and 10 live, all on the copy, one new offer, and 61 rows went for 1.
+# Counted up to the copy's newest row now, as the window always was.
+#
+# What went is recorded on its way to the real far end, whose de-duplication
+# would otherwise hide a re-send behind an unchanged line count.
+def recording(sent):
+    real = SY.send
+
+    def rec(base, rows, token=None, timeout=SY.TIMEOUT):
+        sent.extend(rows)
+        return real(base, rows, token=token, timeout=timeout)
+    return real, rec
+
+
+level_far = FarEnd()
+try:
+    work10 = tempfile.mkdtemp()
+    j10 = os.path.join(work10, 'journal.jsonl')
+    _arch10 = [offer(i, now - 40 * 86400000 + i * 1000) for i in range(50)]
+    # Twenty minutes apart, so the ordinary floor sits inside the live file.
+    _live10 = [offer(50 + i, now - 4 * 3600000 + i * 1200000) for i in range(10)]
+    write(j10 + '.1', _arch10)
+    write(j10, _live10)
+    write(level_far.journal, _arch10 + _live10)
+    with open(j10, 'a') as _fh:
+        _fh.write(json.dumps(offer(60, now)) + '\n')
+    _sent10 = []
+    _real, SY.send = recording(_sent10)
+    try:
+        _code10, _said10 = run_main(level_far.base, j10, ['--no-pull'])
+    finally:
+        SY.send = _real
+    eq('a rolled card level with the copy plus one new offer sends the overlap '
+       'and the new one, not the archives (%d rows)' % len(_sent10),
+       sorted(r['id'] for r in _sent10), sorted('off%d' % i for i in range(56, 61)))
+    ok_('...and says nothing about a gap (%r)' % _said10[:80],
+        'close the gap' not in _said10)
+    eq('...and the copy holds every one', len(lines(level_far.journal)), 61)
+    ok_('...having counted the archive once, into its tally',
+        os.path.exists(SY.tally_path(j10)))
+finally:
+    level_far.close()
+
+
+# --- one (id, seq) pair on the card twice is one offer, as the copy counts it --
+#
+# journal.py's append() writes the same pair again when the write landed and
+# the fsync after it raised — a card beginning to fail — and the copy stores it
+# once. Counted by the line, the rig stayed a row ahead in the window for thirty
+# days (for ever, once rolled), and every tick took the floor to 0 and sent the
+# whole journal, under --quiet, with a fresh stamp. Rows the copy refuses as
+# malformed — no id, or no seq — are not offers it can hold either.
+dup_far = FarEnd()
+try:
+    work11 = tempfile.mkdtemp()
+    j11 = os.path.join(work11, 'journal.jsonl')
+    _rows11 = [offer(i, now - (40 - i) * 12 * 3600000) for i in range(40)]
+    _odd11 = [dict(offer(90, now - 5 * 86400000), id=None),
+              dict(offer(91, now - 6 * 86400000), id=''),
+              dict(offer(92, now - 7 * 86400000), seq=None)]
+    write(j11, _rows11[:10] + [_rows11[5]] + _rows11[10:] + _odd11)
+    write(dup_far.journal, _rows11)
+    eq('the rig counts the pairs the copy would store, not its lines',
+       len(SY.offers_held(j11)[0]), 40)
+    for _tick in (1, 2):
+        _sent11 = []
+        _real, SY.send = recording(_sent11)
+        try:
+            _code11, _said11 = run_main(dup_far.base, j11, ['--no-pull', '--days', '30'])
+        finally:
+            SY.send = _real
+        ok_('one duplicated pair does not read as a gap, tick %d (%r)'
+            % (_tick, _said11[:80]), 'close the gap' not in _said11)
+        ok_('...and the tick sends the overlap, not the journal (%d rows)'
+            % len(_sent11), len(_sent11) <= 2)
+finally:
+    dup_far.close()
+
+
+# --- a gap inside the window is closed from the window, archives included -----
+#
+# The window's count can only be missing rows at or after `since`, yet a
+# shortfall there sent the whole card from 0. One trigger is on record: a clock
+# that ran hours fast poisons the copy's newest, every real row after NTP lands
+# behind it, and every tick with a new offer re-sent everything until real time
+# caught up. Closed from `since` now — which needs the archives read for that
+# floor too, because the weeks before a roll are inside the window and in `.1`.
+win_gap = FarEnd()
+try:
+    work12 = tempfile.mkdtemp()
+    j12 = os.path.join(work12, 'journal.jsonl')
+    # `.1`: fifty days ago to ten and a half; live: the last ten days.
+    _arch12 = [offer(i, now - int((50 - i * 0.5) * 86400000)) for i in range(80)]
+    _live12 = [offer(80 + i, now - int((10 - i * 0.5) * 86400000)) for i in range(20)]
+    write(j12 + '.1', _arch12)
+    write(j12, _live12)
+    # The copy lacks three rows of `.1` from inside the window.
+    _missing12 = set(['off60', 'off61', 'off62'])
+    write(win_gap.journal, [r for r in _arch12 + _live12 if r['id'] not in _missing12])
+    _since12 = max(r['at'] for r in _live12) - 30 * 86400000 + SY.OVERLAP_MS
+    _sent12 = []
+    _real, SY.send = recording(_sent12)
+    try:
+        _code12, _said12 = run_main(win_gap.base, j12, ['--no-pull', '--days', '30'])
+    finally:
+        SY.send = _real
+    eq('a gap inside the window is closed', len(lines(win_gap.journal)), 100)
+    ok_('...including the rows held in .1', _missing12 <= set(r['id'] for r in _sent12))
+    eq('...sending from the window, not the whole card (%d rows)' % len(_sent12),
+       sorted(r['id'] for r in _sent12),
+       sorted(r['id'] for r in _arch12 + _live12 if r['at'] >= _since12))
+    ok_('...and saying so where --quiet cannot hide it (%r)' % _said12[:90],
+        'sending from' in _said12)
+    _code12b, _said12b = run_main(win_gap.base, j12, ['--no-pull', '--days', '30'])
+    ok_('...and the next tick is quiet (%r)' % _said12b[:80],
+        'close the gap' not in _said12b)
+    _sent12c = []
+    _real, SY.send = recording(_sent12c)
+    try:
+        run_main(win_gap.base, j12, ['--no-pull', '--all'])
+    finally:
+        SY.send = _real
+    eq('--all still sends everything the card holds', len(_sent12c), 100)
+finally:
+    win_gap.close()
+
+
+# --- a roll between two ticks: the rows it moved to `.1` before any tick ------
+#
+# A roll that lands after one tick and before the next carries that interval's
+# rows into `.1`, newer than the copy's newest row and sent by nobody. The
+# unbounded all-time count used to catch them by re-sending the whole card;
+# bounded to the copy's newest it no longer sees them, so rows_since has to:
+# the live file's oldest row is after the ordinary floor, and that is its cue
+# to look in `.1`.
+roll_tick = FarEnd()
+try:
+    work13 = tempfile.mkdtemp()
+    j13 = os.path.join(work13, 'journal.jsonl')
+    _t13 = now - 2 * 3600000
+    _arch13 = [offer(i, _t13 - (10 - i) * 600000) for i in range(11)]
+    write(j13 + '.1', _arch13 + [offer(11, _t13 + 300000)])
+    write(j13, [offer(12, _t13 + 600000)])
+    write(roll_tick.journal, _arch13)
+    _sent13 = []
+    _real, SY.send = recording(_sent13)
+    try:
+        run_main(roll_tick.base, j13, ['--no-pull'])
+    finally:
+        SY.send = _real
+    ok_('a row the roll moved to .1 before any tick sent it goes with the next',
+        'off11' in [r.get('id') for r in lines(roll_tick.journal)])
+    ok_('...on an ordinary tick, not a re-send of the card (%d rows)' % len(_sent13),
+        len(_sent13) < 12)
+finally:
+    roll_tick.close()
+
+
+# --- the archives' tally ------------------------------------------------------
+#
+# An archive is never written after the roll, so its pairs are counted once and
+# kept in `<journal>.tally`. Held here: the tally gives the count a fresh read
+# gives; it follows the file down the chain (`.1` to `.2` keeps size, mtime and
+# inode) without a re-read; and one that will not parse, or is for other
+# contents, is ignored rather than believed.
+work14 = tempfile.mkdtemp()
+j14 = os.path.join(work14, 'journal.jsonl')
+write(j14 + '.1', [offer(i, now - 30 * 86400000 + i * 1000) for i in range(30)]
+      + [offer(3, now - 30 * 86400000 + 3000)])
+write(j14, [offer(30 + i, now - 3600000 + i * 1000) for i in range(5)])
+_fresh14 = SY.offers_held(j14)[0]
+eq('a rolled card counts each pair once across its files', len(_fresh14), 35)
+_reads14 = []
+_real_arch = SY._archive_offers
+
+
+def _counting(path):
+    _reads14.append(os.path.basename(path))
+    return _real_arch(path)
+
+
+SY._archive_offers = _counting
+try:
+    eq('...the same from its tally', SY.offers_held(j14)[0], _fresh14)
+    eq('...without reading the archive again', _reads14, [])
+    os.rename(j14 + '.1', j14 + '.2')
+    write(j14 + '.1', [offer(40 + i, now - 20 * 86400000 + i * 1000) for i in range(4)])
+    eq('...and after the next roll counts all three files',
+       len(SY.offers_held(j14)[0]), 39)
+    eq('...reading only the new archive', _reads14, ['journal.jsonl.1'])
+    del _reads14[:]
+    with open(SY.tally_path(j14), 'w') as _fh:
+        _fh.write('{"v": 1, "files": {"not')
+    eq('a tally that will not parse is ignored', len(SY.offers_held(j14)[0]), 39)
+    eq('...and both archives are counted afresh', sorted(_reads14),
+       ['journal.jsonl.1', 'journal.jsonl.2'])
+    with open(SY.tally_path(j14), 'w') as _fh:
+        json.dump({'v': 1, 'files': {'1:2:3': [['ghost', 1, now]]}}, _fh)
+    ok_('...and so is one for other contents',
+        ('ghost', 1) not in SY.offers_held(j14)[0])
+finally:
+    SY._archive_offers = _real_arch
+shutil.rmtree(work14, ignore_errors=True)
+
+# ...and the unit that runs it stays out of the reader's way, as the update
+# unit does (tools/install-autoupdate.sh): it runs every ten minutes through a
+# shift, and at full priority its parse competed with the OCR.
+_unit_src = open(os.path.join(ROOT, 'tools', 'install-sync.sh')).read()
+_unit_src = _unit_src[_unit_src.index('[Service]'):_unit_src.index('[Install]')]
+eq('the sync unit runs niced and at idle IO priority',
+   ('Nice=10' in _unit_src, 'IOSchedulingClass=idle' in _unit_src), (True, True))
+
+# An `at` that is not a number is an undated row, not a crash: the comparison
+# raised TypeError on a string and the run ended over one odd line.
+work15 = tempfile.mkdtemp()
+j15 = os.path.join(work15, 'journal.jsonl')
+write(j15, [dict(offer(0, now), at='yesterday'), offer(1, now)])
+try:
+    _sent15 = sorted(r['id'] for r in SY.rows_since(j15, now - 3600000)[0])
+except TypeError as _e:
+    _sent15 = 'raised %s' % _e
+eq('a row whose at is not a number is sent as undated, not a crash',
+   _sent15, ['off0', 'off1'])
+shutil.rmtree(work15, ignore_errors=True)
+
+
 # --- a damaged archive does not stop today's offers being backed up ----------
 #
 # An unreadable journal aborts the run without stamping, on purpose: the caller
@@ -1298,20 +1530,25 @@ finally:
 # because of a file nothing has written to since the spring.
 #
 # So the ordinary tick reads the live file alone, which is also correct on its
-# own terms: its floor is an hour before the copy's newest row, and every
-# archived row is older than that by definition.
+# own terms: its floor is an hour before the copy's newest row, and while that
+# floor is inside the live file every archived row is older than it.
 torn_far = FarEnd()
 try:
     work9 = tempfile.mkdtemp()
     j9 = os.path.join(work9, 'journal.jsonl')
-    write(j9, [offer(i, now - 3600000 + i * 1000) for i in range(6)])
+    # Twenty minutes apart, so the live file reaches back past the ordinary
+    # floor (an hour before the copy's newest row). A live file younger than
+    # that hour is one that rolled inside it, and then `.1` may hold rows the
+    # floor wants and is read on purpose — see rows_since.
+    _live9 = [offer(i, now - 3 * 3600000 + i * 1200000) for i in range(6)]
+    write(j9, _live9)
     # A `.1` that cannot be read at all, not merely a torn line in it.
     os.mkdir(j9 + '.1')
     # The copy is given the live rows first, so what follows is an ORDINARY
     # tick. Written without this, the copy was empty, the first-sync branch set
     # the floor to 0, the archives were read for the good reason that a first
     # sync must read them — and the check below failed on its own premise.
-    write(torn_far.journal, [offer(i, now - 3600000 + i * 1000) for i in range(6)])
+    write(torn_far.journal, _live9)
     code9, said9 = run_main(torn_far.base, j9)
     eq('an ordinary tick still backs up with a damaged archive beside it',
        code9, 0)

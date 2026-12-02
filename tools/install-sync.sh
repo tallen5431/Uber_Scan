@@ -165,8 +165,16 @@ $TOKEN_LINE
 # systemd-analyze verify's words), and the timer failed every run with the
 # unit looking installed. WorkingDirectory= takes the rest of its line whole.
 ExecStart=$PYTHON "$REPO/rpi/sync.py" --quiet
+# Out of the scanner's way, as the update unit is: this runs every ten minutes
+# through a shift, and on a rolled card it was parsing every journal file at
+# full priority beside the reader's OCR, whose paired reads are timed in
+# hundreds of milliseconds. A backup that finishes a few seconds later loses
+# nothing; a card read late is the delay this project exists to remove.
+Nice=10
+IOSchedulingClass=idle
 
-# It reads one file and writes nothing locally.
+# It reads the journal and writes only beside it, in rpi/: the `.synced` stamp
+# doctor.py reads, and the archives' `.tally`, so a rolled file is counted once.
 PrivateTmp=yes
 NoNewPrivileges=yes
 ProtectSystem=strict
