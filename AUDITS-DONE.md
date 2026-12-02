@@ -2716,6 +2716,39 @@ and `wander` are 0.0: the health line prints "corners held, 0px from
 calibration" for the whole shift while the crop is on a rectangle that is not
 the card. Every number downstream is then read off the wrong pixels.
 
+**A re-seated phone was forgotten at every restart: the size a recovery adopted
+lived only in memory (the codebase review, Dec 2026).** `rpi/track.py`
+`QuadTracker` set `self.adopted = self.calibrated.copy()` on every construction,
+and `rpi/scan_pi.py` saved `trackedQuad` but never the size. So after the
+re-baseline or the centre rule took a phone put back at 0.72x, the next start —
+every boot, every autoupdate, every crash restart — judged it against the old
+calibration again, and the first bump of the shift past a nudge left the corners
+on the old rectangle until RECOVER_AFTER (30 s) fired once more. The
+re-baseline's own log line said so: "or the next start will be stuck again".
+Measured in `rpi/test_track.py` on the suite's re-seated phone (0.7x), restarted
+and then nudged 25 px: after eight checks the corners were 26.1 px off it without
+the saved size (stuck, nothing moved) and 5.2 px with it.
+
+Fixed by keeping the size beside the position. `QuadTracker` takes an optional
+`adopted=`; `adopted_record()` gives the size and the calibration it was adopted
+against, which the scan loop puts in config.json as `quadAdopted` and
+`quadAdoptedFor` when a recovery moves it (saved with `trackedQuad`, which that
+jump always makes due). At start-up `adopted_to_resume` hands it back only when
+`quadAdoptedFor` matches the `quad` on disk to half a pixel, so a recalibration
+or a Set box since makes it not match and it is ignored — calibrate.py,
+autopilot.py and cropbox.py did not have to learn the key. Missing, malformed or
+non-finite values are refused, which is the old behaviour. Shape and `wander`
+still answer to the calibration, so a stale size cannot let an Accept bar in.
+The start-up log says when a remembered size is in use; the re-baseline line no
+longer predicts a stuck restart. Checks: rpi/test_track.py 138 → 147 (the record
+round-trips through JSON and is resumed; without it a restart refuses the
+nudged phone and with it follows it; the calibration untouched; refused against
+a changed calibration, with either half missing, three malformed values; no
+`adopted=` starts from the calibration). With `adopted=` ignored the resume and
+the follow checks fail. Left as it was: a phone put back in its ORIGINAL seat
+after a remembered re-seat is now the one refused until a recovery, the same 30 s
+or a couple of checks on the centre, until the box is redrawn.
+
 ### The camera
 
 **The rig read once in 9.4 days, with the heartbeat beating and the panel saying
