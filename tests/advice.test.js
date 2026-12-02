@@ -1088,28 +1088,34 @@ eq('...and says nothing when the second card named nowhere', blind.ends, null);
  * With one order in the car stackMany IS stack: the same fields, the same
  * values, the same order, to the byte. Held against stack() AS IT STOOD before
  * there was a stackMany (bf6c403, copied below with its comments taken out and
- * nothing else changed), over every pair the parser's own corpus makes: each
- * card tests/fixtures/cases.json holds that rate() scores, against every other
- * as the order in the car, at three points into the held job and with and
- * without a running cost. A frozen copy and not the live one, because "stack()
- * equals stackMany([a])" is true by construction once one calls the other —
- * the question is whether either moved.
+ * nothing else changed but the one switch said below), over every pair the
+ * parser's own corpus makes: each card tests/fixtures/cases.json holds that
+ * rate() scores, against every other as the order in the car, at three
+ * points into the held job and with and without a running cost. A frozen
+ * copy and not the live one, because "stack() equals stackMany([a])" is true
+ * by construction once one calls the other — the question is whether either
+ * moved.
  *
- * Save one field pair on one kind of card. An Uber add-on's minutes are what
- * the trip grows by, so with one order in the car its shortest time is the
- * held order's left plus those, which is also the longest: the frozen copy
- * drew it as an ordinary offer that might ride along, with a best end no
- * trip could reach. Against an add-on the frozen answer is held with
- * `minMinutes` set to `maxMinutes` and `best` to `worst`, every other field
- * as it stood but `state`, which may only step DOWN from a CLOSE CALL the
- * unreachable best end earned to a pass: never up, never off a 'go', and
- * a 'warn' left only where the money is a ceiling (the uncosted cap, which
- * is decided on `worst`). How many pairs move is said in the lines' names. */
+ * Save one line on one kind of card. An Uber add-on's minutes are what the
+ * trip grows by, so with one order in the car its shortest time is the held
+ * order's left plus those, which is also the longest: the frozen copy drew
+ * it as an ordinary offer that might ride along, with a best end no trip
+ * could reach. So the copy takes one switch, `asAddOn`, and that one line
+ * (the shortest time) is all it changes: every field after it, `state`
+ * included, is worked out by the frozen arithmetic and not copied off the
+ * live answer, which an earlier draft did (a live 'go' that should have
+ * been 'no' would have passed beside a copy that also said 'go'). Against
+ * an add-on the live answer is held to the copy with the switch on; and the
+ * switch may only move `minMinutes` and `best` to `maxMinutes` and `worst`,
+ * and `state` only DOWN, from a CLOSE CALL the unreachable best end earned
+ * to a pass: never up, never off a 'go', a 'warn' left only where the money
+ * is a ceiling (the uncosted cap, which is decided on `worst`). How many
+ * pairs move is said in the lines' names. */
 (function () {
   var P = require('../offer-parser.js');
   var C = require('./fixtures/cases.json');
   function num(v) { return (typeof v === 'number' && isFinite(v)) ? v : null; }
-  function stackAsItStood(active, offer, settings, now) {
+  function stackAsItStood(active, offer, settings, now, asAddOn) {
     if (!active || !offer) return null;
     var target = (settings && typeof settings.target === 'number')
       ? settings.target : 0;
@@ -1135,7 +1141,7 @@ eq('...and says nothing when the second card named nowhere', blind.ends, null);
     var uncosted = costPerMile > 0 && (costA === 0 || costB === 0);
     var offerGross = costPerMile > 0 && costB === 0;
     var maxMinutes = left + minB;
-    var minMinutes = Math.max(left, minB);
+    var minMinutes = asAddOn ? left + minB : Math.max(left, minB);
     var worst = money / (maxMinutes / 60);
     var best = money / (minMinutes / 60);
     var alone = netA / (left / 60);
@@ -1177,16 +1183,16 @@ eq('...and says nothing when the second card named nowhere', blind.ends, null);
   });
   var T0 = 1700000000000;
   var compared = 0, said = 0, differ = [], addOns = 0, moved = 0, stepped = 0, badStep = [];
-  // The add-on's one correction to the frozen copy, and nothing else. `now`
-  // is the live answer, read only for its state, which is checked apart.
-  function addOnAsItShouldBe(was, now) {
-    if (!was) return was;
-    return Object.assign({}, was, { minMinutes: was.maxMinutes, best: was.worst,
-                                    state: now ? now.state : was.state });
-  }
+  // What the switch may move, and how: the two optimistic fields to the
+  // pessimistic ones, `state` down only, nothing else at all.
   function stepOk(was, now) {
-    if (!was || !now || now.state === was.state) return true;
-    return was.state === 'warn' && now.state === 'no';
+    if (!was || !now) return was === now;
+    var rest = Object.assign({}, now, { minMinutes: was.minMinutes, best: was.best,
+                                        state: was.state });
+    if (JSON.stringify(rest) !== JSON.stringify(was)) return false;
+    if (now.minMinutes !== now.maxMinutes || now.best !== now.worst) return false;
+    if (now.state === 'warn' && !now.uncosted) return false;
+    return now.state === was.state || (was.state === 'warn' && now.state === 'no');
   }
   cards.forEach(function (some, i) {
     some.forEach(function (h) {
@@ -1199,12 +1205,12 @@ eq('...and says nothing when the second card named nowhere', blind.ends, null);
           var frozen = stackAsItStood(held, o, sets[i], now);
           var was = JSON.stringify(frozen);
           if (o.screen === 'uber.addon') {
-            var live = A.stackMany([held], o, sets[i], now);
-            was = JSON.stringify(addOnAsItShouldBe(frozen, live));
+            var carded = stackAsItStood(held, o, sets[i], now, true);
+            was = JSON.stringify(carded);
             if (was !== JSON.stringify(frozen)) moved++;
-            if (frozen && live && live.state !== frozen.state) stepped++;
-            if (!stepOk(frozen, live) || (live && live.state === 'warn' && !live.uncosted)) {
-              badStep.push(JSON.stringify(frozen) + ' / ' + JSON.stringify(live));
+            if (frozen && carded && carded.state !== frozen.state) stepped++;
+            if (!stepOk(frozen, carded)) {
+              badStep.push(JSON.stringify(frozen) + ' / ' + was);
             }
           }
           var one = JSON.stringify(A.stack(held, o, sets[i], now));

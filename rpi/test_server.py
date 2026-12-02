@@ -10048,6 +10048,34 @@ try:
 finally:
     stop(_qp)
 
+# One order in the car, carrying two off, and an Uber add-on whose leg lost
+# its plus signs: screen_type called it 'uber.offer' and only the parser's
+# `addon` says what it is (two of the corpus's six add-on texts). Its minutes
+# are what the trip grows by, so with one order the range is one figure, best
+# = worst (Advice.stackMany, 2 Dec 2026). The pair row typed it off the offer
+# line; the panel, while addOnAsCarded was asked only carrying two, typed it
+# off the reading's own screen alone (a reading carries no `addon`; this one
+# no screen either), and drew the unreachable best end the row no longer
+# recorded.
+_op, _ob, _oj, _oh = _cserver('addonone', CARRY_TWO='0')
+try:
+    _took2(_ob, _card('o-a', 12.0, minutes=30.0, pickup='Fable Grill'))
+    _say(_card('o-x', 8.0, minutes=10.0, miles=2.0, addon=True))
+    _say({'ready': True, 'state': 'no', 'perHour': 40.0, 'grossPerHour': 48.0,
+          'pay': 8.0, 'minutes': 10.0, 'billedMinutes': 10.0, 'cardMinutes': 10.0,
+          'miles': 2.0, 'cost': 0.7, 'target': 25, 'band': 15, 'costPerMile': 0.35})
+    _po = ([r for r in _rows(_oj, 'pair') if r.get('id') == 'o-x'] or [{}])[0].get('stack') or {}
+    _lo = (get(_ob, '/api/status').get('last') or {}).get('stack') or {}
+    eq('[add-on] one order in the car and an add-on typed by the parser alone: best is worst, '
+       'on the pair row and on the panel alike',
+       [(round((x.get('minMinutes') or 0) - (x.get('leftMinutes') or 0), 1),
+         x.get('minMinutes') is not None and x.get('minMinutes') == x.get('maxMinutes'),
+         x.get('best') is not None and x.get('best') == x.get('worst'))
+        for x in (_po, _lo)],
+       [(10.0, True, True), (10.0, True, True)])
+finally:
+    stop(_op)
+
 # The owner's snap of 20 Oct, 19:06–19:08 (names and streets invented): an
 # Uber order held off a card ending at a corner, an add-on onto its trip, and
 # the Trip Planner seen only in pages scrolled — never the list whole. The

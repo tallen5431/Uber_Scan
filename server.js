@@ -7667,12 +7667,17 @@ function pairedWith(now, held) {
  * reading IS that card — the same pay to the cent, card minutes and miles
  * (Assemble.cardSeen, the figures heldOwnCard recognises a card by). A
  * reading not proven to be that card is weighed as an ordinary offer, which
- * is the WIDER range: an add-on's shortest time is the longer one. Only
- * stackMany with two orders reads it (an add-on with one is drawn as it
- * always was). */
+ * is the WIDER range: an add-on's shortest time is the longer one. Asked
+ * with one order in the car as with two, since stackMany reads an add-on
+ * the same way for both (best is worst with one: 2 Dec 2026). It was asked
+ * only while carrying two, and with one order held the panel then typed the
+ * card off the reading's own `screen` alone: two of the corpus's six add-on
+ * texts lose their leg's plus signs and screen_type calls them 'uber.offer',
+ * so for those the pair row (off the offer line's `addon`) recorded $30/hr
+ * at both ends while the panel still drew "$30–40/hr". */
 function addOnAsCarded(read) {
   var o = scanner.offer;
-  if (!read || !o || !isAddOnCard(o) || !carryingTwo(Date.now())) return read;
+  if (!read || !o || !isAddOnCard(o)) return read;
   var c = Assemble.cardSeen(o, false), r = Assemble.cardSeen(read, true);
   if (!c || !r || c.pay === null || r.pay === null
       || Math.round(c.pay * 100) !== Math.round(r.pay * 100)
