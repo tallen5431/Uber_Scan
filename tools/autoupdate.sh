@@ -22,7 +22,13 @@
 #                answer, local changes, a branch that cannot fast-forward, the
 #                lock held, a dependency change, a commit rolled back before
 #   rolled back  the new code did not answer (or its scanner fell over): the
-#                checkout reset to the exact commit it was at, restarted again
+#                checkout reset to the exact commit it was at, restarted again.
+#                A run cut short between its merge and its health check (the
+#                car switched off) leaves the merge "pending" in the status
+#                file, and the next run finishes it: kept if the server
+#                passes the health check (answers as a process started after
+#                the merge, is the same process HEALTH_SETTLE later, its
+#                scanner not falling over), rolled back if it does not
 #
 # What it never does: stash, reset, clean or check out anything but a rollback
 # of its own merge; install a package; switch branches; touch the phone. A tree
@@ -182,12 +188,12 @@ short() { printf '%s' "${1:0:7}"; }
 # and the last real update are carried over from the file before, so a night
 # of "current" does not forget either.
 record() {
-    local outcome="$1" why="$2" from="${3:-}" to="${4:-}" note="${5:-}" refused="${6:-}"
+    local outcome="$1" why="$2" from="${3:-}" to="${4:-}" note="${5:-}" refused="${6:-}" drop="${7:-0}"
     say "$outcome${why:+: $why}${from:+ ($(short "$from")${to:+ -> $(short "$to")})}${note:+; $note}"
     [ "$DRY" = 1 ] && return 0
     as_owner mkdir -p "$(dirname "$STATUS_FILE")" 2>/dev/null
     OUTCOME="$outcome" WHY="$why" FROM="$from" TO="$to" NOTE="$note" REFUSED="$refused" \
-    BRANCH="$BRANCH" ROLE="$ROLE" COUNT="${COUNT:-}" NOW_S="$NOW" \
+    DROP="$drop" BRANCH="$BRANCH" ROLE="$ROLE" COUNT="${COUNT:-}" NOW_S="$NOW" \
     as_owner python3 - "$STATUS_FILE" <<'PY' || say "could not write the status file"
 import json, os, sys, time
 path = sys.argv[1]
@@ -230,6 +236,12 @@ if e['OUTCOME'] == 'updated':
     out['lastUpdate'] = {'at': out['at'], 'atMs': out['atMs'], 'from': out['from'], 'to': out['to']}
 elif isinstance(before.get('lastUpdate'), dict):
     out['lastUpdate'] = before['lastUpdate']
+# A merge whose health check has not answered yet (set_pending): kept through
+# any skip until an outcome settles it, so a run turned off or shut out by the
+# lock does not forget there is something to check.
+if e['OUTCOME'] not in ('updated', 'rolled back') and e.get('DROP') != '1' \
+        and isinstance(before.get('pending'), dict):
+    out['pending'] = before['pending']
 tmp = '%s.%d.part' % (path, os.getpid())
 with open(tmp, 'w', encoding='utf-8') as f:
     json.dump(out, f, indent=1)
@@ -237,6 +249,133 @@ with open(tmp, 'w', encoding='utf-8') as f:
 os.chmod(tmp, 0o644)
 os.replace(tmp, path)
 PY
+}
+
+# The merge about to be made, written into the status file before it is made
+# ("pending": from, to) and taken out by the outcome that settles it. Until
+# this, the rollback lived only inside the run that merged: merge, restart,
+# up to HEALTH_TIMEOUT + HEALTH_SETTLE (two minutes on the rig) waiting for
+# the server, then a reset if it never answered. The rig updates parked with
+# the engine running, and the car switched off is its normal shutdown; a key
+# turned in that window left the new commit checked out with nothing to say it
+# had never been checked, and if it could not serve, every later run skipped
+# on "the server did not answer" and nothing ever reset it. A marker that
+# cannot be written is no update: without it a power cut is the old blind spot.
+#
+# With it go what the later run needs to judge as this one would have:
+# whether a scanner was running (the health check holds the new code to it),
+# the real clock and this boot's id (to tell the process that was up before
+# the merge from one started after it; the test clock AUTOUPDATE_NOW is not
+# what a server's upMs is measured against, and a Pi has no RTC, so across a
+# reboot its clock cannot say which came first but the boot id can), and,
+# written again just before a rollback's reset, "rolling": a run cut between
+# that reset and its record left HEAD at "from" exactly as a run cut before
+# its merge does, and only this tells the commit to refuse from the one never
+# tried.
+set_pending() {
+    [ "$DRY" = 1 ] && return 0
+    as_owner mkdir -p "$(dirname "$STATUS_FILE")" 2>/dev/null
+    PFROM="$1" PTO="$2" PSCANNER="${3:-0}" PROLLING="${4:-0}" \
+    as_owner python3 - "$STATUS_FILE" <<'PY' 2>/dev/null
+import json, os, sys, time
+path = sys.argv[1]
+e = os.environ
+try:
+    with open(path, encoding='utf-8') as f:
+        st = json.load(f)
+    if not isinstance(st, dict):
+        st = {}
+except (OSError, ValueError):
+    st = {}
+try:
+    boot = open('/proc/sys/kernel/random/boot_id').read().strip()
+except OSError:
+    boot = ''
+st['pending'] = {'from': e['PFROM'], 'to': e['PTO'], 'atMs': int(time.time() * 1000),
+                 'scanner': e['PSCANNER'] == '1', 'boot': boot}
+if e['PROLLING'] == '1':
+    st['pending']['rolling'] = True
+tmp = '%s.%d.part' % (path, os.getpid())
+with open(tmp, 'w', encoding='utf-8') as f:
+    json.dump(st, f, indent=1)
+    f.write('\n')
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+PY
+}
+
+# The pending merge as "FROM TO SINCE SCANNER ROLLING", or nothing: an
+# unreadable file or a marker that is not two commit names is no marker.
+# SINCE is the epoch second an answering process must have started after to
+# be one the merge's restart started: the marker's own time on this boot, 0
+# (any process) when the machine has booted since, which restarted the server.
+pending_of() {
+    python3 - "$STATUS_FILE" <<'PY' 2>/dev/null
+import json, re, sys
+try:
+    p = json.load(open(sys.argv[1], encoding='utf-8')).get('pending')
+except (OSError, ValueError, AttributeError):
+    p = None
+if isinstance(p, dict):
+    a, b = p.get('from'), p.get('to')
+    if all(isinstance(x, str) and re.fullmatch(r'[0-9a-f]{40}([0-9a-f]{24})?', x) for x in (a, b)):
+        try:
+            boot = open('/proc/sys/kernel/random/boot_id').read().strip()
+        except OSError:
+            boot = ''
+        at = p.get('atMs')
+        since = 0
+        if isinstance(at, (int, float)) and not isinstance(at, bool) \
+                and not (boot and p.get('boot') and p.get('boot') != boot):
+            since = int(at // 1000)
+        print(a, b, since, 1 if p.get('scanner') is True else 0, 1 if p.get('rolling') is True else 0)
+PY
+}
+
+# The marker taken out and nothing else changed: the outcome it was waiting
+# for can no longer be told (the checkout is not at its commit).
+clear_pending() {
+    as_owner python3 - "$STATUS_FILE" <<'PY' 2>/dev/null || say "could not write the status file"
+import json, os, sys
+path = sys.argv[1]
+try:
+    with open(path, encoding='utf-8') as f:
+        st = json.load(f)
+except (OSError, ValueError):
+    raise SystemExit
+if not isinstance(st, dict) or 'pending' not in st:
+    raise SystemExit
+del st['pending']
+tmp = '%s.%d.part' % (path, os.getpid())
+with open(tmp, 'w', encoding='utf-8') as f:
+    json.dump(st, f, indent=1)
+    f.write('\n')
+os.chmod(tmp, 0o644)
+os.replace(tmp, path)
+PY
+}
+
+# The lock: one of us at a time, and never beside the nightly report.
+# Opened to append, as places_nightly.sh opens it, and never touched: that
+# script reads the lock's mtime to tell a wedged run from a running one.
+# Made by the owner when it is not there, so a root-made lock cannot shut the
+# owner's cron job out of its own file. Taken once a run (a cut-short update
+# takes it before the clock's gates, the rest after them); on a refusal it is
+# recorded, and LOCK_RC is what main returns.
+take_lock() {
+    [ "${LOCKED:-0}" = 1 ] && return 0
+    [ -e "$LOCK" ] || as_owner touch "$LOCK" 2>/dev/null
+    if ! exec 9>> "$LOCK"; then
+        record skipped "cannot open the lock ($LOCK)"
+        LOCK_RC=1
+        return 1
+    fi
+    if ! flock -n 9; then
+        record skipped "the lock is held (an update, a sync or the nightly report is running)"
+        LOCK_RC=0
+        return 1
+    fi
+    LOCKED=1
 }
 
 # GET a path of the local server, the body on stdout; non-zero when it did
@@ -302,11 +441,16 @@ PY
 
 # One look at the server after a restart: "ok", or why not. SINCE is when the
 # restart was asked for (epoch seconds); MIN_UP the seconds the process must
-# have been up (the settle's "it did not fall over meanwhile").
+# have been up (the settle's "it did not fall over meanwhile"). FELL_BEFORE,
+# when given, is the scanner's fall count at an earlier look of the same
+# process: a pending merge's later check (recover_pending) finds a process
+# that may have been up an hour of a shift, whose lifetime count can hold a
+# hiccup the camera came back from, so there the scanner is held to not
+# falling again during the settle rather than to never having fallen.
 look() {
     local body
     body="$(ask /api/status 5)" || { echo "no answer"; return; }
-    BODY="$body" SINCE="$1" MIN_UP="$2" WANT_SCANNER="$3" python3 - <<'PY'
+    BODY="$body" SINCE="$1" MIN_UP="$2" WANT_SCANNER="$3" FELL_BEFORE="${4:-}" python3 - <<'PY'
 import json, os, time
 e = os.environ
 try:
@@ -329,11 +473,34 @@ if isinstance(up, (int, float)):
         raise SystemExit
 if e['WANT_SCANNER'] == '1':
     sc = st.get('scanner') if isinstance(st.get('scanner'), dict) else {}
-    if (sc.get('fell') or 0) > 0 or not sc.get('running'):
+    fell = sc.get('fell') if isinstance(sc.get('fell'), (int, float)) else 0
+    if e['FELL_BEFORE'] != '':
+        # '-': the first count could not be read; only "running" is asked.
+        before = fell if e['FELL_BEFORE'] == '-' else int(e['FELL_BEFORE'])
+        if fell > before or not sc.get('running'):
+            print('its scanner is falling over (%s since the first look, running: %s)'
+                  % (max(0, fell - before), 'yes' if sc.get('running') else 'no'))
+            raise SystemExit
+    elif fell > 0 or not sc.get('running'):
         print('the scanner fell over after the restart')
         raise SystemExit
 print('ok')
 PY
+}
+
+# The scanner's lifetime fall count as the server says it now (0 when it does
+# not say, '-' when it did not answer: a slow answer on a busy Pi is no reason
+# to count every old fall against the new code): the FELL_BEFORE of a later
+# look.
+fell_now() {
+    local body
+    body="$(ask /api/status 5)" || { echo -; return; }
+    BODY="$body" python3 -c 'import json, os
+try:
+    f = json.loads(os.environ["BODY"]).get("scanner", {}).get("fell")
+except (ValueError, AttributeError):
+    f = None
+print(int(f) if isinstance(f, (int, float)) and not isinstance(f, bool) else 0)' 2>/dev/null || echo -
 }
 
 # Healthy after a restart: answers as a new process within HEALTH_TIMEOUT,
@@ -360,6 +527,110 @@ healthy() {
         fi
     fi
     return 0
+}
+
+# Does a process started after SINCE answer its status within HEALTH_TIMEOUT?
+# No restart came first, so an old process answering is not waited out: it
+# will not turn into the new code by itself. Prints why not, on failure.
+answers_within() {
+    local since="$1" deadline said
+    deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
+    while :; do
+        said="$(look "$since" 0 0)"
+        [ "$said" = ok ] && return 0
+        case "$said" in "the old process"*) echo "$said"; return 1 ;; esac
+        if [ "$(date +%s)" -ge "$deadline" ]; then
+            echo "$said after ${HEALTH_TIMEOUT}s"
+            return 1
+        fi
+        sleep 2
+    done
+}
+
+# A merge left pending by a run that never reached its outcome (set_pending):
+# finished now, the way that run would have finished it. Sets RECOVERED=1 when
+# main is to stop with this function's status; otherwise main carries on.
+#
+# It is asked before the clock's gates and the boot's, because the case it is
+# for is a rig that boots for a shift on code that cannot serve: waiting for
+# 22:00 or for half an hour of uptime is the shift lost. That does not break
+# "never during a shift": it restarts nothing that is working. The check is
+# the health check's own, less the restart it follows: an answer from a
+# process started after the merge, then HEALTH_SETTLE later the same process
+# (uberscan.service restarts a crashed server forever, so one that listens and
+# dies a few seconds later answers now and then, and only "it restarted
+# itself" catches it), with its scanner not falling over if one ran before
+# the merge (the server starts it at boot from the new code, so it is there to
+# be watched). A first version asked only for one answer and kept both of
+# those broken commits for good. The rollback it makes is of a server that
+# keeps dying or a scanner that keeps dying: no card is being read either way.
+# An old process still answering (a run killed after its merge, the machine
+# not rebooted) is the new code not started yet: left pending, not judged.
+recover_pending() {
+    local pend pfrom pto psince pscanner prolling at on said since after fell0
+    RECOVERED=0
+    pend="$(pending_of)"
+    [ -n "$pend" ] || return 0
+    read -r pfrom pto psince pscanner prolling <<< "$pend"
+    if ! take_lock; then RECOVERED=1; return "$LOCK_RC"; fi
+    at="$(g rev-parse HEAD 2>/dev/null)"
+    if [ "$prolling" = 1 ] && [ "$at" = "$pfrom" ] \
+            && g merge-base --is-ancestor "$pfrom" "$pto" 2>/dev/null; then
+        # A rollback cut short after its reset: the checkout is back where it
+        # was, and what is missing is the record that refuses the commit, without
+        # which the next eligible run merged it again for another round of
+        # restart and rollback. The server is not restarted here: after a power
+        # cut the boot started it from this checkout.
+        RECOVERED=1
+        record "rolled back" "an update's rollback was cut short after its reset (the power?); finished on a later run" "$pfrom" "$pto" "" "$pto"
+        return 3
+    fi
+    if [ "$at" != "$pto" ] || ! g merge-base --is-ancestor "$pfrom" "$pto" 2>/dev/null; then
+        # Cut before the merge or moved by hand since: whichever, the checkout
+        # is not the commit that was waiting, and nothing here is ours to undo.
+        say "an update left pending ($(short "$pfrom") -> $(short "$pto")) is not what is checked out (${at:+$(short "$at")}): forgotten, nothing touched"
+        [ "$DRY" = 1 ] || clear_pending
+        return 0
+    fi
+    RECOVERED=1
+    if said="$(answers_within "$psince")"; then
+        said=ok
+        if [ "$HEALTH_SETTLE" -gt 0 ] || [ "$pscanner" = 1 ]; then
+            fell0="$(fell_now)"
+            sleep "$HEALTH_SETTLE"
+            said="$(look "$psince" "$HEALTH_SETTLE" "$pscanner" "$fell0")"
+        fi
+        if [ "$said" = ok ]; then
+            COUNT="$(g rev-list --count "$pfrom..$pto" 2>/dev/null)"
+            record updated "" "$pfrom" "$pto" "the run that took it was cut short before its health check (the power?); it passed it on a later run"
+            return 0
+        fi
+    elif [[ "$said" == "the old process"* ]]; then
+        record skipped "$(short "$pto") is checked out but not yet started (the server answering is older than the update, cut short before its restart); left pending for the next restart or boot" "$pfrom" "$pto"
+        return 0
+    fi
+    on="$(g symbolic-ref --quiet --short HEAD 2>/dev/null)"
+    if [ "$on" != "$BRANCH" ] || [ -n "$(g status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+        record skipped "the server is not healthy at $(short "$pto") ($said), an update cut short before its health check, but the checkout is not as that update left it (nothing touched)" "$pfrom" "$pto"
+        return 0
+    fi
+    if [ "$DRY" = 1 ]; then
+        say "would roll back $(short "$pto") -> $(short "$pfrom"), an update cut short whose server is not healthy ($said); nothing changed (--dry-run)"
+        return 0
+    fi
+    # --- the rollback the cut-short run would have made: to the exact commit.
+    set_pending "$pfrom" "$pto" "$pscanner" 1 || true
+    g reset --quiet --hard "$pfrom"
+    since="$(date +%s)"
+    if ! restart > /dev/null 2>&1; then
+        after="; the restart after the rollback failed too"
+    elif ! after="$(healthy "$since" 0)"; then
+        after="; and after the rollback: $after"
+    else
+        after=""
+    fi
+    record "rolled back" "an update cut short before its health check, and its server was not healthy ($said)$after" "$pfrom" "$pto" "" "$pto"
+    return 3
 }
 
 restart() {
@@ -515,6 +786,11 @@ main() {
         fi
     done
 
+    # --- a merge an earlier run made and never saw answer (recover_pending).
+    local rc
+    recover_pending; rc=$?
+    [ "$RECOVERED" = 1 ] && return "$rc"
+
     # --- the clock's two gates, the rig's hourly runs. Said in the journal
     # only: the status file keeps what last happened.
     if [ -n "$UPDATE_HOURS" ]; then
@@ -536,20 +812,8 @@ main() {
         fi
     fi
 
-    # --- the lock: one of us at a time, and never beside the nightly report.
-    # Opened to append, as places_nightly.sh opens it, and never touched: that
-    # script reads the lock's mtime to tell a wedged run from a running one.
-    # Made by the owner when it is not there, so a root-made lock cannot shut
-    # the owner's cron job out of its own file.
-    [ -e "$LOCK" ] || as_owner touch "$LOCK" 2>/dev/null
-    if ! exec 9>> "$LOCK"; then
-        record skipped "cannot open the lock ($LOCK)"
-        return 1
-    fi
-    if ! flock -n 9; then
-        record skipped "the lock is held (an update, a sync or the nightly report is running)"
-        return 0
-    fi
+    # --- the lock (take_lock).
+    take_lock || return "$LOCK_RC"
 
     if [ "$ROLE" = rig ]; then
         if [ -n "$SYNC_UNIT" ] \
@@ -648,6 +912,29 @@ except Exception: print("")' "$STATUS_FILE" 2>/dev/null)"
         record skipped "$(short "$to") is not signed by a key this account trusts (VERIFY_SIGNED=1)" "$from" "$to"
         return 0
     fi
+    # --- a shift, asked again. The first look came before a fetch that may
+    # take FETCH_TIMEOUT (two minutes over a weak link): a driver who went
+    # online in it would have the server and scanner restarted under the
+    # shift's first card, the verdict lost and HEALTH_SETTLE on top. So the
+    # same question, the same judge, just before the merge; anything but a
+    # plain "idle" is still no.
+    if [ "$ROLE" = rig ]; then
+        if ! status="$(ask /api/status 10)"; then
+            record skipped "the server on port $PORT stopped answering during the fetch" "$from" "$to"
+            return 0
+        fi
+        newest="$(ask /api/journal/newest 30 || true)"
+        verdict="$(judge "$status" "$newest")"
+        case "$verdict" in
+            idle*) ;;
+            busy*) record skipped "a shift began during the fetch: $(sed -n '1s/^busy //p' <<< "$verdict")" "$from" "$to"
+                   return 0 ;;
+            *) record skipped "could not tell whether a shift began during the fetch" "$from" "$to"
+               return 0 ;;
+        esac
+        scanner_was=0
+        grep -qx 'scanner 1' <<< "$verdict" && scanner_was=1
+    fi
     count="$(g rev-list --count "$from..$to")"
     COUNT="$count"
     if [ "$DRY" = 1 ]; then
@@ -667,10 +954,14 @@ except Exception: print("")' "$STATUS_FILE" 2>/dev/null)"
 
     # --- the update itself.
     local said
+    if ! set_pending "$from" "$to" "${scanner_was:-0}"; then
+        record skipped "could not mark the update pending in $STATUS_FILE (nothing would roll it back after a power cut)" "$from" "$to"
+        return 0
+    fi
     if ! said="$(g merge --ff-only --quiet "$to" 2>&1)"; then
         # A refused fast-forward moves nothing (git checks before it writes),
         # so there is nothing of ours to undo, and nothing else is ours to.
-        record skipped "the fast-forward was refused: $(head -n 1 <<< "$said")" "$from" "$to"
+        record skipped "the fast-forward was refused: $(head -n 1 <<< "$said")" "$from" "$to" "" "" 1
         return 0
     fi
     local since why
@@ -685,6 +976,9 @@ except Exception: print("")' "$STATUS_FILE" 2>/dev/null)"
     fi
 
     # --- the rollback: its own merge and nothing else, to the exact commit.
+    # Marked first (set_pending's "rolling"), so a cut before the record still
+    # refuses the commit; a marker that will not write does not stop it.
+    set_pending "$from" "$to" "${scanner_was:-0}" 1 || true
     g reset --quiet --hard "$from"
     since="$(date +%s)"
     local after=""
