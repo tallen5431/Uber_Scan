@@ -5915,9 +5915,24 @@ def main():
     capture_size = (cap.get('width', 2328), cap.get('height', 1748))
     # Start from where the last run left off, but judge candidates against the
     # calibration itself — see QuadTracker.calibrated.
+    #
+    # ...and judge SIZE against what the last run adopted, when it adopted one
+    # against this same calibration. Without it every restart forgot a
+    # re-seated phone and stuck on the first bump again for the 30 s the
+    # re-baseline takes. quadAdoptedFor is the `quad` it was adopted against,
+    # so a recalibration or a Set box since simply makes it not match and it
+    # is ignored — none of their writers has to know the key exists.
+    resumed_size = (None if (args.no_track or manual) else
+                    TR.adopted_to_resume(cfg.get('quadAdopted'),
+                                         cfg.get('quadAdoptedFor'), cfg['quad']))
     tracker = None if (args.no_track or manual) else TR.QuadTracker(
         scanner.quad, scale=track_scale,
-        calibrated=np.array(cfg['quad'], dtype=np.float32))
+        calibrated=np.array(cfg['quad'], dtype=np.float32),
+        adopted=resumed_size)
+    if resumed_size is not None:
+        log('corners: judging size against the screen the last run adopted '
+            '(a re-seated phone), not the calibration, which is kept for '
+            'shape. Re-run calibration or ▣ Set box to start from scratch.')
 
     # Where the car is, when gpsd or a phone is willing to say. Off unless --gps was
     # given, and a bad address is a line on stderr rather than a refusal to
@@ -8121,12 +8136,21 @@ def main():
             jumps_before, lost_before = tracker.jumps, tracker.lost
             stalled_before = tracker.stalled
             rebased_before = tracker.rebaselines
+            centred_before = tracker.centred
             if tracker.update(luma, now):
                 scanner.quad = tracker.quad
                 # Where tracking has got to, kept apart from `quad`,
                 # which is the calibration and is written only by
                 # calibrate.py / autopilot.py.
                 cfg['trackedQuad'] = [[float(x), float(y)] for x, y in tracker.quad]
+                # ...and the size a recovery adopted, with the calibration it
+                # was adopted against, so the next start resumes it rather
+                # than refusing the re-seated phone all over again. Only the
+                # two recoveries move it. Saved with trackedQuad below: the
+                # jump is far past SAVE_DRIFT, so needs_save fires on it.
+                if (tracker.rebaselines > rebased_before
+                        or tracker.centred > centred_before):
+                    cfg['quadAdopted'], cfg['quadAdoptedFor'] = tracker.adopted_record()
             # A re-lock is a different rectangle, so it is a different
             # picture to read as surely as a different picture would be
             # — and the motion gate cannot see it, because it watches
@@ -8153,10 +8177,11 @@ def main():
                     'is not the size the stored calibration describes, and '
                     'has been steadily so for %ds, so the corners were '
                     'moved onto it and the SIZE the tracker judges against '
-                    'taken as out of date. The calibration itself is kept. '
+                    'taken as out of date. The calibration itself is kept, '
+                    'and the new size is remembered for the next start. '
                     'Reading carries on — but draw the boxes with ▣ Set '
-                    'box, or re-run calibration, when you can, or the '
-                    'next start will be stuck again.' % TR.RECOVER_AFTER)
+                    'box, or re-run calibration, when you can.'
+                    % TR.RECOVER_AFTER)
             elif tracker.jumps > jumps_before:
                 health.relocks += 1
                 log('corners re-locked: the phone is somewhere the stored '

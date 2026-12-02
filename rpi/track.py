@@ -168,7 +168,7 @@ class QuadTracker:
     def __init__(self, quad, scale=1.0, recheck=RECHECK_EVERY, agree=AGREE, ease=EASE,
                  save_drift=SAVE_DRIFT, save_every=SAVE_EVERY, calibrated=None,
                  recover_after=RECOVER_AFTER, centre_agree=CENTRE_AGREE,
-                 dispute_patience=DISPUTE_PATIENCE):
+                 dispute_patience=DISPUTE_PATIENCE, adopted=None):
         self.quad = np.asarray(quad, dtype=np.float32).reshape(4, 2)
         self.saved = self.quad.copy()
         # The screen as *calibrated*, which is not always where tracking starts.
@@ -202,13 +202,26 @@ class QuadTracker:
         # and then `wander` read 0.0 before the split and 241.9 after.
         #
         # Deliberately lopsided, because two fields holding a reference is two
-        # copies of a rule and copies drift. `adopted` has exactly ONE reader —
-        # same_size in looks_like_the_screen — and two writers: the two
-        # recovery paths. Anything else that reaches for a
-        # reference wants `calibrated`. A second reader here needs the question
-        # asked out loud in a comment: does this want the size that moved, or
-        # the screen that was calibrated?
-        self.adopted = self.calibrated.copy()
+        # copies of a rule and copies drift. `adopted` has exactly ONE reader
+        # that judges anything — same_size in looks_like_the_screen — and one
+        # that only carries it: adopted_record, which hands it to config.json
+        # and never weighs a candidate. Its writers are the two recovery paths
+        # and, at start-up only, the constructor's `adopted=`, which is fed
+        # nothing but what adopted_to_resume passed. Anything else that reaches
+        # for a reference wants `calibrated`. Another reader here needs the
+        # question asked out loud in a comment: does this want the size that
+        # moved, or the screen that was calibrated?
+        #
+        # `adopted=` is the size a recovery took last run, handed back at
+        # start-up (scan_pi.py keeps it beside trackedQuad, as quadAdopted).
+        # It started from a copy of the calibration every time, so a phone
+        # re-seated at 0.72x was refused again on every restart — autoupdate,
+        # a crash, every boot — and the first bump of the shift left the crop
+        # off the payout until the 30 s re-baseline fired once more. The
+        # caller is what decides whether the saved size still belongs to this
+        # calibration (adopted_to_resume); this only takes it.
+        self.adopted = (self.calibrated.copy() if adopted is None
+                        else np.asarray(adopted, dtype=np.float32).reshape(4, 2).copy())
         # One number or an (x, y) pair; the streams are not always the same
         # aspect ratio to the last pixel, and a couple of pixels of skew across
         # a 1700px screen is not worth being sloppy about.
@@ -635,6 +648,22 @@ class QuadTracker:
 
         return (same_size(candidate, self.adopted)
                 and same_shape(candidate, self.calibrated))
+    def adopted_record(self):
+        """The adopted size and the calibration it was adopted against, as
+        two JSON-ready corner lists. scan_pi.py writes it after a recovery
+        moves the size (rebaselines or centred went up), the only times it
+        changes.
+
+        The pair goes to disk together because the size alone is not enough to
+        trust at the next start: calibrate.py, autopilot.py and Set box each
+        write a fresh `quad`, and a size adopted against the old one says
+        nothing about the new. Keeping what it was adopted FOR lets the next
+        start throw it away without any of those writers having to know it
+        exists (adopted_to_resume).
+        """
+        return ([[float(x), float(y)] for x, y in self.adopted],
+                [[float(x), float(y)] for x, y in self.calibrated])
+
     def needs_save(self, now=None):
         """True when what is on disk is stale enough to be worth rewriting."""
         now = time.monotonic() if now is None else now
@@ -712,6 +741,42 @@ class QuadTracker:
 
 
 # --- geometry ---------------------------------------------------------------
+
+# How close, in capture pixels per corner, the calibration on disk has to be to
+# the one a saved size was adopted against for that size to be resumed. The two
+# are the same JSON numbers read back, so in practice they match exactly; the
+# slack is only so a float written and re-read is never what decides. A new
+# calibration lands tens of pixels away at the least.
+RESUME_MATCH = 0.5
+
+
+def _corners(value):
+    """Four finite (x, y) corners as a float32 array, or None."""
+    try:
+        quad = np.asarray(value, dtype=np.float32).reshape(4, 2)
+    except (TypeError, ValueError):
+        return None
+    return quad if np.all(np.isfinite(quad)) else None
+
+
+def adopted_to_resume(saved, saved_for, calibrated):
+    """The size a recovery adopted last run, if it still belongs to this
+    calibration; None otherwise, which means "judge against the calibration".
+
+    Refused when either half is missing or malformed, and when the calibration
+    it was adopted against is not the one in the file now — a recalibration or
+    a Set box since. Refusing is the old behaviour, so a bad value can only cost
+    what every restart cost before: one more recovery. And it is still only the
+    SIZE: shape is judged against `calibrated` whatever this returns, so a stale
+    or hand-edited value cannot let an Accept bar through.
+    """
+    kept, against, now = _corners(saved), _corners(saved_for), _corners(calibrated)
+    if kept is None or against is None or now is None:
+        return None
+    if not np.allclose(against, now, atol=RESUME_MATCH):
+        return None
+    return kept
+
 
 def distance(a, b):
     """Mean distance between corresponding corners."""

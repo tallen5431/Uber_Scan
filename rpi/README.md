@@ -2964,16 +2964,29 @@ read against another are refused on every check, forever, while the health line
 goes on saying the corners are held — see the note under **Calibrate** about a
 still of the wrong size.
 
-Four keys in `config.json` are about where to look, and they mean different
+Six keys in `config.json` are about where to look, and they mean different
 things.
 
 - **`quad`** is the calibration — the corners as found when you calibrated.
   Only calibration writes it. The corner tracker judges every candidate's SHAPE
-  against it always, and its SIZE against it until an automatic re-baseline
-  moves the size reference for the rest of that run. The file is untouched
-  either way, which is what `wander` on the health line is measured against.
+  against it always, and its SIZE against it until an automatic recovery (the
+  30-second re-baseline, or the centre rule) moves the size reference onto a
+  re-seated phone. That move outlives the run — see `quadAdopted` below — and
+  `quad` itself is untouched either way, which is what `wander` on the health
+  line is measured against.
 - **`trackedQuad`** is where the tracking has got to. Written while scanning so
   the next run resumes without re-converging; ignored by `--no-track`.
+- **`quadAdopted`** and **`quadAdoptedFor`** are the size reference a recovery
+  moved, and the `quad` it was moved against. Written together by the scan loop
+  whenever a recovery adopts a size, so a restart — an update, a crash, a boot —
+  judges size against the phone as it is now seated rather than refusing it
+  again for the 30 seconds a re-baseline takes. Resumed at start-up only while
+  `quadAdoptedFor` still matches `quad` to within half a pixel a corner
+  (`track.RESUME_MATCH`), so re-running calibration or ▣ Set box writes a new
+  `quad` and leaves them behind without anything having to delete them.
+  Deleting both by hand goes back to the calibrated size too. Never trusted for
+  shape, which is always judged against `quad`; ignored by `--no-track` and
+  while a box drawn by hand is in force.
 - **`cropBox`** pins the crop. Normally absent, and then the crop is placed per
   read from the measured geometry. `calibrate.py --full-screen` writes one, and
   you can put a `[x, y, w, h]` box there by hand — the escape hatch if the

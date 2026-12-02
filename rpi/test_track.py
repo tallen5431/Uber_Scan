@@ -394,6 +394,48 @@ ok_('...while the calibration itself is untouched',
 ok_('...so wander still reports the distance from it (%.1f)'
     % tr.status()['wander'], tr.status()['wander'] > 20.0)
 
+# --- ...and the adopted size outlives a restart ------------------------------
+# `adopted` began as a copy of the calibration on every construction, so the
+# next start judged the re-seated phone against the old size again: the first
+# bump of the shift past a nudge left the corners on the old rectangle until
+# RECOVER_AFTER ran out once more. Every boot, every autoupdate, every crash.
+# Driven the way scan_pi.py does it: the record written beside trackedQuad,
+# read back through JSON, handed to the next tracker as `adopted=`.
+import json                                                  # noqa: E402
+
+_kept, _kept_for = (json.loads(json.dumps(v)) for v in tr.adopted_record())
+_resumed = T.adopted_to_resume(_kept, _kept_for, json.loads(json.dumps(CAL.tolist())))
+ok_('the adopted size is resumed against the calibration it was adopted for',
+    _resumed is not None and np.allclose(_resumed, tr.adopted))
+_bumped = quad_at(450, 215, size=SMALLER)    # the re-seated phone, nudged 25px
+_cold = T.QuadTracker(tr.quad.copy(), calibrated=CAL.copy())
+_warm = T.QuadTracker(tr.quad.copy(), calibrated=CAL.copy(), adopted=_resumed)
+ok_('...the premise: without it, a restart refuses the re-seated phone again',
+    not _cold.looks_like_the_screen(_bumped))
+ok_('...and with it, the restart follows a nudge of it at once',
+    _warm.looks_like_the_screen(_bumped))
+# Followed, not just judged: the same bump, the same few checks, both trackers.
+settle(_cold, frame_with_phone(450, 215, size=SMALLER), 8, t0=100.0, step=1.0)
+settle(_warm, frame_with_phone(450, 215, size=SMALLER), 8, t0=100.0, step=1.0)
+ok_('...so the corners reach the bumped phone within a few checks (%.1fpx off; '
+    '%.1fpx without it)' % (T.distance(_warm.quad, _bumped), T.distance(_cold.quad, _bumped)),
+    T.distance(_warm.quad, _bumped) < T.distance(_cold.quad, _bumped) / 2.0)
+ok_('...while the calibration is still what shape and wander are judged against',
+    T.distance(_warm.calibrated, CAL) < 0.01 and _warm.status()['wander'] > 20.0)
+# A recalibration or a Set box writes a new `quad`, and a size adopted against
+# the old one says nothing about the new screen; nothing else clears the key.
+ok_('...but not once the calibration has changed under it',
+    T.adopted_to_resume(_kept, _kept_for, quad_at(380, 120).tolist()) is None)
+ok_('...nor with either half missing',
+    T.adopted_to_resume(_kept, None, CAL.tolist()) is None
+    and T.adopted_to_resume(None, _kept_for, CAL.tolist()) is None)
+ok_('...nor from a value that is not four corners',
+    T.adopted_to_resume([[1, 2], [3, 4]], _kept_for, CAL.tolist()) is None
+    and T.adopted_to_resume([[float('nan'), 0]] * 4, _kept_for, CAL.tolist()) is None
+    and T.adopted_to_resume('box', _kept_for, CAL.tolist()) is None)
+ok_('...and with nothing passed, size starts from the calibration as before',
+    np.allclose(T.QuadTracker(CAL.copy()).adopted, CAL))
+
 # ...and an intermittent detector cannot hide any of that.
 #
 # The miss branch cleared the stall clocks on EVERY blank check, so one check
