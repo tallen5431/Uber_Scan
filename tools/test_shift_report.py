@@ -1685,6 +1685,34 @@ _so = {o['id']: o for o in SR.strategy_orders(rep['orders'])}
 eq('[strategy] only a reliable order carries minutes; every order carries its hold',
    (_so['B']['actualMinutes'] is not None, _so['C']['actualMinutes'], _so['C']['endedAt'] is not None,
     _so['M']['endedAt'] == by['M'].get('expiredAt')), (True, None, True, True))
+# A pair only the overlap shows (review, Dec 2026): T1 taken 18:00 and
+# Dropped 18:30, T2 taken 18:10 and Dropped 18:40, neither drop row saying two
+# were carried (T2's drop came after T1 had gone, T1's from a build before
+# the field). Both clocks ran over 18:10-18:30, so both go to strategy.js as
+# carried together, and strategy.js counts both.
+_ovj = os.path.join(work, 'overlap.jsonl')
+with open(_ovj, 'w') as fh:
+    for r in [offer('T1', at(18, 0, day=18), 12.0, 25, 5.0), mark('T1', at(18, 0, 10, day=18), True),
+              offer('T2', at(18, 10, day=18), 11.0, 25, 5.0), mark('T2', at(18, 10, 10, day=18), True),
+              drop('T1', at(18, 30, day=18)), drop('T2', at(18, 40, day=18), carried=1),
+              offer('T3', at(19, 30, day=18), 9.0, 20, 4.0), mark('T3', at(19, 30, 10, day=18), True),
+              drop('T3', at(19, 52, day=18), carried=1)]:
+        fh.write(json.dumps(r) + '\n')
+_ovrep = SR.report(_ovj, None, '2026-03-18')
+_ovs = {o['id']: o for o in SR.strategy_orders(_ovrep['orders'])}
+eq('[together] an overlap-only pair: both orders go to strategy.js together, the lone order after them does not',
+   [(i, _ovs[i].get('together'), _ovs[i]['carried']) for i in ('T1', 'T2', 'T3')],
+   [('T1', True, 2), ('T2', True, 2), ('T3', False, 1)])
+eq('[together] ...the premise: no drop row says two, the overlap does',
+   [(o['id'], o['carried'], o['alongside']) for o in _ovrep['orders']],
+   [('T1', None, 'yes'), ('T2', 1, 'yes'), ('T3', 1, 'no')])
+_ovc = subprocess.run(['node', os.path.join(ROOT, 'tools', 'strategy.js')],
+                      input=json.dumps({'offers': SR.strategy_offers(SR.read_journal(_ovj)[0],
+                                                                     _ovrep['start'], _ovrep['end']),
+                                        'orders': list(_ovs.values()), 'target': None}).encode('utf-8'),
+                      stdout=subprocess.PIPE)
+eq('[together] ...and strategy.js counts both of the pair as carried together',
+   json.loads(_ovc.stdout.decode('utf-8'))['counts']['together'], 2)
 code_s, out_s = run(['--journal', _sj, '--day', '2026-03-16', '--to', '2026-03-17', '--strategy'])
 ok_('[strategy] --to: the section alone over the range, its lines and the curve (%r)' % out_s[:60],
     code_s == 0 and out_s.startswith('What $/hr to expect, 2026-03-16 to 2026-03-17')

@@ -2669,11 +2669,23 @@ def strategy_orders(orders_):
         rec = o.get('record') or {}
         flags = rec.get('flags') if isinstance(rec.get('flags'), list) else []
         end = o['end'] if o.get('end') is not None else o.get('expiredAt')
+        # CARRIED WITH ANOTHER, by either measure this file has: the drop
+        # row's count, or a Took-to-end that overlaps another's with both
+        # ends measured (_alongside's 'yes'). The drop row alone missed half
+        # of most pairs: the order dropped last usually has carried=1 at its
+        # own drop, though its clock ran over the stretch it shared, and
+        # strategy.js timed it as a lone order (review, Dec 2026). strategy.js
+        # timedOf reads `together` off carried >= 2, so an overlap raises the
+        # count it is given to 2 as well as saying `together` by name.
+        carried = o.get('carried')
+        together = (carried is not None and carried >= 2) or o.get('alongside') == 'yes'
+        if together and (carried is None or carried < 2):
+            carried = 2
         out.append({'id': o['id'], 'tookAt': took, 'endedAt': end, 'app': o.get('app'),
                     'timedBy': o.get('timedBy'),
                     'pay': o.get('pay'), 'cardMinutes': o.get('cardMinutes'),
                     'cardMiles': o.get('cardMiles'), 'addon': bool(o.get('addon')),
-                    'carried': o.get('carried'),
+                    'carried': carried, 'together': bool(together),
                     'actualMinutes': o.get('actualMinutes') if o['reliable'] else None,
                     'actualMiles': o.get('gpsMiles') if o['reliable'] else None,
                     'clockStepped': any(isinstance(f, str) and f.startswith('the clock stepped')
