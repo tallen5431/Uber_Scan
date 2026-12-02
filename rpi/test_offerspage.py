@@ -5156,6 +5156,228 @@ finally:
     import shutil as _kshutil
     _kshutil.rmtree(_kwork, ignore_errors=True)
 
+# --- [paid review] Close the shift asks about the trips Uber paid for -------
+#
+# A trip the earnings matcher tied to a card with no Took ("accepted on the
+# phone") was printed on the Money tab as "not counted as taken" and never
+# asked about: a PASS card was not in Close the shift at all, and every
+# earned figure reads the tick. A real server over an invented journal with
+# earnings rows already matched (no picture, no tesseract), as [rides paid]:
+#
+#   pv-pass  a PASS card, never ticked, matched to a trip ($11.25)   asked first
+#   pv-go    an ACCEPT card, never ticked, matched ($14.50)          asked first, once
+#   pv-tick  an ACCEPT card ticked on the panel, matched             not asked
+#   pv-open  an ACCEPT card, never ticked, no trip                   the panel's group
+#   pv-dd    a DoorDash card with a DoorDash trip                    not this question's
+#   pv-run   a Took that stood, put down by Drop (a taken run)       not asked
+#
+# Took on pv-pass must write the mark row and nothing else (`via: 'review'`,
+# never an order in the car); Passed on pv-go must leave the earnings match as
+# it stands. Unanswered, nothing is written: silence is never an accept. The
+# records CSV's trip_kind for the phone-accepted cards must be the offer row's
+# two legs' 'ride', which earnings.js ridesVsDeliveries says of them too, and
+# the Money tab's paid-against-card summary must be handed the window's taken
+# runs.
+PAID_REVIEW_PAGE = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const args = JSON.parse(process.argv[2]);
+  let browser = null;
+  for (const exe of JSON.parse(process.env.PW_EXES || '[]').concat([null])) {
+    try { browser = await chromium.launch(exe ? { executablePath: exe } : {}); break; }
+    catch (e) {}
+  }
+  if (!browser) { console.log(JSON.stringify({ skip: 'no chromium' })); return; }
+  const page = await browser.newPage({ viewport: { width: 360, height: 640 } });
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  // What the page hands earnings.js's rangeSummary, and what it says to the
+  // Trends tab's week card: the runs, by id.
+  await page.addInitScript(() => {
+    window.__runsSeen = [];
+    window.__heldRuns = [];
+    let E;
+    Object.defineProperty(window, 'Earnings', { configurable: true,
+      get: () => E,
+      set: (v) => {
+        E = v;
+        if (v && typeof v.rangeSummary === 'function') {
+          const real = v.rangeSummary;
+          v.rangeSummary = function (entries, records, opts) {
+            window.__runsSeen.push(((opts && opts.runs) || []).map((r) => r && r.id));
+            return real.apply(this, arguments);
+          };
+        }
+      } });
+    document.addEventListener('money:held', (e) => {
+      window.__heldRuns.push(((e.detail && e.detail.runs) || []).map((r) => r && r.id));
+    });
+  });
+  await page.goto(args.base + '/journal.html', { waitUntil: 'domcontentloaded' });
+  await page.click('#ranges button[data-days="0"]');
+  await page.waitForSelector('#review:not([hidden])', { timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  await page.evaluate(() => { const d = document.getElementById('review'); if (d) d.open = true; });
+  const look = () => page.evaluate(() => {
+    const flat = (n) => n ? (n.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    return {
+      says: flat(document.getElementById('reviewSays')),
+      groups: Array.from(document.querySelectorAll('#reviewList .group')).map(flat),
+      rows: Array.from(document.querySelectorAll('#reviewList .ask')).map((r) => ({
+        id: r.getAttribute('data-id'), paid: r.classList.contains('paid'),
+        under: flat(r.querySelector('.what em')),
+        took: r.querySelector('[data-review="took"]').getAttribute('aria-pressed'),
+        passed: r.querySelector('[data-review="passed"]').getAttribute('aria-pressed') })),
+      sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+    };
+  });
+  const out = { before: await look() };
+  const press = async (id, which) => {
+    const sel = '#reviewList .ask[data-id="' + id + '"] [data-review="' + which + '"]';
+    await page.click(sel, { timeout: 4000 }).catch(() => {});
+    await page.waitForTimeout(1500);
+  };
+  await press('pv-pass', 'took');
+  out.took = await look();
+  await press('pv-go', 'passed');
+  out.passed = await look();
+  out.runsSeen = await page.evaluate(() => window.__runsSeen);
+  out.heldRuns = await page.evaluate(() => window.__heldRuns);
+  const href = await page.evaluate(() => { const a = document.getElementById('recordsCsv'); return a && a.href; });
+  out.csv = href ? await page.evaluate((h) => fetch(h).then((r) => r.text()), href) : null;
+  out.errors = errs;
+  console.log(JSON.stringify(out));
+  await browser.close();
+})().catch((e) => console.log(JSON.stringify({ __crashed: String((e && e.stack) || e) })));
+"""
+
+_pwork = tempfile.mkdtemp()
+_pday0 = _dt.datetime.now().replace(hour=17, minute=0, second=0, microsecond=0) - _dt.timedelta(days=2)
+
+
+def _prows():
+    rows = []
+
+    def card(name, mins, state, app='uber'):
+        at = _kms(_pday0 + _dt.timedelta(minutes=mins))
+        rows.append({'id': name, 'at': at, 'firstAt': at, 'pay': 10.0, 'minutes': 20.0, 'miles': 6.0,
+                     'legs': 2, 'perHour': 24, 'grossPerHour': 30, 'cost': 1.8, 'costPerMile': 0.3,
+                     'target': 25, 'band': 15, 'whole': True, 'app': app, 'state': state,
+                     'pickup': 'Quillon Plaza'})
+        return at
+
+    def trip(name, at, amount, app='uber'):
+        rows.append({'v': 1, 'kind': 'earning', 'id': 'earn:' + name, 'key': app + ' ' + name,
+                     'seq': at + 7200000, 'at': at + 7200000, 'app': app,
+                     'date': (_pday0 - _dt.timedelta(hours=4)).strftime('%Y-%m-%d'),
+                     'startedAt': _dt.datetime.fromtimestamp((at + 60000) / 1000).strftime('%H:%M'),
+                     'amount': amount, 'tip': None, 'tipStatus': 'none', 'status': 'completed',
+                     'minutes': 20, 'seconds': 0, 'miles': 6.1,
+                     'match': {'status': 'matched', 'by': 'auto', 'offer': name, 'order': None,
+                               'offeredAt': at, 'tookAt': None, 'cardPay': 10.0, 'cardMiles': 6.0,
+                               'cardMinutes': 20, 'source': 'offer'}})
+
+    trip('pv-pass', card('pv-pass', 0, 'no'), 11.25)
+    trip('pv-go', card('pv-go', 30, 'go'), 14.50)
+    at = card('pv-tick', 60, 'go')
+    rows.append({'v': 1, 'kind': 'mark', 'id': 'pv-tick', 'at': at + 5000, 'accepted': True, 'via': 'panel'})
+    trip('pv-tick', at, 12.00)
+    card('pv-open', 90, 'go')
+    trip('pv-dd', card('pv-dd', 100, 'no', app='doordash'), 9.00, app='doordash')
+    at = card('pv-run', 120, 'go')
+    rows.append({'v': 1, 'kind': 'mark', 'id': 'pv-run', 'at': at + 5000, 'accepted': True, 'via': 'panel'})
+    rows.append({'v': 1, 'kind': 'drop', 'id': 'pv-run', 'at': at + 1500000, 'acceptedAt': at + 5000,
+                 'by': 'drop'})
+    return rows
+
+
+_prows_ = _prows()
+_ppath = os.path.join(_pwork, 'journal.jsonl')
+with open(_ppath, 'w') as _pfh:
+    _pfh.write(''.join(json.dumps(r) + '\n' for r in _prows_))
+_pport = free_port()
+_pproc = subprocess.Popen(['node', os.path.join(ROOT, 'server.js')],
+                          env=dict(os.environ, SCANNER='0', PORT=str(_pport), HTTPS_PORT='0', JOURNAL=_ppath,
+                                   PLACES_REPORT_DIR=os.path.join(_pwork, 'no-report'),
+                                   NUCBOX_PROBE_MS='0', GPSLOG_DIR=''),
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+_pbase = 'http://127.0.0.1:%d' % _pport
+try:
+    import urllib.request as _purl
+    import time as _ptime
+    for _ in range(120):
+        try:
+            _purl.urlopen(_pbase + '/api/earnings', timeout=1).read()
+            break
+        except Exception:
+            _ptime.sleep(0.1)
+    _pdriver = os.path.join(_pwork, 'paidreview.js')
+    open(_pdriver, 'w').write(PAID_REVIEW_PAGE)
+    _prun = subprocess.run(['node', _pdriver, json.dumps({'base': _pbase})],
+                           env=dict(os.environ, NODE_PATH=os.pathsep.join(NODE_PATHS),
+                                    PW_EXES=json.dumps([os.environ.get('CHROMIUM', '')])),
+                           capture_output=True, text=True, timeout=180)
+    _pv = json.loads((_prun.stdout or '{}').strip().split('\n')[-1] or '{}')
+    no_('[paid review] the browser driver ran (%r)' % _pv.get('__crashed'), _pv.get('__crashed') or _pv.get('skip'))
+    _p0 = _pv.get('before') or {}
+    eq('[paid review] the trips Uber paid for and nobody ticked are asked first, newest first, the PASS card '
+       'among them; then the panel\'s own; the ticked card, the taken run and the DoorDash trip are not asked',
+       [(r['id'], r['paid']) for r in _p0.get('rows') or []],
+       [('pv-go', True), ('pv-pass', True), ('pv-open', False)])
+    eq('[paid review] ...each saying what Uber paid, under its card',
+       [r['under'] for r in (_p0.get('rows') or [])[:2]], ['Uber paid $14.50', 'Uber paid $11.25'])
+    eq('[paid review] ...with neither answer pressed: nothing was marked on Uber\'s word',
+       [(r['took'], r['passed']) for r in _p0.get('rows') or []], [('false', 'false')] * 3)
+    ok_('[paid review] ...counted on the line (%r)' % _p0.get('says'),
+        '2 Uber paid for, not answered' in (_p0.get('says') or ''))
+    _pg = (_p0.get('groups') or [''])[0]
+    ok_('[paid review] ...and the group says Took counts it, and Passed leaves the match as it is (%r)' % _pg[:120],
+        'Press Took if you did' in _pg and 'nothing is counted on Uber\'s word alone' in _pg
+        and 'Passed is your word on the card only: it does not change the earnings match' in _pg)
+    eq('[paid review] ...two groups, the second the panel\'s', (_p0.get('groups') or [])[1:],
+       ['The cards the panel said ACCEPT or CLOSE CALL to:'])
+    with open(_ppath) as _pfh:
+        _pafter = [json.loads(l) for l in _pfh if l.strip()]
+    _pnew = _pafter[len(_prows_):]
+    eq('[paid review] Took writes the mark row and nothing else: accepted, via the review, never an order in the car',
+       [{k: r.get(k) for k in ('kind', 'id', 'accepted', 'via', 'inCar')} for r in _pnew],
+       [{'kind': 'mark', 'id': 'pv-pass', 'accepted': True, 'via': 'review', 'inCar': None},
+        {'kind': 'mark', 'id': 'pv-go', 'accepted': False, 'via': 'review', 'inCar': None}])
+    _p1 = _pv.get('took') or {}
+    eq('[paid review] ...the card stays in its place with Took pressed, and the count drops (%r)' % _p1.get('says'),
+       ([(r['id'], r['took']) for r in _p1.get('rows') or []][:2],
+        '1 Uber paid for, not answered' in (_p1.get('says') or '')),
+       ([('pv-go', 'false'), ('pv-pass', 'true')], True))
+    _pe = json.loads(_purl.urlopen(_pbase + '/api/earnings?days=0', timeout=5).read())
+    _pm = {(e.get('match') or {}).get('offer'): (e.get('match') or {}).get('status')
+           for e in _pe.get('entries') or []}
+    eq('[paid review] Passed leaves the earnings match as it stands',
+       (_pm.get('pv-go'), _pm.get('pv-pass')), ('matched', 'matched'))
+    _p2 = _pv.get('passed') or {}
+    eq('[paid review] ...and the card stays listed, Passed pressed, with none left to answer (%r)'
+       % _p2.get('says'),
+       ([(r['id'], r['passed']) for r in _p2.get('rows') or []][:1], 'Uber paid for' in (_p2.get('says') or '')),
+       ([('pv-go', 'true')], False))
+    import csv as _pcsv
+    import io as _pio
+    _pkind = [r.get('trip_kind') for r in _pcsv.DictReader(_pio.StringIO(_pv.get('csv') or ''))]
+    ok_('[paid review] the records CSV calls each phone-accepted two-leg card with no ride word a ride, as '
+        'ridesVsDeliveries does (%r)' % _pkind, _pkind.count('ride') >= 3 and 'delivery' not in _pkind)
+    ok_('[paid review] the Money tab\'s paid-against-card summary is handed the window\'s taken runs (%r)'
+        % _pv.get('runsSeen'), any('pv-run' in (s or []) for s in _pv.get('runsSeen') or []))
+    ok_('[paid review] ...and the week card is told them too (%r)' % _pv.get('heldRuns'),
+        any('pv-run' in (s or []) for s in _pv.get('heldRuns') or []))
+    eq('[paid review] at 360px no sideways scroll and no script error', (_p0.get('sideways'), _pv.get('errors')),
+       (False, []))
+finally:
+    _pproc.terminate()
+    try:
+        _pproc.wait(timeout=5)
+    except Exception:
+        _pproc.kill()
+    import shutil as _pshutil
+    _pshutil.rmtree(_pwork, ignore_errors=True)
+
 # --- [tabs] the page in groups (the owner, 15 Nov 2026) ---------------------
 #
 # "Consider improved ways to lay out the offers page for organizing all the
