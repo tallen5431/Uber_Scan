@@ -25,7 +25,8 @@
  *      minutes really taken against the card's, the GPS miles against the
  *      card's, and the actual $/hr against the card's, by app, card length,
  *      card $/hr, block and area — so a card's $/hr can be read as what such
- *      cards have actually paid.
+ *      cards have actually paid. Over the orders carried alone; one carried
+ *      together with another is counted beside (timedOf's CARRIED TOGETHER).
  *   3. THE ACCEPT-THRESHOLD CURVE. For each line T, what holding out for
  *      cards at T or more would have paid per hour of SHIFT, in a renewal
  *      model: free, offers at T+ arrive at λ(T) an hour; each pays pay(T) and
@@ -333,6 +334,55 @@ function holdOf(o) {
   return card !== null && card > 0 ? [took, took + card * 60000] : null;
 }
 
+/* A trip accepted on the phone with no Took: an earnings entry matched (or
+ * picked) to an offer with `source: 'offer'` (earnings.js: "accepted on the
+ * phone, no Took") is the app's own record that the trip happened, with its
+ * start and minutes. Before, only a Took made a hold, so every card that
+ * came during such a trip read free: section 7 called the good ones let go
+ * with nothing in the car, the waits ran through the trip, and section 3's
+ * free hours came out too large. Not silence read as an accept (AUDITS.md,
+ * Settled): Uber's screen says it paid for the trip; the card itself stays
+ * 'phone', neither taken nor let go.
+ *
+ * The hold runs from Uber's start to the finish its minutes imply
+ * (earnings.js startMs/endMs), moved onto the rig's clock by the match's
+ * offsetS, the sign score() matches with (the rig's moment = Uber's +
+ * offset). Uber's minutes ran 9 to 13 short of the rig's on the one evening
+ * compared (earnings.js uberTimingFor), so this under-holds a little: a card
+ * in the last minutes of such a trip can still read free. Left out: a
+ * canceled trip, an offer that has a Took (its hold is its own), a trip with
+ * no start or minutes, and one past HOLD_MAX_MIN. One hold per offer.
+ *
+ * The hold starts no earlier than just after the card's own sighting (the
+ * match's offeredAt, on the rig's clock). Uber's start is whole minutes,
+ * truncated, so it lands 0 to 59 s early by itself, and score() takes a
+ * sighting from 2 min before to 10 min after it even after the offset: held
+ * from Uber's start, the card that began the trip fell inside its own hold.
+ * On invented offers every 3 min (one seen at 19:21:20, accepted on the
+ * phone; Uber's trip 19:21 for 25 min) free went 20 to 11 and held 0 to 9,
+ * the accepted card among the 9, and every card between Uber's start and it
+ * read busy. A Took's hold never did this: it starts at the Took. A clamped
+ * start not before the finish holds nothing.
+ * `tookIds` the offers with a Took. */
+function uberHolds(earnings, tookIds) {
+  var out = [], seen = Object.create(null);
+  (earnings || []).forEach(function (e) {
+    var m = e && e.match;
+    if (!m || (m.status !== 'matched' && m.status !== 'picked') || m.source !== 'offer' || typeof m.offer !== 'string') return;
+    if (e.status === 'canceled' || tookIds[m.offer] || seen[m.offer]) return;
+    var s = E.startMs(e), f = E.endMs(e);
+    if (s === null || f === null || !(f > s) || (f - s) / 60000 > HOLD_MAX_MIN) return;
+    var off = (num(m.offsetS) || 0) * 1000;
+    var from = s + off, to = f + off, saw = num(m.offeredAt);
+    // A millisecond past the sighting: holds are half-open, [from, to).
+    if (saw !== null && saw + 1 > from) from = saw + 1;
+    if (!(to > from)) return;
+    seen[m.offer] = true;
+    out.push([from, to]);
+  });
+  return out;
+}
+
 function mergeRuns(items, gapMs) {
   var s = items.slice().sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
   var out = [];
@@ -399,11 +449,26 @@ function within(spans, t) {
 /* --- the orders ------------------------------------------------------------
  *
  * Each caller's order: { id (the offer's), tookAt, endedAt, app, pay,
- * cardMinutes, cardMiles, addon, carried, actualMinutes, actualMiles,
- * clockStepped }. `actualMinutes` is set ONLY where the caller's own rule
- * measured a delivery (null otherwise); `actualMiles` only where a GPS log or
- * the order record's odometer counted them. Joined to its offer by id for the
- * panel's $/hr, its block and its area. */
+ * cardMinutes, cardMiles, addon, carried, together, actualMinutes,
+ * actualMiles, clockStepped }. `actualMinutes` is set ONLY where the caller's
+ * own rule measured a delivery (null otherwise); `actualMiles` only where a
+ * GPS log or the order record's odometer counted them. Joined to its offer by
+ * id for the panel's $/hr, its block and its area.
+ *
+ * CARRIED TOGETHER. Each order is timed Took to its own end, so two orders
+ * in the car at once each count the stretch they shared: four invented
+ * pairs (20 card minutes, $15 and a 30-minute clock each, the second taken
+ * 10 minutes after the first) read a ratio of 1.5 and $30/hr, where each
+ * pair's 40 minutes for 40 card minutes was 1.0 and $45/hr. With carryTwo on
+ * (Oct 2026) that is the most frequent decision on the record, read about a
+ * third low. Such an order is marked `together` by the caller — its own
+ * overlap check (`together`: the shift report's alongside, the places
+ * report's strategyOrders), since the order dropped last of a pair says
+ * carried 1 at its drop, or `carried` 2 — and is left out of every figure
+ * that times a card (the ratios, r(T), the medians, the curve's slices),
+ * counted beside them as add-ons are. Its hold still stands. Whether two
+ * orders were in the car at once is the caller's call, as whether one was
+ * delivered is: this file's own fixtures time orders a second apart. */
 function timedOf(o, offer, area, stats) {
   var act = num(o.actualMinutes);
   if (act === null || !(act > 0)) { stats.unmeasured += 1; return null; }
@@ -412,6 +477,14 @@ function timedOf(o, offer, area, stats) {
   if (card === null || !(card > 0)) { stats.noCard += 1; return null; }
   if (o.clockStepped === true || act > HOLD_MAX_MIN) { stats.clock += 1; return null; }
   if (act < TOO_SOON * card) { stats.tooSoon += 1; return null; }
+  // A card whose pay the rig never read cleanly (suspect, partial, hidden:
+  // withPay's payUnread leaves o.pay at the misread figure and nulls
+  // perHour, so panelRate would rebuild a card $/hr off the misread too) is
+  // no evidence of what a card turned into. Section 1 leaves such offers out
+  // of every figure; a Boost+-only card read as $1.68 and taken landed here
+  // in the $0-15 band at $3.36 actual. Its hold still stands: the car was
+  // not free. Counted apart from section 1's `untrusted`, which is offers.
+  if (offer && !A.trustworthy(offer)) { stats.untrustedPay += 1; return null; }
   var pay = num(o.pay) !== null ? o.pay : (offer ? num(offer.pay) : null);
   if (pay === null) { stats.noCard += 1; return null; }
   var billed = offer ? cardMinutesOf(offer) : null;
@@ -426,7 +499,7 @@ function timedOf(o, offer, area, stats) {
            cardPH: cardPH, actualPH: (pay - cost) / (act / 60),
            cardPM: miles !== null && miles >= 0.1 ? pay / miles : null,
            cardMi: miles, actMi: actMi !== null && miles !== null && miles > 0 ? actMi : null,
-           together: num(o.carried) !== null && o.carried >= 2,
+           together: o.together === true || (num(o.carried) !== null && o.carried >= 2),
            at: num(o.tookAt), block: A.blockOf(o.tookAt), outing: outingOf(o.tookAt),
            hour: new Date(o.tookAt).getHours(),
            week: weekOf(o.tookAt), area: area,
@@ -438,14 +511,17 @@ function timedOf(o, offer, area, stats) {
 /* What a set of timed orders says, card against actual. The ratio is the
  * sum of actual minutes over the sum of card minutes — the ratio a stretch
  * of driving runs at, which is what turns a card's $/hr into a shift's —
- * with the median of the per-order ratios beside it for the typical order. */
-function actualsOf(name, list) {
+ * with the median of the per-order ratios beside it for the typical order.
+ * Over the orders carried alone: one carried together is counted in
+ * `together` and in no figure (the CARRIED TOGETHER note above). */
+function actualsOf(name, all) {
+  var list = all.filter(function (t) { return !t.together; });
   var withMi = list.filter(function (t) { return t.actMi !== null; });
   var enough = list.length >= RATIO_MIN_N;
   var ratio = enough ? sum(list.map(function (t) { return t.actMin; })) / sum(list.map(function (t) { return t.cardMin; })) : null;
   return {
     name: name, timed: list.length, byUber: list.filter(function (t) { return t.by === 'uber'; }).length,
-    together: list.filter(function (t) { return t.together; }).length,
+    together: all.length - list.length,
     ratio: r2(ratio),
     ratioMedian: enough ? r2(median(list.map(function (t) { return t.actMin / t.cardMin; }))) : null,
     cardPH: enough ? r2(median(list.map(function (t) { return t.cardPH; }))) : null,
@@ -1120,7 +1196,10 @@ function acceptedIds(list, orders, earnings) {
  *   a stack the driver made, and calling it "already out" would be the one
  *   thing surely wrong (advice.js busy's `stacked`). The hold is only as good
  *   as the Tooks: an untagged order leaves its cards reading free, which is a
- *   reason to tag them, said on the page, and not a reason to guess.
+ *   reason to tag them, said on the page, and not a reason to guess. The one
+ *   exception is not a guess: a trip Uber's earnings screen says was
+ *   accepted on the phone holds the car for Uber's own start and minutes
+ *   (uberHolds).
  *
  *   PASSED is the rest: good, free, not taken. Split into the ones the driver
  *   marked passed (`accepted: false`, the offers page's Passed) and the ones
@@ -1319,10 +1398,11 @@ function goldOf(list, inp, uberSlice, shiftH) {
     counts[kind] += 1;
     var addon = addOnCard(o);
     if (addon) counts.addons += 1;
-    var ph = null;
-    if (A.trustworthy(o) && num(o.pay) !== null) ph = panelRate(o, cardMinutesOf(o));
+    var ph = null, payTrusted = A.trustworthy(o) && num(o.pay) !== null;
+    if (payTrusted) ph = panelRate(o, cardMinutesOf(o));
     if (ph === null) counts.unpriced += 1;
     reqs.push({ id: o.id, seen: x.seen, addon: addon, tagged: kind === 'tagged', ph: ph, pay: num(o.pay),
+                payTrusted: payTrusted,
                 how: typeof o.id === 'string' ? took[o.id] || null : null });
   });
   reqs.sort(function (a, b) { return a.seen - b.seen; });
@@ -1385,10 +1465,16 @@ function goldOf(list, inp, uberSlice, shiftH) {
       everything: uberSlice.everything ? uberSlice.everything.gross : null
     };
     // What the Uber orders taken actually paid per hour on shift (their
-    // cards' pay), beside the kept line, for a rate below the goal.
-    var paid = reqs.filter(function (q) { return q.how && q.pay !== null; });
+    // cards' pay), beside the kept line, for a rate below the goal. Only a
+    // card whose pay was read cleanly (a trustworthy row): one never read
+    // cleanly kept its misread figure in `pay`, and was summed here as if
+    // paid. Counted beside. Not `ph`: a clean pay with no perHour and no
+    // card minutes has no $/hr, yet its pay is good, and this divides by
+    // shift hours, not card minutes.
+    var paid = reqs.filter(function (q) { return q.how && q.payTrusted; });
+    var unpricedTaken = reqs.filter(function (q) { return q.how && !q.payTrusted; }).length;
     line.earned = shiftH > 0 ? { orders: paid.length, perShiftHour: r2(sum(paid.map(function (q) { return q.pay; })) / shiftH),
-                                 hours: r2(shiftH) } : null;
+                                 hours: r2(shiftH), unpriced: unpricedTaken } : null;
   }
   return { goal: goal, window: GOLD_WINDOW, last: GOLD_LAST, ahead: GOLD_AHEAD, counts: counts, rig: rig, uber: uber,
            path: path, line: line };
@@ -1438,17 +1524,24 @@ function analyse(input) {
 
   // The orders: holds for the shift, timed ones for the ratios.
   var stats = { orders: 0, unmeasured: 0, addons: 0, noCard: 0, clock: 0, tooSoon: 0, rateFromPay: 0,
-                noEnd: 0 };
-  var holds = [], timed = [];
+                noEnd: 0, untrustedPay: 0 };
+  var holds = [], timedAll = [], tookIds = Object.create(null);
   (inp.orders || []).forEach(function (o) {
     if (!o || num(o.tookAt) === null) return;
     stats.orders += 1;
+    if (typeof o.id === 'string') tookIds[o.id] = true;
     var h = holdOf(o);
     if (h) holds.push(h);
     if (num(o.endedAt) === null) stats.noEnd += 1;
     var t = timedOf(o, byId[o.id] || null, areaById[o.id] || null, stats);
-    if (t) timed.push(t);
+    if (t) timedAll.push(t);
   });
+  // Every figure that times a card is over the orders carried alone.
+  var timed = timedAll.filter(function (t) { return !t.together; });
+  // ...and the trips accepted on the phone hold the car too (uberHolds),
+  // before the shift and the free time are worked out.
+  var phoneHolds = Array.isArray(inp.earnings) ? uberHolds(inp.earnings, tookIds) : [];
+  holds = holds.concat(phoneHolds);
 
   var heldU = mergeRuns(holds, 0);
   var runs = mergeRuns(points.map(function (p) { return [p, p]; }).concat(holds), BREAK_MIN * 60000)
@@ -1473,8 +1566,9 @@ function analyse(input) {
   counts.heldHours = r2(sum(heldU.map(function (h) { return (h[1] - h[0]) / 3600000; })));
   Object.keys(stats).forEach(function (k) { counts[k] = stats[k]; });
   counts.timed = timed.length;
-  counts.together = timed.filter(function (t) { return t.together; }).length;
+  counts.together = timedAll.length - timed.length;
   counts.timedByUber = timed.filter(function (t) { return t.by === 'uber'; }).length;
+  counts.heldByUber = phoneHolds.length;
 
   var cpm = num(inp.costPerMile) !== null ? inp.costPerMile : A.costPerMileIn(inp.offers || []);
   if (cpm !== null && !(cpm > 0)) cpm = null;
@@ -1532,23 +1626,25 @@ function analyse(input) {
   };
 
   /* 2. how cards turn into actuals */
+  // Over every timed order, so each row counts its own carried together
+  // beside its figures (actualsOf leaves them out of the figures).
   function groupRows(f, names) {
     return names.map(function (n, i) {
-      var l = timed.filter(function (t) { return f(t) === i; });
+      var l = timedAll.filter(function (t) { return f(t) === i; });
       return l.length ? actualsOf(n, l) : null;
     }).filter(Boolean);
   }
   var actual = {
-    all: actualsOf('every timed order', timed),
+    all: actualsOf('every timed order', timedAll),
     byApp: ['uber', 'doordash', 'unknown'].map(function (a) {
-      var l = timed.filter(function (t) { return (t.app || 'unknown') === a; });
+      var l = timedAll.filter(function (t) { return (t.app || 'unknown') === a; });
       return l.length ? actualsOf(a === 'unknown' ? 'app not read' : a === 'uber' ? 'Uber' : 'DoorDash', l) : null;
     }).filter(Boolean),
     byLength: groupRows(function (t) { return bandOf(t.cardMin, BANDS); }, BANDS.map(function (b) { return bandName(b, 'min'); })),
     byRate: groupRows(function (t) { return bandOf(t.cardPH, RATE_BANDS); }, RATE_BANDS.map(function (b) { return bandName(b, '$'); })),
     byBlock: groupRows(function (t) { return t.block; }, A.BLOCK_NAMES),
     byArea: inp.areaOf ? (function () {
-      var by = groupBy(timed.filter(function (t) { return t.area; }), function (t) { return t.area; });
+      var by = groupBy(timedAll.filter(function (t) { return t.area; }), function (t) { return t.area; });
       return Object.keys(by).sort(function (a, b) { return by[b].length - by[a].length || (a < b ? -1 : 1); })
         .map(function (k) { return actualsOf(k, by[k]); });
     }()) : null
@@ -1660,6 +1756,7 @@ function analyse(input) {
     var top = T.TOPS.indexOf(Number(inp.top)) >= 0 ? Number(inp.top) : PASSED_TOP;
     var given = inp.rulers && typeof inp.rulers === 'object' ? inp.rulers : null;
     passed = passedOf(offers, byId, how, seenAll, runs, heldU, top, given && given[top]);
+    passed.heldByUber = counts.heldByUber;
     passed.tops = T.TOPS.map(function (t) {
       var p = t === top ? passed : passedOf(offers, byId, how, seenAll, runs, heldU, t, given && given[t]);
       var g = p.all;
@@ -1713,7 +1810,7 @@ function groupBy(rows, key) {
  * Descriptive: nothing reads it but the two reports. */
 function cardVsPaid(earnings) {
   var used = [];
-  var counts = { entries: 0, matched: 0, pending: 0, unmatched: 0, noCard: 0, canceled: 0 };
+  var counts = { entries: 0, matched: 0, pending: 0, unmatched: 0, noCard: 0, canceled: 0, guessed: 0 };
   (earnings || []).forEach(function (e) {
     if (!e || typeof e.key !== 'string') return;
     counts.entries += 1;
@@ -1725,6 +1822,13 @@ function cardVsPaid(earnings) {
     if (e.status === 'canceled') { counts.canceled += 1; return; }
     if (num(e.amount) === null || num(m.cardPay) === null) { counts.noCard += 1; return; }
     if (e.tipStatus === 'pending' || e.tip === 'processing') { counts.pending += 1; return; }
+    // An amount guessed past a lost decimal point (earnings.js amountGuessed:
+    // "S2210" read as $22.10) is shown on the Money tab and never compared:
+    // compareOf, daySummary and rangeSummary all keep it out. This half had
+    // no such check, so one stray glyph put +$12 on a restaurant's row here
+    // while the Money tab left the same trip out. Counted, in no figure, in
+    // rangeSummary's order (canceled, no card, pending, then guessed).
+    if (e.amountGuessed) { counts.guessed += 1; return; }
     var at = E.startMs(e);
     var name = e.pickup && e.pickup.name ? String(e.pickup.name) : null;
     used.push({ app: e.app === 'uber' || e.app === 'doordash' ? e.app : 'unknown', name: name,
@@ -1768,7 +1872,10 @@ function cardVsPaid(earnings) {
 function paidLines(p) {
   if (!p || !p.counts.entries) return [];
   var a = p.all, c = p.counts;
-  var pend = c.pending ? ' (' + plural(c.pending, 'more', 'more') + ' with a tip still processing, left out)' : '';
+  var left = [];
+  if (c.pending) left.push(plural(c.pending, 'more', 'more') + ' with a tip still processing');
+  if (c.guessed) left.push(plural(c.guessed, 'amount') + ' read without the decimal point');
+  var pend = left.length ? ' (' + left.join('; ') + ', left out)' : '';
   if (!a.n) {
     return ['Card against what the app paid: no matched order with a settled figure yet' + pend
             + '; ' + plural(c.unmatched, 'trip') + ' not matched to an order.'];
@@ -1851,7 +1958,9 @@ function goldLines(gd, floors) {
              + 'Not a rule: no verdict, target or panel line reads it.');
     if (ln.kept && !ln.already && ln.earned && p && !p.reached) {
       out.push('Your Uber orders paid about ' + d2(ln.earned.perShiftHour) + '/hr on shift (their cards\' pay, '
-               + plural(ln.earned.orders, 'order') + ' over ' + hrs(ln.earned.hours) + '), against about '
+               + plural(ln.earned.orders, 'order') + ' over ' + hrs(ln.earned.hours)
+               + (ln.earned.unpriced ? '; ' + plural(ln.earned.unpriced, 'taken card') + ' whose pay was not read cleanly left out' : '')
+               + '), against about '
                + d2(ln.kept.value) + '/hr for the ' + d0(ln.kept.T) + '+ line.');
     }
   } else if (ln) {
@@ -1878,6 +1987,19 @@ function uberSaid(n) {
     + 'timed ' + (n === 1 ? 'it' : 'them') + ' (Uber\'s minutes run a little shorter than the rig\'s).' : '';
 }
 
+// The timed orders carried together with another, left out of the figure
+// (timedOf's CARRIED TOGETHER): said beside it, as Uber's timings are.
+function togetherSaid(n) {
+  return n ? ' ' + plural(n, 'more timed order was', 'more timed orders were') + ' carried together with another and left '
+    + 'out: each one\'s clock ran through the other\'s delivery, so the shared minutes would count twice.' : '';
+}
+
+// The timed orders left out because their card's pay was never read cleanly
+// (timedOf): said beside the figure they would have been in.
+function unreadSaid(n) {
+  return n ? ' ' + plural(n, 'more order', 'more orders') + ' timed but left out: the card\'s pay was never read cleanly.' : '';
+}
+
 /* Section 7 in words: what happened, in the past tense, each figure with its
  * n. Nothing in it says which card to take or let go. */
 function waitWords(wt, what) {
@@ -1894,7 +2016,9 @@ function passedLines(p) {
   // driver passed it, and no answer is its own count, before let go.
   var s = 'Good offers not taken on the record (the top ' + p.top + '% of this '
     + (p.report ? 'report\'s ' + p.n + ' offers' + (p.days ? ' over its ' + p.days + ' days' : '') : 'record\'s offers')
-    + ', ' + d2(p.cut) + '/hr or more on the panel): ' + g.good + ' seen; ' + g.busy + ' came with an order already in the car';
+    + ', ' + d2(p.cut) + '/hr or more on the panel): ' + g.good + ' seen; ' + g.busy + ' came with an order already in the car'
+    + (p.heldByUber ? ' (' + plural(p.heldByUber, 'trip') + ' accepted on the phone with no Took held the car for Uber\'s own '
+      + 'start and minutes, which end a little before the rig\'s would)' : '');
   var settled = g.taken + g.passed;
   s += '; of the ' + g.free + ' with none, you took ' + g.taken
     + (settled ? ' (' + pct(g.taken / settled) + ' of those taken or let go)' : '') + ', ' + g.unanswered
@@ -1940,11 +2064,12 @@ function lines(r) {
              + (a.mileRatio !== null ? ' and the miles driven ' + a.mileRatio.toFixed(2) + 'x the card\'s (' + a.milesN + ' with miles)' : '')
              + ', so a card\'s $/hr has turned into about card ÷ ' + a.ratio.toFixed(2) + ': a $25/hr card about '
              + d2(at25) + '/hr actual. The median timed order showed ' + d2(a.cardPH) + '/hr and made '
-             + d2(a.actualPH) + '/hr.' + uberSaid(a.byUber));
+             + d2(a.actualPH) + '/hr.' + uberSaid(a.byUber) + togetherSaid(a.together) + unreadSaid(c.untrustedPay));
   } else {
     out.push('Cards against what they took: ' + plural(a.timed, 'timed order') + ', fewer than the ' + r.floors.ratio
              + ' a ratio is taken over' + (c.orders ? ' (' + c.orders + ' taken, ' + c.unmeasured + ' not measured at the door)' : '')
-             + ', so the curve below takes the cards at their word.' + uberSaid(a.byUber));
+             + ', so the curve below takes the cards at their word.' + uberSaid(a.byUber) + togetherSaid(a.together)
+             + unreadSaid(c.untrustedPay));
   }
   // 3. the curve
   if (!cv.drawn || !cv.best) {
@@ -2034,7 +2159,7 @@ if (require.main === module) {
 
 module.exports = {
   analyse: analyse, lines: lines, dedupe: dedupe, mergeRuns: mergeRuns, subtract: subtract, hourPieces: hourPieces,
-  holdOf: holdOf, quantile: quantile, outingOf: outingOf, weekOf: weekOf, ladder: ladder, bestOf: bestOf,
+  holdOf: holdOf, uberHolds: uberHolds, quantile: quantile, outingOf: outingOf, weekOf: weekOf, ladder: ladder, bestOf: bestOf,
   GRID: GRID, MILE_GRID: MILE_GRID, BREAK_MIN: BREAK_MIN, DIST_MIN_N: DIST_MIN_N, CURVE_MIN_OFFERS: CURVE_MIN_OFFERS,
   RATIO_MIN_N: RATIO_MIN_N, CURVE_MIN_OUTINGS: CURVE_MIN_OUTINGS, BOOT_MIN_OUTINGS: BOOT_MIN_OUTINGS, BOOTS: BOOTS,
   cardVsPaid: cardVsPaid, paidLines: paidLines, PAID_MIN_N: PAID_MIN_N,

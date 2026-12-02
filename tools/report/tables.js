@@ -12,6 +12,9 @@ var AS = require('../../assemble.js');
 var OP = require('../../offer-parser.js');
 // What the app paid, for an order this report could not time (uberTimingFor).
 var E = require('../../earnings.js');
+// A trip accepted on the phone, held for Uber's own minutes (heldOf): the
+// Strategy tab's rule, not a second copy of it.
+var SG = require('../strategy.js');
 
 var ST = require('./stats.js');
 var PL = require('./place.js');
@@ -709,11 +712,22 @@ function spellsOf(fixes, held) {
   return out;
 }
 
-// The time an order was in the car: every takenRuns run, Took to put-down.
-function heldOf(taken) {
-  return (taken || []).filter(function (t) {
+// The time an order was in the car: every takenRuns run, Took to put-down;
+// and, where the report has the app's earnings, every trip accepted on the
+// phone with no Took, for Uber's own start and minutes (strategy.js
+// uberHolds, which says why and how short Uber's minutes run). Without them
+// a phone trip's parked minutes read as a spell with nothing in the car, on
+// the Busy tables, and its cards as waiting.
+function heldOf(taken, earnings) {
+  var runs = (taken || []).filter(function (t) {
     return t && typeof t.tookAt === 'number' && typeof t.endedAt === 'number' && t.endedAt >= t.tookAt;
   }).map(function (t) { return [t.tookAt, t.endedAt]; });
+  if (!Array.isArray(earnings) || !earnings.length) return runs;
+  var tookIds = Object.create(null);
+  (taken || []).forEach(function (t) {
+    if (t && typeof t.id === 'string' && typeof t.tookAt === 'number') tookIds[t.id] = true;
+  });
+  return runs.concat(SG.uberHolds(earnings, tookIds));
 }
 
 /* --- restaurants: every offer of a name, placed or not --------------------
@@ -1426,8 +1440,30 @@ function milesBetween(fixes, from, to) {
   return mi;
 }
 
+/* Carried together (strategy.js timedOf's CARRIED TOGETHER): a run whose
+ * time in the car overlaps another run's. Each order is timed Took to its
+ * own end, so the stretch two shared counts once for each, and the run's
+ * own `carried` (the drop row's, at its put-down) misses the order dropped
+ * last of a pair, which had only itself in the car by then. A run with no
+ * end is in the car for its card's minutes (strategy.js holdOf's floor); an
+ * end that only touches the next Took is no overlap. */
+function carriedTogether(runs) {
+  var spans = runs.map(function (t) {
+    var end = typeof t.endedAt === 'number' && t.endedAt >= t.tookAt ? t.endedAt
+      : typeof t.minutes === 'number' && t.minutes > 0 ? t.tookAt + t.minutes * 60000 : null;
+    return end === null ? null : [t.tookAt, end];
+  });
+  return spans.map(function (a, i) {
+    return !!a && spans.some(function (b, j) {
+      return j !== i && b && runs[j].id !== runs[i].id && b[0] < a[1] && b[1] > a[0];
+    });
+  });
+}
+
 function strategyOrders(taken, records, fixes, earnings) {
-  return (taken || []).filter(function (t) { return t && typeof t.tookAt === 'number'; }).map(function (t) {
+  var runs = (taken || []).filter(function (t) { return t && typeof t.tookAt === 'number'; });
+  var together = carriedTogether(runs);
+  return runs.map(function (t, i) {
     var real = realOf(t);
     // An order this report could not time, timed by Uber's own minutes and
     // miles where its trip was matched (earnings.js uberTimingFor): labelled
@@ -1439,7 +1475,7 @@ function strategyOrders(taken, records, fixes, earnings) {
     if (ub) {
       return { id: t.id, tookAt: t.tookAt, endedAt: typeof t.endedAt === 'number' ? t.endedAt : null, by: by,
                app: t.app || null, pay: t.pay, cardMinutes: t.minutes, cardMiles: t.miles,
-               addon: t.addon === true, carried: t.carried, actualMinutes: ub.minutes,
+               addon: t.addon === true, carried: t.carried, together: together[i], actualMinutes: ub.minutes,
                actualMiles: ub.miles, milesFrom: ub.miles !== null ? 'uber' : null, timedBy: 'uber',
                clockStepped: false };
     }
@@ -1458,7 +1494,7 @@ function strategyOrders(taken, records, fixes, earnings) {
     }
     return { id: t.id, tookAt: t.tookAt, endedAt: typeof t.endedAt === 'number' ? t.endedAt : null, by: by,
              app: t.app || null, pay: t.pay, cardMinutes: t.minutes, cardMiles: t.miles,
-             addon: t.addon === true, carried: t.carried, actualMinutes: real ? real.mins : null,
+             addon: t.addon === true, carried: t.carried, together: together[i], actualMinutes: real ? real.mins : null,
              actualMiles: miles, milesFrom: from, clockStepped: stepped };
   });
 }

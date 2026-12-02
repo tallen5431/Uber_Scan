@@ -176,6 +176,80 @@ ok('...and the summary says how many were Uber\'s',
    rU.lines.some(function (l) { return /2 of them were timed by Uber's earnings screen/.test(l); })
    && !r1.lines.some(function (l) { return /timed by Uber/.test(l); }));
 
+// A taken card whose pay the rig never read cleanly (withPay's payUnread: a
+// Boost+-only card read as $1.68, set aside as suspect, its perHour nulled)
+// is no evidence of what a card turned into: left out of the timed figures
+// and counted, while its hold still makes the car busy. Before, panelRate
+// rebuilt a $5.04 card $/hr off the misread, and it sat in a $0-15 band of
+// its own at $3.36 actual.
+var ordsX = ords.map(function (o, i) { return i === 0 ? Object.assign({}, o, { pay: 1.68 }) : o; });
+var unread = card(ords[0].id, ords[0].tookAt - 60000, 1.68, 20, 5,
+                  { suspect: true, payUnread: true, doubt: 'unread', perHour: null });
+var rX = S.analyse({ offers: two.concat([unread]), orders: ordsX, costPerMile: 0.3, target: 25 });
+eq('a taken card whose pay was never read cleanly is out of the timed figures and counted, its hold kept',
+   [rX.counts.timed, rX.counts.untrustedPay, rX.counts.untrusted, rX.actual.all.ratio, rX.actual.all.actualPH,
+    rX.counts.freeHours],
+   [5, 1, 1, 1.5, 20, 3]);
+eq('...no band is made of the misread', rX.actual.byRate.map(function (g) { return g.name; }), ['$30–40/hr']);
+ok('...and the summary says so beside the figure',
+   rX.lines.some(function (l) { return /1 more order timed but left out: the card's pay was never read cleanly\./.test(l); })
+   && !r1.lines.some(function (l) { return /never read cleanly/.test(l); }));
+
+/* Orders carried together. Four invented pairs, two each evening after the
+ * run: each order a 20-minute $15 card on a 30-minute clock, the second
+ * taken 10 minutes after the first, so each pair took 40 minutes for 40
+ * card minutes. Timed one by one, the shared 20 minutes count twice: ratio
+ * 240 / 160 = 1.5 and $30/hr, where the pair ran 1.0 and $45/hr. The first
+ * of each pair was dropped with the second in the car (carried 2); the
+ * second, dropped last, says carried 1, and only the caller's overlap check
+ * marks it: here the places report's own (tools/report/tables.js
+ * strategyOrders), off takenRuns-shaped runs put down by the GPS. */
+var TB = require('../tools/report/tables.js');
+function pairs(day, tag, h, m) {
+  var out = [];
+  for (var k = 0; k < 2; k++) {
+    var t0 = at(day, h, m || 0) + 1 + k * 40 * 60000;
+    out.push({ id: tag + 'p' + k + 'a', tookAt: t0, endedAt: t0 + 30 * 60000, by: 'gps', app: 'uber', pay: 15,
+               minutes: 20, miles: 5, carried: 2 });
+    out.push({ id: tag + 'p' + k + 'b', tookAt: t0 + 10 * 60000, endedAt: t0 + 40 * 60000, by: 'gps', app: 'uber', pay: 15,
+               minutes: 20, miles: 5, carried: 1 });
+  }
+  return out;
+}
+var stackRuns = pairs(2, 's', 19, 30).concat(pairs(3, 't', 19, 30));
+var stacked = TB.strategyOrders(stackRuns, [], null);
+eq('carried together: the places report marks both orders of every pair, the one dropped last by its overlap',
+   stacked.map(function (o) { return [o.carried, o.together, o.actualMinutes]; }),
+   [[2, true, 30], [1, true, 30], [2, true, 30], [1, true, 30], [2, true, 30], [1, true, 30], [2, true, 30], [1, true, 30]]);
+eq('...an end that only touches the next Took is no overlap, nor the same offer handed in twice',
+   [TB.strategyOrders([{ id: 'x1', tookAt: 0, endedAt: 600000, by: 'gps' }, { id: 'x2', tookAt: 600000, endedAt: 900000, by: 'gps' }], [], null)
+     .map(function (o) { return o.together; }),
+    TB.strategyOrders([{ id: 'x1', tookAt: 0, endedAt: 600000, by: 'gps' }, { id: 'x1', tookAt: 0, endedAt: 600000, by: 'gps' }], [], null)
+     .map(function (o) { return o.together; })], [[false, false], [false, false]]);
+var rS = S.analyse({ offers: two, orders: stacked, costPerMile: 0.3 });
+eq('...all eight are out of the ratio and the medians, counted beside, the curve on the cards\' word',
+   [rS.counts.timed, rS.counts.together, rS.actual.all.timed, rS.actual.all.together, rS.actual.all.ratio,
+    rS.actual.all.actualPH, rS.curve.ratioFrom, rS.curve.points[0].ratioFrom],
+   [0, 8, 0, 8, null, null, 'card', 'card']);
+near('...while their holds still keep the car busy', rS.counts.freeHours, 3);
+ok('...and the summary says why they are left out',
+   rS.lines.some(function (l) { return /8 more timed orders were carried together with another and left out/.test(l); }));
+// Beside six orders carried alone ($10, 20 card min, 30 min: $20/hr), the
+// eight after them, back to back, leave the figures as the six had them
+// alone: the median actual stays $20/hr (with the eight in it was $30), and
+// the curve is r1's.
+var mixed6 = ords.concat(TB.strategyOrders(pairs(2, 'u', 21).concat(pairs(3, 'v', 21)), [], null));
+var rM = S.analyse({ offers: two, orders: mixed6, costPerMile: 0.3, target: 25 });
+eq('...beside orders carried alone, the figures are theirs alone',
+   [rM.counts.timed, rM.counts.together, rM.actual.all.ratio, rM.actual.all.actualPH, rM.curve.best],
+   [6, 8, 1.5, 20, r1.curve.best]);
+eq('...each row of section 2 counts its own carried together', rM.actual.byApp.map(function (g) { return [g.name, g.timed, g.together]; }),
+   [['Uber', 6, 8]]);
+// The shift report's mark (its alongside check) is taken the same way.
+var marked = ords.map(function (o, i) { return i === 0 ? Object.assign({}, o, { together: true }) : o; });
+var rK = S.analyse({ offers: two, orders: marked });
+eq('...an order the caller marks together is left out, whatever its carried', [rK.counts.timed, rK.counts.together], [5, 1]);
+
 /* --- what is not counted --------------------------------------------------- */
 
 // A card read four times is one card, seen at its first reading.
@@ -354,6 +428,20 @@ var withCanceled = paidIn.concat([Object.assign(earned('c1', 'uber', 18, 9.5, 0,
 var pvc = S.cardVsPaid(withCanceled);
 eq('card vs paid: a trip canceled on the phone, matched to the order taken back, is counted and in no figure',
    [pvc.counts.canceled, pvc.all.n, pvc.all.card, pvc.all.paid], [1, 7, 52, 62]);
+// An amount read past a lost decimal point ("S2210" taken as $22.10, its
+// real line $2.10 behind a stray glyph) is shown on the Money tab and never
+// compared: earnings.js rangeSummary leaves it out, and so must this half,
+// or a restaurant's row reads +$12 "paid more than the card" here alone.
+var E = require('../earnings.js');
+var guessedIn = [earned('g1', 'uber', 18, 7, 9, 2, 'matched', 'Pretend Pizza'),
+                 Object.assign(earned('g2', 'uber', 18, 10.1, 22.1, null, 'matched', 'Sample Sushi'),
+                               { amountGuessed: true })];
+var pvg = S.cardVsPaid(guessedIn), rsg = E.rangeSummary(guessedIn, [], {});
+eq('card vs paid: an amount guessed past a lost decimal point is counted and in no figure, as rangeSummary has it',
+   [pvg.all.n, pvg.counts.guessed, pvg.all.paid, pvg.byRestaurant.length], [rsg.all.compared, rsg.all.guessed, 9, 1]);
+eq('...one compared, one guessed', [pvg.all.n, pvg.counts.guessed], [1, 1]);
+eq('...and the line names it beside the figure',
+   S.paidLines(pvg)[0].indexOf('over 1 matched order (1 amount read without the decimal point, left out), ') > 0, true);
 eq('card vs paid: the matched and settled are counted, the tip still processing left out and counted, '
    + 'the unmatched counted', [pv.all.n, pv.counts.pending, pv.counts.unmatched, pv.counts.entries], [7, 1, 2, 10]);
 eq('...cards, paid, the difference in all and the typical order\'s, the settled tips, more and less',
@@ -465,6 +553,24 @@ var phoneTrip = { key: 'tz1', app: 'uber', date: '2026-03-12', startedAt: '19:20
                   match: { status: 'matched', offer: 'j40', source: 'offer', said: 'accepted on the phone, no Took' } };
 var rx = S.analyse({ offers: G.concat(extra), orders: [tookOrder, addOrder], earnings: [phoneTrip] });
 var gx = rx.gold;
+// The orders-paid-per-hour figure beside the kept line sums only cards the
+// rig priced: with the folded accept's card read as suspect (its pay a
+// misread), it is counted beside and not summed as if paid.
+var extraX = extra.map(function (o) { return o.id === 'acc1' ? Object.assign({}, o, { suspect: true, pay: 1.68 }) : o; });
+var gxe = S.analyse({ offers: G.concat(extraX), orders: [tookOrder, addOrder], earnings: [phoneTrip] }).gold.line.earned;
+eq('gold: a taken card the rig could not price is left out of what the orders paid, and counted',
+   [gxe.orders, gxe.unpriced, gx.line.earned.orders, gx.line.earned.unpriced], [gx.line.earned.orders - 1, 1, gx.line.earned.orders, 0]);
+// ...but a clean pay with no $/hr (no perHour, no card minutes) is a pay
+// all the same: what the orders paid divides by shift hours, not card
+// minutes, so it stays summed.
+var extraN = extra.map(function (o) {
+  if (o.id !== 'acc1') return o;
+  var c = Object.assign({}, o); delete c.perHour; delete c.minutes; return c;
+});
+var gxn = S.analyse({ offers: G.concat(extraN), orders: [tookOrder, addOrder], earnings: [phoneTrip] }).gold;
+eq('gold: a taken card read cleanly but with no $/hr stays in what the orders paid',
+   [gxn.counts.unpriced, gxn.line.earned.orders, gxn.line.earned.unpriced, gxn.line.earned.perShiftHour],
+   [gx.counts.unpriced + 1, gx.line.earned.orders, 0, gx.line.earned.perShiftHour]);
 eq('gold: left out and counted — Trip Radar, Early look, DoorDash, a reservation',
    [gx.counts.radar, gx.counts.early, gx.counts.doordash, gx.counts.reserve], [1, 1, 1, 1]);
 eq('...a card with no tag read is counted, as unknown; add-ons counted by the same rule',
@@ -610,6 +716,69 @@ var ph = S.analyse(Object.assign(recP(), { boots: 20, earnings: [
   { key: 'e1', app: 'uber', amount: 15, match: { status: 'matched', offer: 'G1', source: 'offer', cardPay: 15 } }] })).passed;
 eq('...a card Uber\'s earnings screen matched with no Took is counted apart, neither taken nor let go',
    [ph.all.phone, ph.all.taken, ph.all.passed, ph.all.free], [1, 2, 4, 7]);
+// A trip accepted on the phone with no Took, and paid on Uber's earnings
+// screen: the app's own record says the car was out, from Uber's start for
+// its minutes, moved onto the rig's clock by the match's offset (rig = Uber
+// + offset, as score() matches). Uber says 1:58 for 10 min, the match says
+// the rig's clock ran 10 min ahead: 2:08 to 2:18 on the rig's, over G1 at
+// 2:10, which turns from let go to busy, and 10 min leave the free hours.
+// Without the offset the trip would end at 2:08, before G1. Left out: one
+// matched to G2, which has a Took (its own hold), and a canceled trip.
+var phoneHold = { key: 'e9', app: 'uber', date: '2026-03-16', startedAt: '01:58', minutes: 10, amount: 5,
+                  match: { status: 'matched', offer: 'pf1', source: 'offer', cardPay: 5, offsetS: 600 } };
+var phH = S.analyse(Object.assign(recP(), { boots: 20, earnings: [phoneHold,
+  { key: 'e8', app: 'uber', date: '2026-03-16', startedAt: '02:30', minutes: 30, amount: 15,
+    match: { status: 'matched', offer: 'G2', source: 'offer', cardPay: 15 } },
+  { key: 'e7', app: 'uber', date: '2026-03-16', startedAt: '04:20', minutes: 20, amount: 0, status: 'canceled',
+    match: { status: 'matched', offer: 'pf30', source: 'offer', cardPay: 5 } }] }));
+eq('a trip accepted on the phone holds the car for Uber\'s minutes: G1 in it is busy, not let go',
+   [phH.counts.heldByUber, phH.passed.all.busy, phH.passed.all.passed, phH.passed.all.unanswered, phH.passed.all.taken],
+   [1, 4, 4, 3, 2]);
+near('...and its minutes leave the free hours', phH.counts.freeHours, rP.counts.freeHours - 10 / 60, 0.011);
+eq('...the offset taken with score()\'s sign: without it the trip ends before G1',
+   [S.uberHolds([phoneHold], {}), S.uberHolds([Object.assign({}, phoneHold, { match: Object.assign({}, phoneHold.match, { offsetS: 0 }) })], {})],
+   [[[at(17, 2, 8), at(17, 2, 18)]], [[at(17, 1, 58), at(17, 2, 8)]]]);
+ok('...and section 7 says so, beside the busy count',
+   S.passedLines(phH.passed)[0].indexOf('4 came with an order already in the car (1 trip accepted on the phone with no Took held '
+     + 'the car for Uber\'s own start and minutes, which end a little before the rig\'s would)') > 0
+   && S.passedLines(rP.passed)[0].indexOf('accepted on the phone') < 0);
+eq('...and with no earnings handed, nothing is held by Uber', rP.counts.heldByUber, 0);
+// The places report's held time (its Busy tables' spells, its waiting line)
+// holds the same trip by the same rule; one with a Took run is its run's.
+var heldRun = { id: 'G2', tookAt: at(17, 2, 31), endedAt: at(17, 3, 0) };
+eq('...the places report\'s held time takes the phone trip too, by the same rule, and only where earnings are handed',
+   [TB.heldOf([heldRun], [phoneHold, Object.assign({}, phoneHold, { key: 'e6', match: Object.assign({}, phoneHold.match, { offer: 'G2' }) })]),
+    TB.heldOf([heldRun])],
+   [[[at(17, 2, 31), at(17, 3, 0)], [at(17, 2, 8), at(17, 2, 18)]], [[at(17, 2, 31), at(17, 3, 0)]]]);
+// The card that began a phone trip is not inside its own hold. Uber's start
+// is whole minutes (truncated) and score() takes a sighting up to 10 min
+// after it, so the hold starts just after the card's own sighting (the
+// match's offeredAt). Twenty cards three minutes apart, oc7 seen 19:21:20
+// and accepted on the phone; Uber says 19:21 for 25 min. Held from Uber's
+// minute, oc7 sat in its own hold: free 20 to 11, held 0 to 9.
+var phoneEve = [];
+for (var pe = 0; pe < 20; pe++) phoneEve.push(card('oc' + pe, at(18, 19, 0, 20) + pe * 180000, 5, 30, 3));
+function phoneTripAt(startedAt, minutes) {
+  return { key: 'eo', app: 'uber', date: '2026-03-18', startedAt: startedAt, minutes: minutes, amount: 5,
+           match: { status: 'matched', offer: 'oc7', source: 'offer', cardPay: 5, offsetS: 0,
+                    offeredAt: at(18, 19, 21, 20) } };
+}
+var peBare = S.analyse({ offers: phoneEve, orders: [], boots: 20 });
+var peOwn = S.analyse({ offers: phoneEve, orders: [], boots: 20, earnings: [phoneTripAt('19:21', 25)] });
+eq('a phone trip\'s hold starts after the card that began it: that card stays free, the 8 after it in the trip are held',
+   [peBare.counts.free, peBare.counts.held, peOwn.counts.free, peOwn.counts.held, peOwn.passed.all.phone],
+   [20, 0, 12, 8, 1]);
+// Uber's start three minutes before the phone card: oc6 at 19:18:20 came
+// before the trip was taken, and is not busy.
+var peEarly = S.analyse({ offers: phoneEve, orders: [], boots: 20, earnings: [phoneTripAt('19:18', 28)] });
+eq('...a card between Uber\'s start and the phone card is not busy (free, not held)',
+   [peEarly.counts.free, peEarly.counts.held], [12, 8]);
+eq('...the hold itself: just after the sighting to Uber\'s finish; none where the sighting is past the finish',
+   [S.uberHolds([phoneTripAt('19:18', 28)], {}),
+    S.uberHolds([phoneTripAt('19:00', 20)], {})],
+   [[[at(18, 19, 21, 20) + 1, at(18, 19, 46)]], []]);
+eq('...and the places report\'s held time starts there too',
+   TB.heldOf([], [phoneTripAt('19:21', 25)]), [[at(18, 19, 21, 20) + 1, at(18, 19, 46)]]);
 eq('...the other rulers beside it, each worked by the same function (at 50%, the cut is $10 and every card is good)',
    pp.tops.map(function (t) { return [t.top, t.cut, t.good]; }), [[10, 30, 10], [20, 14, 10], [30, 10, 50], [50, 10, 50]]);
 var pLines = S.passedLines(pp);

@@ -2530,10 +2530,13 @@ try:
         and _gd.get('of') == 'Uber\u2019s screen: 21 of 100 \u00b7 the rig saw 19 of 100')
     eq('[gold] ...the bar filled to the rate, the goal ticked at 25%', (_gd.get('fill'), _gd.get('goal')),
        ('21%', 'calc(25% - 1px)'))
+    # The trip accepted on the phone holds the car for Uber's 24 minutes
+    # (strategy.js uberHolds), so the cards in it are not free: $21.51 and
+    # $20.68, where they read $21.59 and $20.74 with that trip's minutes free.
     eq('[gold] the two lines and the gap, worded "the line that would have"', (_gd.get('tiles') or [])[:3],
-       ['The line that would have paid most $20+/hr ~$21.59/hr on shift \u00b7 18% of requests',
-        'The best that keeps 25% $18+/hr ~$20.74/hr \u00b7 27% of requests',
-        'Keeping 25% costs ~$0.85/hr on this record'])
+       ['The line that would have paid most $20+/hr ~$21.51/hr on shift \u00b7 18% of requests',
+        'The best that keeps 25% $18+/hr ~$20.68/hr \u00b7 27% of requests',
+        'Keeping 25% costs ~$0.83/hr on this record'])
     ok_('[gold] ...the path to the goal from Uber\'s window, worst case',
         any(t.startswith('To reach 25%') and 'worst case' in t for t in _gd.get('tiles') or []))
     ok_('[gold] the full lines: the rig\'s count with phone accepts and what was left out, Uber\'s typed '
@@ -2541,7 +2544,7 @@ try:
         any('accepted 19 of the last 100 exclusive requests (19%)' in l and '1 was accepted on the phone' in l
             and '2 Trip Radar cards' in l for l in _gd.get('lines') or [])
         and any(l.startswith("Uber's own screen (typed): 21 of 100") for l in _gd.get('lines') or [])
-        and any('keeping 25% costs about $0.85/hr' in l and 'Not a rule' in l for l in _gd.get('lines') or [])
+        and any('keeping 25% costs about $0.83/hr' in l and 'Not a rule' in l for l in _gd.get('lines') or [])
         and any("Check Uber Pro's own terms" in l for l in _gd.get('lines') or []))
     no_('[gold] ...and never tells the driver to accept or decline a card',
         any(re.search(r'\b(accept|decline) (this|it)\b', l, re.I) for l in _gd.get('lines') or []))
