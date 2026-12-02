@@ -195,6 +195,61 @@ ok('...and the summary says so beside the figure',
    rX.lines.some(function (l) { return /1 more order timed but left out: the card's pay was never read cleanly\./.test(l); })
    && !r1.lines.some(function (l) { return /never read cleanly/.test(l); }));
 
+/* Orders carried together. Four invented pairs, two each evening after the
+ * run: each order a 20-minute $15 card on a 30-minute clock, the second
+ * taken 10 minutes after the first, so each pair took 40 minutes for 40
+ * card minutes. Timed one by one, the shared 20 minutes count twice: ratio
+ * 240 / 160 = 1.5 and $30/hr, where the pair ran 1.0 and $45/hr. The first
+ * of each pair was dropped with the second in the car (carried 2); the
+ * second, dropped last, says carried 1, and only the caller's overlap check
+ * marks it: here the places report's own (tools/report/tables.js
+ * strategyOrders), off takenRuns-shaped runs put down by the GPS. */
+var TB = require('../tools/report/tables.js');
+function pairs(day, tag, h, m) {
+  var out = [];
+  for (var k = 0; k < 2; k++) {
+    var t0 = at(day, h, m || 0) + 1 + k * 40 * 60000;
+    out.push({ id: tag + 'p' + k + 'a', tookAt: t0, endedAt: t0 + 30 * 60000, by: 'gps', app: 'uber', pay: 15,
+               minutes: 20, miles: 5, carried: 2 });
+    out.push({ id: tag + 'p' + k + 'b', tookAt: t0 + 10 * 60000, endedAt: t0 + 40 * 60000, by: 'gps', app: 'uber', pay: 15,
+               minutes: 20, miles: 5, carried: 1 });
+  }
+  return out;
+}
+var stackRuns = pairs(2, 's', 19, 30).concat(pairs(3, 't', 19, 30));
+var stacked = TB.strategyOrders(stackRuns, [], null);
+eq('carried together: the places report marks both orders of every pair, the one dropped last by its overlap',
+   stacked.map(function (o) { return [o.carried, o.together, o.actualMinutes]; }),
+   [[2, true, 30], [1, true, 30], [2, true, 30], [1, true, 30], [2, true, 30], [1, true, 30], [2, true, 30], [1, true, 30]]);
+eq('...an end that only touches the next Took is no overlap, nor the same offer handed in twice',
+   [TB.strategyOrders([{ id: 'x1', tookAt: 0, endedAt: 600000, by: 'gps' }, { id: 'x2', tookAt: 600000, endedAt: 900000, by: 'gps' }], [], null)
+     .map(function (o) { return o.together; }),
+    TB.strategyOrders([{ id: 'x1', tookAt: 0, endedAt: 600000, by: 'gps' }, { id: 'x1', tookAt: 0, endedAt: 600000, by: 'gps' }], [], null)
+     .map(function (o) { return o.together; })], [[false, false], [false, false]]);
+var rS = S.analyse({ offers: two, orders: stacked, costPerMile: 0.3 });
+eq('...all eight are out of the ratio and the medians, counted beside, the curve on the cards\' word',
+   [rS.counts.timed, rS.counts.together, rS.actual.all.timed, rS.actual.all.together, rS.actual.all.ratio,
+    rS.actual.all.actualPH, rS.curve.ratioFrom, rS.curve.points[0].ratioFrom],
+   [0, 8, 0, 8, null, null, 'card', 'card']);
+near('...while their holds still keep the car busy', rS.counts.freeHours, 3);
+ok('...and the summary says why they are left out',
+   rS.lines.some(function (l) { return /8 more timed orders were carried together with another and left out/.test(l); }));
+// Beside six orders carried alone ($10, 20 card min, 30 min: $20/hr), the
+// eight after them, back to back, leave the figures as the six had them
+// alone: the median actual stays $20/hr (with the eight in it was $30), and
+// the curve is r1's.
+var mixed6 = ords.concat(TB.strategyOrders(pairs(2, 'u', 21).concat(pairs(3, 'v', 21)), [], null));
+var rM = S.analyse({ offers: two, orders: mixed6, costPerMile: 0.3, target: 25 });
+eq('...beside orders carried alone, the figures are theirs alone',
+   [rM.counts.timed, rM.counts.together, rM.actual.all.ratio, rM.actual.all.actualPH, rM.curve.best],
+   [6, 8, 1.5, 20, r1.curve.best]);
+eq('...each row of section 2 counts its own carried together', rM.actual.byApp.map(function (g) { return [g.name, g.timed, g.together]; }),
+   [['Uber', 6, 8]]);
+// The shift report's mark (its alongside check) is taken the same way.
+var marked = ords.map(function (o, i) { return i === 0 ? Object.assign({}, o, { together: true }) : o; });
+var rK = S.analyse({ offers: two, orders: marked });
+eq('...an order the caller marks together is left out, whatever its carried', [rK.counts.timed, rK.counts.together], [5, 1]);
+
 /* --- what is not counted --------------------------------------------------- */
 
 // A card read four times is one card, seen at its first reading.

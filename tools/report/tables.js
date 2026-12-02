@@ -1426,8 +1426,30 @@ function milesBetween(fixes, from, to) {
   return mi;
 }
 
+/* Carried together (strategy.js timedOf's CARRIED TOGETHER): a run whose
+ * time in the car overlaps another run's. Each order is timed Took to its
+ * own end, so the stretch two shared counts once for each, and the run's
+ * own `carried` (the drop row's, at its put-down) misses the order dropped
+ * last of a pair, which had only itself in the car by then. A run with no
+ * end is in the car for its card's minutes (strategy.js holdOf's floor); an
+ * end that only touches the next Took is no overlap. */
+function carriedTogether(runs) {
+  var spans = runs.map(function (t) {
+    var end = typeof t.endedAt === 'number' && t.endedAt >= t.tookAt ? t.endedAt
+      : typeof t.minutes === 'number' && t.minutes > 0 ? t.tookAt + t.minutes * 60000 : null;
+    return end === null ? null : [t.tookAt, end];
+  });
+  return spans.map(function (a, i) {
+    return !!a && spans.some(function (b, j) {
+      return j !== i && b && runs[j].id !== runs[i].id && b[0] < a[1] && b[1] > a[0];
+    });
+  });
+}
+
 function strategyOrders(taken, records, fixes, earnings) {
-  return (taken || []).filter(function (t) { return t && typeof t.tookAt === 'number'; }).map(function (t) {
+  var runs = (taken || []).filter(function (t) { return t && typeof t.tookAt === 'number'; });
+  var together = carriedTogether(runs);
+  return runs.map(function (t, i) {
     var real = realOf(t);
     // An order this report could not time, timed by Uber's own minutes and
     // miles where its trip was matched (earnings.js uberTimingFor): labelled
@@ -1439,7 +1461,7 @@ function strategyOrders(taken, records, fixes, earnings) {
     if (ub) {
       return { id: t.id, tookAt: t.tookAt, endedAt: typeof t.endedAt === 'number' ? t.endedAt : null, by: by,
                app: t.app || null, pay: t.pay, cardMinutes: t.minutes, cardMiles: t.miles,
-               addon: t.addon === true, carried: t.carried, actualMinutes: ub.minutes,
+               addon: t.addon === true, carried: t.carried, together: together[i], actualMinutes: ub.minutes,
                actualMiles: ub.miles, milesFrom: ub.miles !== null ? 'uber' : null, timedBy: 'uber',
                clockStepped: false };
     }
@@ -1458,7 +1480,7 @@ function strategyOrders(taken, records, fixes, earnings) {
     }
     return { id: t.id, tookAt: t.tookAt, endedAt: typeof t.endedAt === 'number' ? t.endedAt : null, by: by,
              app: t.app || null, pay: t.pay, cardMinutes: t.minutes, cardMiles: t.miles,
-             addon: t.addon === true, carried: t.carried, actualMinutes: real ? real.mins : null,
+             addon: t.addon === true, carried: t.carried, together: together[i], actualMinutes: real ? real.mins : null,
              actualMiles: miles, milesFrom: from, clockStepped: stepped };
   });
 }
