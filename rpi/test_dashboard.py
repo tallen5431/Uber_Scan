@@ -2397,11 +2397,22 @@ const framed = (page) => page.waitForFunction(
     // The first open is the load's own: nothing asked again.
     await page.evaluate(() => { if (window.__es.onopen) window.__es.onopen(); });
     out.reconnect.atLoad = await took();
-    // Card B recorded and gone while the stream was down.
+    // Card B recorded and gone while the stream was down. The timers set
+    // meanwhile are watched for shiftSoon's SHIFT_SOON_MS (5000), the status
+    // row's catch-up the stream's own new card asks for.
+    await page.evaluate(() => {
+      window.__soon = [];
+      const st = window.setTimeout;
+      window.setTimeout = function (f, ms) {
+        window.__soon.push(ms);
+        return st.apply(this, arguments);
+      };
+    });
     statusOffer = { id: 'rc-b', pay: 14.2, minutes: 25, perHour: 34.1, accepted: false };
     await reconnect();
     await page.waitForTimeout(300);
     out.reconnect.after = await took();
+    out.reconnect.shiftSoon = await page.evaluate(() => window.__soon.indexOf(5000) !== -1);
     // Marked here, then another reconnect over the same card: the mark stays.
     out.reconnect.pressed = await page.click('#took', { timeout: 3000 }).then(() => true,
                                                                               () => false);
@@ -9982,6 +9993,8 @@ try:
         'not the one before it (%r)' % (rc.get('after') or {}).get('text'),
         '14.20' in ((rc.get('after') or {}).get('text') or '')
         and '9.80' not in ((rc.get('after') or {}).get('text') or ''))
+    eq('...and the status row is asked to catch up on that card, as after the '
+       'stream\'s own new card (shiftSoon)', rc.get('shiftSoon'), True)
     eq('...marked here, a reconnect over the same card keeps the mark',
        [rc.get('pressed'), (rc.get('marked') or {}).get('pressed'),
         (rc.get('sameCard') or {}).get('pressed'),
@@ -13631,6 +13644,33 @@ try:
     # orderDown(), as Drop's reply and the GPS drop do, since a hold that
     # ended went with only half of its names cleared.
     _live = open(os.path.join(ROOT, 'live.html'), encoding='utf-8').read()
+    # The fastest order past a pickup that is no door (MV.plannerPickupGap):
+    # tests/mapview.test.js holds the gap itself, and nothing held the wiring,
+    # so deleting either half below left every suite green (the review of the
+    # pages, Dec 2026). wantFor works the gap out and hands it to the walk,
+    # inside the walk's key; plannerRun refuses an order while it stands.
+    _run = re.search(r'function plannerRun\b[\s\S]*?\n  \}', _live)
+    eq('the fastest order is refused past an unnumbered pickup: the gap is worked '
+       'out, carried on the walk\'s want and in its key, and plannerRun asks it',
+       (bool(re.search(r'var planGap = planDoors\.length\s*\n?\s*\? !\(MV\.plannerPickupGap',
+                       _live)),
+        'planGap: planGap' in _live,
+        "(planGap ? '!pg' : '')" in _live,
+        bool(_run and re.search(r'if \(!car \|\| ahead\.length < 2 \|\| want\.planGap\b',
+                                _run.group(0)))),
+       (True, True, True, True))
+    # live.html's money() put a minus on a printed zero, as ui.js's and
+    # lite's did: -0.004 at two places was "-$0.00". Lifted out and run.
+    _m = subprocess.run(
+        ['node', '-e',
+         'const s=require("fs").readFileSync(process.argv[1],"utf8");'
+         'const f=new Function(s.match(/function money\\b[\\s\\S]*?\\n  \\}/)[0]'
+         '+";return money")();'
+         'console.log(JSON.stringify([f(-0.004,2),f(-0.4,0),f(-1.25,2),f(14,2),f(null,2)]));',
+         os.path.join(ROOT, 'live.html')], capture_output=True, text=True)
+    eq('live.html\'s money prints no minus on a zero',
+       _m.stdout.strip() or _m.stderr.strip()[-300:],
+       json.dumps(['$0.00', '$0', '-$1.25', '$14.00', '--'], separators=(',', ':')))
     # The owner's snaps of 31 Oct: an Uber and a DoorDash order at once, the
     # DoorDash one with no end read. The caption names the app and what is
     # drawn for it, and ②'s map label is drawing only: searched for the walk,

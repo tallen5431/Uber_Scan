@@ -558,6 +558,18 @@ const cards = JSON.parse(fs.readFileSync(path.join(dir, 'cards.json'), 'utf8'));
              line: document.getElementById('statusline').textContent };
   }, whole);
   await page.unroute('**/api/journal/ingest');
+  // ...and a 403 in someone else's words: a static host refusing a POST to a
+  // path it does not have (S3 and its kind). No token is involved there, so
+  // it is a rig not found, not "sync token is set".
+  await page.route('**/api/journal/ingest',
+                   r => r.fulfill({ status: 403, contentType: 'text/plain',
+                                    body: 'forbidden' }));
+  out.plainForbidden = await page.evaluate(async () => {
+    const answer = await JournalClient.flush();
+    return { answer: answer, reachable: JournalClient.reachable(),
+             refused: JournalClient.refusedByServer() };
+  });
+  await page.unroute('**/api/journal/ingest');
 
   // A rate that is only a ceiling, on the screen that had nothing to say
   // about it. rate() caps the verdict at CLOSE CALL when a cost per mile is
@@ -1570,6 +1582,12 @@ try:
         % (ta.get('line') or '')[:120],
         'refused this page\'s rows (sync token is set)' in (ta.get('line') or '')
         and 'has not answered' not in (ta.get('line') or ''))
+    pf = got.get('plainForbidden') or {}
+    eq('...but a 403 not in the server\'s words (a static host) is a rig not found, '
+       'with no word of a sync token',
+       [(pf.get('answer') or {}).get('ok'), bool((pf.get('answer') or {}).get('refused')),
+        pf.get('reachable'), pf.get('refused')],
+       [False, False, False, False])
 
     # --- a rate that is only a ceiling, said in words ---------------------
     #

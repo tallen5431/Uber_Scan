@@ -5523,9 +5523,12 @@
     error: 'SCANNER PROBLEM'
   };
 
+  // A minus only on what is printed, as ui.js's and lite's: -0.004 at two
+  // places was "-$0.00".
   function money(n, d) {
     if (n === null || n === undefined || !isFinite(n)) return '--';
-    return (n < 0 ? '-$' : '$') + Math.abs(Number(n)).toFixed(d);
+    var v = Math.abs(Number(n)).toFixed(d);
+    return (n < 0 && Number(v) !== 0 ? '-$' : '$') + v;
   }
 
   /* body.between: no offer, and the card has nothing to say but that. In
@@ -6528,6 +6531,9 @@
       showTook();
       if (newCard && choosing) drawChooser();
       showDest();
+      // ...and the status row, as the stream's new card does: the card that
+      // came and went in the outage is a row on disk the counts lack.
+      if (newCard) shiftSoon();
     }).catch(function () {});
   }
 

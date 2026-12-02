@@ -401,7 +401,16 @@ var JournalClient = (function () {
       headers: { 'Content-Type': 'application/x-ndjson' }
     })
       .then(function (res) {
-        if (res.status === 403) return Promise.reject(403);
+        // A 403 is the token refusal only in the server's own words
+        // (server.js: { ok: false, error: 'bad token' }). A static host that
+        // answers a POST to a missing path with 403 (S3 and its kind do)
+        // would otherwise say "sync token is set" after every LOG, about a
+        // token that does not exist there: that is a rig not found.
+        if (res.status === 403) {
+          return res.json().then(function (j) {
+            return Promise.reject(j && j.error === 'bad token' ? 403 : 'forbidden');
+          }, function () { return Promise.reject('forbidden'); });
+        }
         return res.ok ? res.json() : Promise.reject(res.status);
       })
       .then(function (answer) {
@@ -439,7 +448,11 @@ var JournalClient = (function () {
         // reach and the next lock is the right time to try again.
         if (result.ok && load().length) {
           return flush().then(function (more) {
-            return { ok: more.ok, sent: result.sent.concat(more.sent) };
+            // `refused` carried, so a second flight turned away still
+            // reaches the keypad's toast.
+            var both = { ok: more.ok, sent: result.sent.concat(more.sent) };
+            if (more.refused) both.refused = true;
+            return both;
           });
         }
         return result;

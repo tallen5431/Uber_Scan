@@ -319,15 +319,22 @@
 
   function setText(node, text) { if (node.textContent !== text) node.textContent = text; }
 
+  // A minus only on what is printed, as ui.js's: -0.004 at two places was
+  // "-$0.00".
   function money(n, d) {
     if (typeof n !== 'number' || !isFinite(n)) return '--';
-    return (n < 0 ? '-$' : '$') + Math.abs(n).toFixed(d);
+    var v = Math.abs(n).toFixed(d);
+    return (n < 0 && Number(v) !== 0 ? '-$' : '$') + v;
   }
-  // live.html's rateText: one decimal under $100, whole dollars over.
+  // live.html's rateText: one decimal under $100, whole dollars over, asked
+  // of the tenth it prints as. Tested before rounding, 99.96 came out
+  // "$100.0", a place wider than the big card's figure is laid out for, and
+  // -0.04 "-$0.0", a minus on a zero (the review of the pages, Dec 2026).
   function rateText(n) {
     if (typeof n !== 'number' || !isFinite(n)) return '--';
-    var a = Math.abs(n);
-    return (n < 0 ? '-$' : '$') + (a >= 100 ? Math.round(a) : a.toFixed(1));
+    var r = Math.round(n * 10) / 10;
+    var a = Math.abs(r);
+    return (r < 0 ? '-$' : '$') + (a >= 100 ? Math.round(a) : a.toFixed(1));
   }
   // An age off the wire, made safe: a missing one is "too old to vouch for"
   // (live.html's age()), never "fresh".

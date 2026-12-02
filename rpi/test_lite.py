@@ -635,6 +635,28 @@ _lite_page = open(os.path.join(ROOT, 'lite', 'lite.html'), encoding='utf-8').rea
 ok_('the lite card has no NucBox line of its own to show',
     'nucbox' not in _lite_page.lower())
 
+# The big card's rate and its money, lifted out of the page and run in node as
+# test_scanjs and test_keypad run theirs: lite's rateText asked whether a rate
+# was wide before rounding it, so 99.96 printed "$100.0" and -0.04 "-$0.0",
+# after live.html, scan.js and ui.js had been fixed (the review of the pages,
+# Dec 2026). A fix to how an offer is said reaches lite the same day.
+if shutil.which('node'):
+    _said = subprocess.run(
+        ['node', '-e',
+         'const s=require("fs").readFileSync(process.argv[1],"utf8");'
+         'const lift=(n)=>new Function(s.match(new RegExp("function "+n+"\\\\b[\\\\s\\\\S]*?\\\\n  \\\\}"))[0]'
+         '+";return "+n)();'
+         'const r=lift("rateText"), m=lift("money");'
+         'console.log(JSON.stringify([[99.96,99.94,-99.96,-0.04,100.4,9.84].map(r),'
+         '[m(-0.004,2),m(-0.4,0),m(-1.25,2),m(14,2)]]));',
+         os.path.join(ROOT, 'lite', 'lite.html')],
+        capture_output=True, text=True)
+    eq('lite\'s big card rounds a rate before it asks its width and its sign, '
+       'and prints no minus on a zero',
+       _said.stdout.strip() or _said.stderr.strip()[-300:],
+       json.dumps([['$100', '$99.9', '-$100', '$0.0', '$100', '$9.8'],
+                   ['$0.00', '$0', '-$1.25', '$14.00']], separators=(',', ':')))
+
 # --- the words and the raw figures: card-words.js, never a lite copy --------------
 #
 # The card's raw $/hr and $/mi and its CHECK THE PHONE are worked out in one
