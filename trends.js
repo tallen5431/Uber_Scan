@@ -2021,6 +2021,220 @@
                       floorHours: GOOD_FLOOR_HOURS, alpha: slotAlpha } };
   }
 
+  /* --- what Uber actually paid per hour online (the codebase review, Dec 2026)
+   *
+   * The week card's "earned per hour online" is the CARD pay of the offers
+   * ticked taken: a floor, short of every tip, surge, phone accept and card
+   * nobody ticked. The Money tab's uploads say what Uber paid, trip by trip
+   * (daySummary, rangeSummary), and nothing divided that by the time online,
+   * so the one figure that says whether a shift paid was not on any page.
+   * paidOnline divides it, under four rules, each against a way it would
+   * flatter:
+   *
+   *   ONLY TRIPS THAT STARTED ONLINE. A trip is held against the hours only
+   *   where its start (earnings.js startMs, handed in as opts.startMs, moved
+   *   onto the rig's clock by the match's offsetS where the matcher measured
+   *   one, with score()'s sign) falls inside a run of scanning. The hours are
+   *   rig-on time only; a trip driven with the rig off or the camera down is
+   *   pay this tab has no minute for, and mixed in, an evening read at twice
+   *   what its hours paid. Those trips are their own line ("outside a
+   *   recorded run"), counted and summed, never in a rate. Usually that is
+   *   the rig off; it can also be a card seen and not kept.
+   *   ONLY DAYS WITH AN UPLOAD. A driver day counts as uploaded where at
+   *   least one Uber trip under its heading was read. A day online with no
+   *   upload is UNKNOWN, NOT $0: its hours stay out of every rate (its own,
+   *   its block's, the range's) and it is listed by name, so a range with
+   *   three days uploaded of five says so before any figure. Whether an
+   *   upload held all of a day's trips cannot be told here; the Money tab's
+   *   day total beside Uber's own is where that is checked.
+   *   UBER ONLY. No DoorDash earnings screen is read (earnings.js
+   *   parseDoorDash). DoorDash's figure is the card pay of its ticked takes
+   *   over every hour online in the span (no upload to wait for): a floor,
+   *   and the page says so. The hours are shared; on an hour both apps were
+   *   on, each app's figure is part of what that hour paid.
+   *   COUNTS BESIDE EVERY RATE, and `thin` under PAID_FLOOR_HOURS online or
+   *   PAID_FLOOR_TRIPS trips: a $5 to $30 spread per trip makes three trips'
+   *   rate those three trips.
+   *
+   * The amounts as daySummary reads them: an amount guessed past a lost
+   * decimal point is left out and counted (`guessed`); a tip still
+   * processing is not in Uber's amount yet, so the trip counts at what it
+   * reads and `pending` says the figure is short by those tips (never a $0
+   * tip); a canceled trip counts what Uber paid for it, a fee or nothing.
+   * A trip is credited to the weekday and three-hour block it STARTED in
+   * (BLOCK_NAMES, the driver's day's weekday); its heading's day decides
+   * which day it is, so a match's offset of a few minutes across 4am moves
+   * its block and not its day.
+   *
+   * DESCRIPTIVE ONLY: no verdict, ruler, line, target or panel reads it —
+   * tuning the line to the hour is Settled refused, and a "best hour" here is
+   * history, never advice. Figures and counts only: no place, no name. Off
+   * in lite with the rest of this tab (/api/trends is lite's refusal). */
+  var PAID_FLOOR_HOURS = GOOD_FLOOR_HOURS;
+  var PAID_FLOOR_TRIPS = 5;
+  var ISO_DAY = /^\d{4}-\d\d-\d\d$/;
+  function paidSide() {
+    return { trips: 0, paid: 0, tips: 0, tipped: 0, pending: 0, guessed: 0, canceled: 0, noAmount: 0 };
+  }
+  function paidAdd(g, e) {
+    if (e.amountGuessed) { g.guessed += 1; return; }
+    if (num(e.amount) === null) { g.noAmount += 1; return; }
+    g.trips += 1;
+    g.paid += e.amount;
+    if (e.status === 'canceled') g.canceled += 1;
+    if (e.tip === 'processing' || e.tipStatus === 'pending') g.pending += 1;
+    else if (num(e.tip) !== null) { g.tips += e.tip; g.tipped += 1; }
+  }
+  function paidClose(g, hours) {
+    g.paid = r2(g.paid);
+    g.tips = r2(g.tips);
+    g.tipShare = g.paid > 0 && g.tipped ? Math.round(g.tips / g.paid * 1000) / 1000 : null;
+    if (hours !== undefined) {
+      g.hours = r2(hours);
+      g.rate = hours > 0 ? r2(g.paid / hours) : null;
+      g.thin = !(hours >= PAID_FLOOR_HOURS && g.trips >= PAID_FLOOR_TRIPS);
+    }
+    return g;
+  }
+  // The runs sorted and merged, and whether a moment lies inside one.
+  function mergedRuns(runs) {
+    var list = (runs || []).filter(function (r) { return r && r[1] > r[0]; })
+      .map(function (r) { return [r[0], r[1]]; }).sort(function (a, b) { return a[0] - b[0]; });
+    var out = [];
+    list.forEach(function (r) {
+      var last = out[out.length - 1];
+      if (last && r[0] <= last[1]) { if (r[1] > last[1]) last[1] = r[1]; } else out.push(r);
+    });
+    return out;
+  }
+  function insideRuns(merged, t) {
+    var lo = 0, hi = merged.length - 1;
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (t < merged[mid][0]) hi = mid - 1;
+      else if (t >= merged[mid][1]) lo = mid + 1;
+      else return true;
+    }
+    return false;
+  }
+  /* `entries` the Money tab's earnings entries (newest version of each);
+   * `runs` the runs of scanning, [from, to] ms; `rows` this tab's rows (for
+   * DoorDash's ticked card pay); opts: startMs (earnings.js's, required),
+   * from and to (ms, either null for no edge; a `from` inside a driver day
+   * starts at the next whole one, a weekSpanMs edge is kept). Null without
+   * startMs. */
+  function paidOnline(entries, runs, rows, opts) {
+    opts = opts || {};
+    var startOf = typeof opts.startMs === 'function' ? opts.startMs : null;
+    if (!startOf) return null;
+    var from = num(opts.from), to = num(opts.to);
+    // Whole driver days only: a range's window opens at "now less N days",
+    // inside a day, and that day's runs before it are not here while its
+    // uploaded trips are, so it would read as trips outside every run.
+    var dFrom = from === null ? null : dayKeyOf(from), dTo = to === null ? null : dayKeyOf(to - 1);
+    if (dFrom !== null) {
+      var d0 = dateOfKey(dFrom);
+      if (new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), DAY_STARTS_AT).getTime() < from) dFrom = addDays(dFrom, 1);
+    }
+    function inSpan(day) { return (dFrom === null || day >= dFrom) && (dTo === null || day <= dTo); }
+    var merged = mergedRuns(runs);
+    var days = Object.create(null), blocks = Object.create(null);
+    function dayOf(k) {
+      return days[k] || (days[k] = { day: k, dow: dateOfKey(k).getDay(), hours: 0, uploaded: false,
+                                     inside: paidSide(), outside: paidSide(), noStart: 0,
+                                     dd: { takes: 0, card: 0, unpaid: 0 } });
+    }
+    function blockOf(dow, b) {
+      var k = dow + '|' + b;
+      return blocks[k] || (blocks[k] = { dow: dow, block: b, name: WEEKDAYS[dow] + ' ' + BLOCK_NAMES[b],
+                                         hours: 0, days: Object.create(null), side: paidSide() });
+    }
+    var pieces = onlinePieces(runs), pieceList = [];
+    Object.keys(pieces).forEach(function (k) {
+      var p = pieces[k];
+      if (!inSpan(p.day) || !(p.hours > 0)) return;
+      dayOf(p.day).hours += p.hours;
+      pieceList.push(p);
+    });
+    (entries || []).forEach(function (e) {
+      if (!e || (e.app && e.app !== 'uber')) return;
+      var s = num(startOf(e));
+      var head = typeof e.date === 'string' && ISO_DAY.test(e.date) ? e.date : s !== null ? dayKeyOf(s) : null;
+      if (head === null || !inSpan(head)) return;
+      var d = dayOf(head);
+      d.uploaded = true;
+      // A trip with no clock Uber printed cannot be placed against a run.
+      if (s === null) { d.noStart += 1; return; }
+      var off = num((e.match || {}).offsetS);
+      var t = s + (off === null ? 0 : off * 1000);
+      if (!insideRuns(merged, t)) { paidAdd(d.outside, e); return; }
+      paidAdd(d.inside, e);
+      paidAdd(blockOf(d.dow, Math.floor(new Date(t).getHours() / 3)).side, e);
+    });
+    (rows || []).forEach(function (r) {
+      if (r.app !== 'doordash' || !inSpan(r.day)) return;
+      var tk = takeOf(r, null);
+      if (!tk) return;
+      var dd = dayOf(r.day).dd;
+      if (tk.unpaid) dd.unpaid += 1; else { dd.takes += 1; dd.card += tk.e; }
+    });
+    // A block's hours: only the uploaded days' (a day with no upload is
+    // unknown, and its hours would read as hours that paid nothing).
+    pieceList.forEach(function (p) {
+      if (!days[p.day].uploaded) return;
+      var bk = blockOf(p.dow, Math.floor(p.hour / 3));
+      bk.hours += p.hours;
+      bk.days[p.day] = true;
+    });
+
+    var up = paidSide(), out = paidSide(), upHours = 0, allHours = 0;
+    var dd = { takes: 0, card: 0, unpaid: 0 };
+    var cov = { daysOnline: 0, daysUploaded: 0, noUpload: [], uploadedOffline: 0, outsideDays: 0, noStart: 0 };
+    var dayList = Object.keys(days).sort().map(function (k) {
+      var d = days[k];
+      allHours += d.hours;
+      if (d.hours > 0) cov.daysOnline += 1;
+      if (d.hours > 0 && !d.uploaded) cov.noUpload.push(k);
+      if (d.uploaded) {
+        if (d.hours > 0) cov.daysUploaded += 1; else cov.uploadedOffline += 1;
+        upHours += d.hours;
+        Object.keys(up).forEach(function (f) { up[f] += d.inside[f]; out[f] += d.outside[f]; });
+      }
+      if (d.outside.trips || d.outside.guessed || d.outside.noAmount) cov.outsideDays += 1;
+      cov.noStart += d.noStart;
+      dd.takes += d.dd.takes; dd.card += d.dd.card; dd.unpaid += d.dd.unpaid;
+      paidClose(d.inside, d.uploaded ? d.hours : undefined);
+      paidClose(d.outside);
+      d.dd.card = r2(d.dd.card);
+      var hours = d.hours;
+      d.hours = r2(hours);
+      d.rate = d.uploaded ? d.inside.rate : null;
+      d.thin = d.uploaded ? d.inside.thin : null;
+      return d;
+    });
+    var blockList = Object.keys(blocks).map(function (k) {
+      var b = blocks[k];
+      var nDays = Object.keys(b.days).length;
+      paidClose(b.side, b.hours);
+      return { dow: b.dow, block: b.block, name: b.name, days: nDays, hours: b.side.hours, trips: b.side.trips,
+               paid: b.side.paid, tips: b.side.tips, tipShare: b.side.tipShare, pending: b.side.pending,
+               guessed: b.side.guessed, rate: b.side.rate, thin: b.side.thin };
+    }).sort(function (a, b) {
+      // Monday first, as the driver's week runs, and a day's blocks in the
+      // order its evening runs: 6am first, the small hours last.
+      return ((a.dow + 6) % 7) - ((b.dow + 6) % 7) || (a.block + 6) % 8 - (b.block + 6) % 8;
+    });
+    paidClose(up, upHours);
+    paidClose(out);
+    dd.card = r2(dd.card);
+    dd.hours = r2(allHours);
+    dd.rate = allHours > 0 ? r2(dd.card / allHours) : null;
+    dd.thin = !(allHours >= PAID_FLOOR_HOURS && dd.takes >= PAID_FLOOR_TRIPS);
+    cov.partial = cov.noUpload.length > 0;
+    return { uber: up, outside: out, doordash: dd, coverage: cov, days: dayList, blocks: blockList,
+             floors: { hours: PAID_FLOOR_HOURS, trips: PAID_FLOOR_TRIPS } };
+  }
+
   /* --- the rate card --------------------------------------------------------- */
 
   // Least squares of y on [1, x1, x2]: [base, a, b], or null when singular.
@@ -2828,6 +3042,7 @@
     timeline: timeline, gridCompare: gridCompare, monthThirds: monthThirds, sameWeekday: sameWeekday,
     periodSpan: periodSpan, inPeriod: inPeriod,
     weekSpanMs: weekSpanMs, weekKeys: weekKeys, weekReview: weekReview, BLOCK_NAMES: BLOCK_NAMES,
+    paidOnline: paidOnline, PAID_FLOOR_HOURS: PAID_FLOOR_HOURS, PAID_FLOOR_TRIPS: PAID_FLOOR_TRIPS,
     onlinePieces: onlinePieces, cellDetail: cellDetail,
     periods: periods, hoursBy: hoursBy, onlineHoursBy: onlineHoursBy, goodPerHour: goodPerHour, hourly: hourly, monthsOf: monthsOf,
     grid: grid, calendar: calendar, fit3: fit3, rateFit: rateFit, rateCard: rateCard,
