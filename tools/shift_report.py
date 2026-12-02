@@ -603,6 +603,34 @@ def orders(rows):
     return out
 
 
+def untrusted_why(card, rc, record):
+    """Why the pay read at the Took is not to be trusted, as a short phrase,
+    or None. The reading's own words, as the rig wrote them: `suspect` (the
+    reader's own refusal of the row) or `doubt` (offer_parser.doubt: a pay,
+    time or rate that cannot be true). For an order whose offer rows are gone
+    the order record's card says it, or its `doubt:` flag (server.js
+    orderRow).
+
+    NOT server.js withPay, the Boost+ re-read: that is a rule that decides
+    what an offer paid, and CLAUDE.md forbids a second copy of one, so this
+    file reads only what the row already says about itself. It is the
+    check every other $/hr in the project makes first (advice.js
+    trustworthy), which this file never made (review, Dec 2026): a Took
+    pressed on a doubted reading — $136 over a 10 min card, the lost decimal
+    offer_parser.doubt exists for — went into rates(), the summary's medians
+    and card against actual as if it were the card."""
+    src = card if card else rc
+    if src.get('suspect') is True:
+        return 'the reading was marked suspect'
+    if src.get('doubt'):
+        return 'the reading was doubted: %s' % (_word(str(src['doubt'])) or '?')
+    if not card and record:
+        for f in record.get('flags') if isinstance(record.get('flags'), list) else []:
+            if isinstance(f, str) and f.startswith('doubt:'):
+                return "the order record says %s" % _word(f)
+    return None
+
+
 def _order(oid, took, readings, drops, visits, addon=False, finished=None, record=None,
            ends=()):
     o = {'id': oid, 'took': took, 'end': None, 'how': None, 'reliable': False,
@@ -636,6 +664,14 @@ def _order(oid, took, readings, drops, visits, addon=False, finished=None, recor
     o['cardShop'] = (card.get('shop') if card else rc.get('shop')) is True
     o['billedMinutes'] = _num(card.get('billedMinutes')) if card \
         else _num(rc.get('billedMinutes'))
+    # ...and whether that reading's pay can be trusted (untrusted_why): one
+    # the reader marked suspect or doubted is in no $/hr (rates()), no
+    # actual/card ratio and no card against actual, and is counted.
+    o['untrusted'] = untrusted_why(card, rc, record)
+    if o['untrusted']:
+        o['notes'].append('the card as read at the Took is not trusted (%s): its pay is in no '
+                          '$/hr, no actual/card minutes ratio and no card vs actual'
+                          % o['untrusted'])
     o['places'] = order_places(pickup, card, record, ends)
     # When the card first came up: the record's (the slot's arrival, which
     # is what the server dates the order from), else the reading's own.
@@ -1172,7 +1208,7 @@ def wait_totals(orders_, t=None):
     shift_s = (t['off'] - t['on']) if t else None
     picked = [o for o in orders_ if o.get('reliable') and o.get('pickupWaits')
               and o.get('cardMinutes') and not o.get('addon') and o.get('actualMinutes')
-              and o.get('pay') is not None]
+              and o.get('pay') is not None and not o.get('untrusted')]
     cost = None
     if picked:
         pay = sum(o['pay'] for o in picked)
@@ -1969,9 +2005,10 @@ def report(journal, gps_dir, day, read=None):
         # and miles where its trip was matched (uber_timing): said so.
         uber_timing(o)
         # Only over a delivery. A replaced order's minutes run to the next
-        # Took, and its pay over them would be a rate nobody earned.
+        # Took, and its pay over them would be a rate nobody earned. Nor over
+        # a pay the reader did not trust at the Took (untrusted_why).
         o['perHour'], o['perMile'] = rates(o['pay'], o.get('actualMinutes'), o.get('gpsMiles')) \
-            if o['reliable'] else (None, None)
+            if o['reliable'] and not o.get('untrusted') else (None, None)
     # ...and every pickup's wait, at its GPS visit or from the stop pattern,
     # once every order's end and visits are known: a stop at another order's
     # door or pinned pickup is that order's (stop_waits).
@@ -2005,8 +2042,8 @@ def card_vs_actual(orders_):
     it out. Until 2 Dec 2026 it went into the totals, `flagged` and the
     widest gaps, so one "S2210" guessed as $22.10 against a $10 card printed
     a +$12 gap here that the Money tab, over the same trip, did not."""
-    out = {'compared': 0, 'pending': 0, 'canceled': 0, 'guessed': 0, 'card': 0.0, 'paid': 0.0,
-           'diff': 0.0,
+    out = {'compared': 0, 'pending': 0, 'canceled': 0, 'guessed': 0, 'untrusted': 0, 'card': 0.0,
+           'paid': 0.0, 'diff': 0.0,
            'faster': 0, 'onTime': 0, 'slower': 0, 'untimed': 0, 'medianMinutes': None,
            'rigMinusUber': None, 'rigN': 0, 'flagged': 0, 'biggest': []}
     gaps, rig, pays = [], [], []
@@ -2019,6 +2056,12 @@ def card_vs_actual(orders_):
             continue
         if e.get('amountGuessed'):
             out['guessed'] += 1
+            continue
+        # ...and a card the reader did not trust at the Took (untrusted_why):
+        # its pay and minutes are what is in doubt, so there is nothing to
+        # set Uber's figures against.
+        if o.get('untrusted'):
+            out['untrusted'] += 1
             continue
         if e.get('tipStatus') == 'pending' or e.get('tip') == 'processing' or _num(o.get('pay')) is None:
             out['pending'] += 1 if e.get('tipStatus') == 'pending' or e.get('tip') == 'processing' else 0
@@ -2051,7 +2094,8 @@ def card_vs_actual(orders_):
 
 def card_vs_actual_text(c):
     """The section's lines, or none where no trip was matched."""
-    if not c or not (c['compared'] or c['pending'] or c['canceled'] or c.get('guessed')):
+    if not c or not (c['compared'] or c['pending'] or c['canceled'] or c.get('guessed')
+                     or c.get('untrusted')):
         return []
     hm = lambda s: s and time.strftime('%I:%M %p', time.strptime(s, '%H:%M')).lstrip('0')
     out = ['', "Card vs actual (the cards as read against Uber's earnings screenshots; descriptive, "
@@ -2079,6 +2123,9 @@ def card_vs_actual_text(c):
     if c.get('guessed'):
         more.append('%d amount%s read without the decimal point, left out'
                     % (c['guessed'], '' if c['guessed'] == 1 else 's'))
+    if c.get('untrusted'):
+        more.append('%d whose card was not trusted at the Took (suspect or doubted), left out'
+                    % c['untrusted'])
     if c['canceled']:
         more.append('%d canceled on the phone' % c['canceled'])
     if more:
@@ -2100,10 +2147,14 @@ def summary(rows):
     of actual over card minutes, and the median actual $/hr. An add-on (see
     _order) is in its app's n and $/hr, and in no actual/card ratio and no
     card-minutes band: its card minutes are an increment. `addOns` says how
-    many were left out so."""
+    many were left out so. An order whose card was not trusted at the Took
+    (untrusted_why) is in its app's n, and in no $/hr (it has none) and no
+    ratio: the card's minutes are part of the reading in doubt. `untrusted`
+    counts them over every order of the day."""
     good = [o for o in rows if o['reliable'] and o.get('actualMinutes')]
     out = {'reliable': len(good), 'of': len(rows), 'byApp': [], 'byBand': [],
            'addOns': sum(1 for o in good if o.get('addon')),
+           'untrusted': sum(1 for o in rows if o.get('untrusted')),
            # ...of them timed by Uber's earnings screen, not the rig (uber_timing).
            'timedByUber': sum(1 for o in good if o.get('timedBy') == 'uber')}
     for key, name in (('byApp', lambda o: o['app'] or 'unknown'),
@@ -2120,7 +2171,7 @@ def summary(rows):
                 continue
             os_ = groups[label]
             ratio = [o['actualMinutes'] / o['cardMinutes'] for o in os_
-                     if o['cardMinutes'] and not o.get('addon')]
+                     if o['cardMinutes'] and not o.get('addon') and not o.get('untrusted')]
             rate = [o['perHour'] for o in os_ if o['perHour'] is not None]
             out[key].append({'group': label, 'n': len(os_),
                              'ratio': statistics.median(ratio) if ratio else None,
@@ -2259,6 +2310,11 @@ def text(rep):
         out.append("  (%d of them timed by Uber's earnings screen, which the rig did not time: Uber's own "
                    "minutes and miles, which run a little shorter than the rig's, so those read a little "
                    "faster)" % s['timedByUber'])
+    if s.get('untrusted'):
+        out.append('  (%d order%s of the day whose card was not trusted at the Took (the reading '
+                   'suspect or doubted): in no $/hr, no actual/card minutes ratio and no card vs '
+                   'actual; the notes under the table say which)'
+                   % (s['untrusted'], '' if s['untrusted'] == 1 else 's'))
     if s.get('addOns'):
         out.append('  (%d add-on%s counted by app, and left out of every actual/card minutes '
                    'ratio and of the card-minutes bands: an add-on\'s card minutes are only '
@@ -2583,6 +2639,9 @@ def as_json(rep):
                     'doorMinutes': o.get('doorMinutes'), 'alongside': o['alongside'],
                     'perHour': o.get('perHour'), 'reliable': bool(o['reliable']),
                     'addon': bool(o.get('addon')), 'finished': o.get('finished'),
+                    # ...and why its card was not trusted at the Took, in the
+                    # row's own words (untrusted_why), or None.
+                    'untrusted': o.get('untrusted'),
                     'notes': list(o['notes']), 'pin': pin_text(o.get('pin')),
                     # ...and the order record, as the text's Records line says
                     # it (record_text: no place), and where its miles came from.

@@ -1590,6 +1590,55 @@ ok_('[card vs actual] the text: the day\'s totals, the counts in the card\'s own
     and '#4 (7:00 PM) -$2.00' in _cvt and '1 canceled on the phone' in _cvt)
 ok_('[card vs actual] ...descriptive: no line says what should have been taken',
     not re.search(r'should|declin|accept', _cvt, re.I))
+# A Took pressed on a reading the reader did not trust (review, Dec 2026):
+# invented, the 19th. V1's card as read at the Took is the lost decimal
+# offer_parser.doubt refuses, $136 over 10 min, `suspect` and doubted 'rate';
+# the reading after the press says $13.60, and is not what was taken. V2 is
+# a plain $12 card of 30 min. Both Dropped by hand, both matched to a trip.
+_vj = os.path.join(work, 'untrusted.jsonl')
+_V = lambda h, m, s=0: at(h, m, s, day=19)                         # noqa: E731
+with open(_vj, 'w') as fh:
+    for r in [dict(offer('V1', _V(18, 0), 136.0, 10, 3.0), suspect=True, doubt='rate'),
+              mark('V1', _V(18, 0, 10), True), offer('V1', _V(18, 0, 30), 13.6, 10, 3.0),
+              drop('V1', _V(18, 12)),
+              offer('V2', _V(18, 30), 12.0, 30, 6.0), mark('V2', _V(18, 30, 10), True),
+              drop('V2', _V(19, 0))]:
+        fh.write(json.dumps(r) + '\n')
+_vrep = SR.report(_vj, None, '2026-03-19')
+_vby = {o['id']: o for o in _vrep['orders']}
+eq('[untrusted] the card read at the Took is the suspect one, and says why; the plain order is trusted',
+   (_vby['V1']['pay'], _vby['V1']['untrusted'], _vby['V2']['untrusted']),
+   (136.0, 'the reading was marked suspect', None))
+eq('[untrusted] ...it is still timed and reliable, and in no $/hr',
+   (_vby['V1']['reliable'], round(_vby['V1']['actualMinutes'], 1), _vby['V1']['perHour'],
+    round(_vby['V2']['perHour'], 2)), (True, 11.8, None, 24.13))
+_vs = _vrep['summary']
+eq('[untrusted] ...the summary: in its app\'s n, out of the ratio and the $/hr median, counted',
+   ([(g['group'], g['n'], round(g['ratio'], 3), round(g['perHour'], 2)) for g in _vs['byApp']], _vs['untrusted']),
+   ([('uber', 2, round(29.833 / 30, 3), 24.13)], 1))
+_vt = SR.text(_vrep)
+ok_('[untrusted] ...the text says it under the table and in the summary',
+    'the card as read at the Took is not trusted (the reading was marked suspect)' in _vt
+    and '1 order of the day whose card was not trusted at the Took' in _vt)
+eq('[untrusted] ...and the JSON names it per order',
+   [o['untrusted'] for o in SR.as_json(_vrep)['orders']], ['the reading was marked suspect', None])
+_vcv = SR.card_vs_actual([dict(_vby['V1'], paid={'amount': 13.6, 'tipStatus': 'none', 'status': 'completed',
+                                                  'minutes': 11, 'seconds': 0, 'startedAt': '18:01'}),
+                          dict(_vby['V2'], paid={'amount': 12.0, 'tipStatus': 'none', 'status': 'completed',
+                                                  'minutes': 29, 'seconds': 0, 'startedAt': '18:31'})])
+eq('[untrusted] card vs actual leaves it out and counts it: no -$122.40 gap from a misread card',
+   (_vcv['compared'], _vcv['card'], _vcv['diff'], _vcv['flagged'], _vcv['untrusted']), (1, 12.0, 0.0, 0, 1))
+ok_('[untrusted] ...and says so',
+    '1 whose card was not trusted at the Took (suspect or doubted), left out'
+    in '\n'.join(SR.card_vs_actual_text(_vcv)))
+eq('[untrusted] a doubt alone is enough; with no reading, the order record\'s card or its doubt flag says it',
+   [SR.untrusted_why({'pay': 136.0, 'doubt': 'rate'}, {}, None),
+    SR.untrusted_why({}, {'pay': 9.0, 'suspect': True}, {'card': {}}),
+    SR.untrusted_why({}, {'pay': 9.0}, {'flags': ['doubt: pay']}),
+    SR.untrusted_why({'pay': 9.0}, {}, {'flags': ['doubt: pay']}),
+    SR.untrusted_why({'pay': 9.0, 'suspect': False, 'doubt': None}, {}, None)],
+   ['the reading was doubted: rate', 'the reading was marked suspect', 'the order record says doubt: pay',
+    None, None])
 # An amount read without its decimal point (earnings.js amountGuessed: an
 # invented "S2210" guessed as $22.10 on a $10.00 card, the real line $2.10)
 # is shown, never compared: the evidence day's figures do not move, and it
