@@ -11603,6 +11603,71 @@ _otnt = _ontime('ontime-untimed', (_NOWMIN + 40) % 1440, minutes=None)
 eq('[on time] an offer with no deadline and no minutes: no call, the miles instead',
    _otnt['stack'], {'onTime': None, 'lateMin': None, 'offWayMi': 1.6})
 
+# The pair row waits for the on-time hint (ONTIME_WAIT_MS), and used to read
+# the car again when it was written: a ✓ Took on the same card inside the wait
+# had put the offer in the car by then, and the row weighed the offer against
+# itself (heldCount 2, stack.over 2, heldAlso the offer). A router that takes
+# the connection and never answers holds the hint for the whole wait; the
+# search is the fake's, so the offer's ends are pinned and the route is asked.
+
+
+def _late_pair(name, card, **env):
+    nf = subprocess.Popen(['node', os.path.join(ROOT, 'tests', 'fake-nucbox.js')],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    nb = 'http://127.0.0.1:%d' % json.loads(nf.stdout.readline())['port']
+    mute = socket.socket()
+    mute.bind(('127.0.0.1', 0))
+    mute.listen(16)
+    route = 'http://127.0.0.1:%d' % mute.getsockname()[1]
+    sp, sb, sj, _sh = _cserver(name, hold=_othold((_NOWMIN + 40) % 1440), NUCBOX_SEARCH=nb,
+                               NUCBOX_ROUTER=route, NUCBOX_TIMEOUT_MS='9000',
+                               ONTIME_WAIT_MS='2500', **env)
+    try:
+        read = _ssread(card['offer']['pay'], 6.0)
+        _say(read)
+        _say(card)
+        post(sb, '/api/offers/mark', {'id': card['offer']['id'], 'accepted': True,
+                                      'via': 'panel'})
+        inside = [r for r in _rows(sj, 'pair') if r.get('id') == card['offer']['id']]
+        took = len(_orders(sb))
+        rows = []
+        for _ in range(30):
+            time.sleep(0.2)
+            rows = [r for r in _rows(sj, 'pair') if r.get('id') == card['offer']['id']]
+            if rows:
+                break
+        row = rows[0] if rows else {}
+        return {'waited': not inside, 'inCar': took, 'rows': len(rows),
+                'heldCount': row.get('heldCount'),
+                'over': (row.get('stack') or {}).get('over'),
+                'heldAlso': [h.get('pay') for h in row.get('heldAlso') or []],
+                'pays': (row.get('stack') or {}).get('pay'),
+                'sameStore': row.get('sameStore')}
+    finally:
+        stop(sp)
+        nf.kill()
+        mute.close()
+
+
+_lp2 = _late_pair('late-pair-two', _card('lp-b', 12.05, minutes=30.0,
+                                         pickup='Example Grill (250 Example Road)',
+                                         dropoff='1106 Pelarons Lane, Harrowen, GA 90664',
+                                         **_OTFIX), CARRY_TWO='1')
+eq('[pair row] carrying two on, the router slow and the card ticked inside the wait: the row '
+   'waited, the Took put a second order in the car, and the row is the car as it stood when '
+   'the card arrived: one order, no stack.over, heldAlso empty, and the pair\'s money the '
+   'one held order\'s and the offer\'s once (18.33 net, as the row with no Took says it)',
+   _lp2, {'waited': True, 'inCar': 2, 'rows': 1, 'heldCount': 1, 'over': None, 'heldAlso': [],
+          'pays': 18.33, 'sameStore': None})
+_lpa = _late_pair('late-pair-addon', _card('lp-x', 6.20, minutes=9.0, screen='uber.addon',
+                                           addon=True,
+                                           pickup='Example Grill (250 Example Road)',
+                                           dropoff='1106 Pelarons Lane, Harrowen, GA 90664',
+                                           **_OTFIX))
+eq('[pair row] ...and carrying two off with an Uber add-on, which joins the trip at its Took '
+   'and makes carryingTwo true: the row still names no second order',
+   (_lpa['rows'], _lpa['heldCount'], _lpa['over'], _lpa['heldAlso']), (1, None, None, []))
+
 # --- along the route: a DoorDash card with its store and no customer -----------
 #
 # The owner's snap of 20 Nov: an Uber order in the car, its door pinned, and a

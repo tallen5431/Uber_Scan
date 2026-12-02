@@ -8728,17 +8728,39 @@ var paired = [];
 function recordPairing(offer, now, reading) {
   var held = holding(now);
   if (!held || !offer || typeof offer.id !== 'string') return;
-  var pairKey = pairedWith(now, held).map(holdIdOf).join(' ') + '\n' + offer.id;
+  // The car as it stood when the card arrived, taken NOW and handed to
+  // writePairing, so that only the on-time hint can arrive late. The row
+  // used to read the car again when it was finally written, up to
+  // ONTIME_WAIT_MS later, and a ✓ Took on this same card inside that wait
+  // had put the card in the car by then: with carrying two on it was a
+  // second order, and an Uber add-on joined the trip, which made
+  // carryingTwo true with the flag off. Reproduced through this server
+  // with the router slow: the pair row said heldCount 2 and stack.over 2,
+  // heldAlso held the offer itself, and the range counted the offer's money
+  // and minutes twice. The journal is append-only, and the rows it spoils
+  // are exactly the taken pairs the offers page grades. The panel never
+  // had this fault (heldOwnCard); the row had no such check. The offer's own
+  // id is struck out as well, as sameStoreOf always has, in case a card
+  // ever arrives already in the car.
+  var notOffer = function (h) { return h && h.id !== offer.id; };
+  var car = {
+    orders: pairedWith(now, held).filter(notOffer),
+    all: heldOrders(now).filter(notOffer),
+    two: carryingTwo(now)
+  };
+  car.same = sameStoreOf(car.orders, offer);
+  var pairKey = car.orders.map(holdIdOf).join(' ') + '\n' + offer.id;
   if (paired.indexOf(pairKey) !== -1) return;
   paired = paired.concat([pairKey]).slice(-PAIRED_MAX);
   // With the on-time hint still being asked of the NucBox (onTimeHint), the
   // row waits for it, ONTIME_WAIT_MS at most, and is written as it stood at
-  // `now`. With no router set it is written here and now, as it always was.
+  // `now` (`car`, above). With no router set it is written here and now, as
+  // it always was.
   var wrote = false;
   var go = function (hint) {
     if (wrote) return;
     wrote = true;
-    writePairing(offer, now, reading, held, hint || null);
+    writePairing(offer, now, reading, held, hint || null, car);
   };
   var hint = onTimeHint(offer, now, go);
   if (hint !== undefined) return go(hint);
@@ -8751,7 +8773,10 @@ function appOrNull(a) {
   return a === 'uber' || a === 'doordash' ? a : null;
 }
 
-function writePairing(offer, now, reading, held, hint) {
+// `car` is recordPairing's snapshot of the car at `now`: the orders the offer
+// is weighed against, every order in it, whether carrying two was in force,
+// and the store it shares. Never read here again (recordPairing says why).
+function writePairing(offer, now, reading, held, hint, car) {
   // The driver's money, off the READING — not off the offer line.
   //
   // The offer line is what scan_pi.emit_offer() prints, and it has never
@@ -8777,7 +8802,7 @@ function writePairing(offer, now, reading, held, hint) {
   // Against what the pair line weighed it against (pairedWith): every order
   // in the car while carrying two is on. The offer line carries its own
   // screen, so an add-on is typed here without addOnAsCarded.
-  var s = Advice.stackMany(pairedWith(now, held), timedLikeTheHeldJob(offer),
+  var s = Advice.stackMany(car.orders, timedLikeTheHeldJob(offer),
                            { target: money.target, band: money.band,
                              costPerMile: money.costPerMile }, now);
   // ...and if there is no reading to take them from, the honest row says the
@@ -8785,7 +8810,7 @@ function writePairing(offer, now, reading, held, hint) {
   // already means "it said nothing", which is a different claim, so this is
   // said in its own field.
   var judged = typeof money.target === 'number';
-  var all = heldOrders(now);
+  var all = car.all;
   var row = {
     v: 1, kind: 'pair', at: now, id: offer.id,
     // The order already in the car.
@@ -8859,7 +8884,7 @@ function writePairing(offer, now, reading, held, hint) {
   // was the card against the first order alone ("vs ① only" on the panel);
   // the journal is append-only, so the two kinds of row are told apart by
   // this and nothing else. Absent with one order, whose row is unchanged.
-  if (carryingTwo(now)) {
+  if (car.two) {
     row.heldAlso = all.slice(1).map(function (o) {
       return { pay: numOrNull(o.pay), minutes: numOrNull(o.minutes),
                dropoff: o.dropoff || null, scanned: !!o.dropoffScanned,
@@ -8873,7 +8898,7 @@ function writePairing(offer, now, reading, held, hint) {
   // store's name and door are on the rows they came from. Absent when none
   // is, or when nothing could tell, so a row written before it reads the
   // same as one with no shared store — which is what the glass said then.
-  var same = sameStoreOf(pairedWith(now, held), offer);
+  var same = car.same;
   if (same) row.sameStore = same.holdId;
   // ...and the on-time hint the card showed beside the pair line: 'both',
   // 'late1' (the order in the car), 'late2' (this offer) or null for none,
