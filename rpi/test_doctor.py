@@ -647,6 +647,46 @@ _powercut = _clock_journal(
     + [_crow(50 + i, _cnow - 7200000 + i * 600000) for i in range(3)])
 eq('a boot\'s rows on fake-hwclock\'s restored time are not a step backwards',
    findings(run(JOURNAL=_powercut).stdout).get("the journal's stamps run forwards"), True)
+# ...nor are the driver's own notes pulled back from the copy. sync.py's
+# pull_notes hands the copy's marks, rules, typed and browser rows to this
+# rig's ingest, which appends each verbatim with its ORIGINAL `at`, behind
+# whatever the rig has written since. A tag made on the NucBox at night and
+# pulled after the next afternoon's first offer is sixteen hours "before" it,
+# and the check failed, blocking, blaming the Pi's clock.
+_yday = _cnow - 20 * 3600000
+_pulled = _clock_journal(
+    'pulled.jsonl',
+    [_crow(i, _yday + i * 600000) for i in range(10)]            # last night's shift
+    + [_crow(20, _cnow - 3600000)]                               # today's first offer
+    + [{'v': 1, 'kind': 'mark', 'at': _cnow - 17 * 3600000, 'id': 'c3',
+        'accepted': True},
+       {'v': 1, 'kind': 'rule', 'at': _cnow - 17 * 3600000 + 5000,
+        'id': 'r1', 'rule': 'pass'},
+       dict(_crow(90, _cnow - 17 * 3600000 + 9000), id='t90', typed=True),
+       dict(_crow(91, _cnow - 17 * 3600000 + 12000), id='b91', browser=True)]
+    + [_crow(21 + i, _cnow - 3000000 + i * 600000) for i in range(3)])
+_pu = run(JOURNAL=_pulled)
+eq('notes pulled back from the copy with older stamps are not a step backwards (%r)'
+   % [l for l in _pu.stdout.splitlines() if 'stamps run forwards' in l][:1],
+   findings(_pu.stdout).get("the journal's stamps run forwards"), True)
+no_('...and add no blocking problem of their own',
+    any('stamps run forwards' in l and l.startswith('FAIL')
+        for l in _pu.stdout.splitlines()))
+# ...while one of the rig's OWN offers stamped back among them is still caught:
+# the skip is by who wrote the row, not by where it sits.
+_pulled_back = _clock_journal(
+    'pulled_back.jsonl',
+    [_crow(i, _yday + i * 600000) for i in range(10)]
+    + [_crow(20, _cnow - 3600000),
+       {'v': 1, 'kind': 'mark', 'at': _cnow - 17 * 3600000, 'id': 'c3',
+        'accepted': True},
+       _crow(21, _cnow - 3 * 3600000)])
+_pb = run(JOURNAL=_pulled_back)
+eq('...but a scanner offer stamped backwards among them still fails',
+   findings(_pb.stdout).get("the journal's stamps run forwards"), False)
+ok_('...by the offer\'s step, not the note\'s',
+    any('1 row stamped before' in l and '2.0 hours' in l
+        for l in _pb.stdout.splitlines()))
 # One row cannot be out of order with itself, and an empty file has nothing to
 # be out of order — both must still print the line rather than skipping it, or
 # a green report would be indistinguishable from an unasked question.
@@ -654,6 +694,79 @@ for _n, _rows in (('one.jsonl', [_crow(0, _cnow)]), ('none.jsonl', [])):
     eq('the line is printed even for %s' % _n,
        findings(run(JOURNAL=_clock_journal(_n, _rows)).stdout)
        .get("the journal's stamps run forwards"), True)
+
+# --- how much of the recent journal carries a usable fix ----------------------
+#
+# The places report and When & where are worth the share of offer rows with
+# `gpsOk` true, and nothing said when it fell: a GPS app that died mid-week was
+# found weeks later in a report. The doctor now counts it, split by
+# gps.usable()'s own refusals, over the seven days up to the newest offer.
+_FIX = 'share of offers with a usable fix'
+
+
+def _grow(i, at, ok, why=None):
+    row = _crow(i, at)
+    if ok is not None:
+        row.update(lat=40.1, lon=-75.2, gpsOk=ok, gpsWhy=why)
+    return row
+
+
+_gps = _clock_journal(
+    'gps.jsonl',
+    # Ten from a fortnight ago with no position: outside the week, left out.
+    [_grow(i, _cnow - 14 * 86400000 + i * 60000, None) for i in range(10)]
+    + [_grow(100 + i, _cnow - 3 * 86400000 + i * 60000, True) for i in range(16)]
+    + [_grow(200, _cnow - 2 * 86400000, False, 'rough'),
+       _grow(201, _cnow - 2 * 86400000 + 60000, False, 'rough'),
+       _grow(202, _cnow - 86400000, False, 'frozen'),
+       _grow(203, _cnow - 3600000, None),
+       # ...and rows that carry no fix of the rig's, which are not counted.
+       dict(_grow(204, _cnow - 1800000, None), typed=True),
+       dict(_grow(205, _cnow - 1700000, None), browser=True),
+       {'v': 1, 'kind': 'mark', 'at': _cnow - 1600000, 'id': 'c100',
+        'accepted': True},
+       _uprow('5e1f0a2b3c4d', 1, _cnow - 1500000, 'gps', 'ok')])
+_gp = run(JOURNAL=_gps)
+_gpline = [l for l in _gp.stdout.splitlines() if _FIX in l]
+ok_('the report says how much of the last week carries a usable fix (%r)' % _gpline[:1],
+    _FIX in findings(_gp.stdout))
+ok_('...counting the scanner\'s offers in the week only, split by refusal',
+    any('20 offers, 80% with a usable fix (refused: 10% rough, 5% frozen; '
+        '5% with no position)' in l for l in _gpline))
+eq('...as figures, not a verdict: a rig with no GPS still reads every card',
+   findings(_gp.stdout).get(_FIX), True)
+eq('...and it adds nothing to the blocking count',
+   blocking_count(_gp.stdout), blocking_count(run(JOURNAL=_clean).stdout))
+_nogps = run(JOURNAL=_clock_journal('nogps.jsonl', [_crow(i, _cnow + i * 20000)
+                                                    for i in range(4)]))
+ok_('a week of offers with no GPS at all says so, rather than a refusal',
+    any(_FIX in l and '4 offers, 0% with a usable fix (100% with no position)' in l
+        for l in _nogps.stdout.splitlines()))
+ok_('an empty journal still prints the line',
+    any(_FIX in l and 'no offers' in l for l in
+        run(JOURNAL=_clock_journal('none2.jsonl', [])).stdout.splitlines()))
+# The whole live file was parsed twice, once for the torn-line count and again
+# for the stamps. It is read once now, and every question asks the same rows.
+_counter = os.path.join(_clock_dir, 'counted.py')
+with open(_counter, 'w') as _fh:
+    _fh.write(
+        'import sys, io, contextlib\n'
+        'sys.path.insert(0, %r)\n'
+        'import journal as JR\n'
+        'calls = []\n'
+        '_orig = JR.Journal.rows\n'
+        'def rows(self, *a, **k):\n'
+        '    calls.append(1)\n'
+        '    return _orig(self, *a, **k)\n'
+        'JR.Journal.rows = rows\n'
+        'import doctor\n'
+        'with contextlib.redirect_stdout(io.StringIO()):\n'
+        '    doctor.main()\n'
+        'print("rows() read %%d time(s)" %% len(calls))\n' % HERE)
+_cnt = subprocess.run([sys.executable, _counter], capture_output=True, text=True,
+                      timeout=300, env=dict(os.environ, JOURNAL=_gps))
+eq('the journal is parsed once for every check that reads it',
+   _cnt.stdout.strip().splitlines()[-1:], ['rows() read 1 time(s)'])
 
 # --- whether the camera can see, by the rig's own last word -------------------
 #
