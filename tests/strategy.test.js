@@ -1040,6 +1040,150 @@ eq('...and the offers page\'s light answer (/api/gold) works none of it out',
      S.analyse({ offers: j1.offers, orders: j1.orders, light: true }).quiet, undefined);
 }());
 
+/* --- 9. how taken stacks really paid ---------------------------------------
+ *
+ * Invented evenings, 10 to 16 March, every order timed at the door by the
+ * rig, no running cost (no offer row carries one), so each $/hr is pay over
+ * the clock. Five stacks, each first Took to last end:
+ *   10th 19:00  A $15 30 min, B $12 at 19:10 35 min    45 min $27  $36/hr
+ *   11th 19:00  A $10 30, B $8 at 19:20 25, C $9 at 19:40 20: A and C never
+ *               share a minute, but B shares with both, so one stack of
+ *               three, 60 min $27                           $27/hr (15 shared)
+ *   12th 19:00  A $14 30, B $13 at 19:15 30               45 min $27  $36/hr
+ *   12th 21:00  A $9 20, B $12 at 21:05 25 (9pm–12)        30 min $21  $42/hr
+ *   13th 19:00  A $20 40, B $10 at 19:10 35               45 min $30  $40/hr
+ * Type 7 over 27, 36, 36, 40, 42: P25 36, median 36, P75 40; five stacks on
+ * four shift days, at the floor. Timed one by one, section 2 would have read
+ * the 10th's pair at $30 and $20.57: the shared minutes twice.
+ * Left out, one each:
+ *   14th  an undone Drop: A's Drop at 19:05 was taken back and A was never
+ *         put down again, so it has no end and is held for its card's 25
+ *         minutes; B at 19:10 shares them. Not timed at the door, and B is
+ *         no single. Believed, the undone Drop would have made B one.
+ *   15th  B's card ($1.68, suspect) never read cleanly.
+ *   16th  an order the drop row says was carried with another (carried 2)
+ *         whose partner is on no row here.
+ * Singles, 20 card minutes each: in 6–9pm $10, $11, $12, $9 on 30-min
+ * clocks, $13 on 30 and $10 on 25 = 20, 22, 24, 18, 26, 24 $/hr: median
+ * 23, P25 20.5, P75 24, six on six days. One more at 4pm ($20 on 30, $40/hr)
+ * is in 3–6pm, where no stack began: in the all-blocks count, not the
+ * comparison. */
+(function () {
+  function ord(id, day, h, m, pay, act, extra) {
+    var took = at(day, h, m);
+    var o = { id: id, tookAt: took, endedAt: act === null ? null : took + act * 60000, app: 'uber', pay: pay,
+              cardMinutes: 20, actualMinutes: act };
+    Object.keys(extra || {}).forEach(function (k) { o[k] = extra[k]; });
+    return o;
+  }
+  var stacksOnly = [
+    ord('k1a', 10, 19, 0, 15, 30), ord('k1b', 10, 19, 10, 12, 35),
+    ord('k2a', 11, 19, 0, 10, 30), ord('k2b', 11, 19, 20, 8, 25), ord('k2c', 11, 19, 40, 9, 20),
+    ord('k3a', 12, 19, 0, 14, 30), ord('k3b', 12, 19, 15, 13, 30),
+    ord('k4a', 12, 21, 0, 9, 20), ord('k4b', 12, 21, 5, 12, 25),
+    ord('k5a', 13, 19, 0, 20, 40), ord('k5b', 13, 19, 10, 10, 35)
+  ];
+  var undone = [ord('u1a', 14, 19, 0, 11, null, { cardMinutes: 25 }), ord('u1b', 14, 19, 10, 12, 30)];
+  var doubted = [ord('d1a', 15, 19, 0, 15, 30), ord('d1b', 15, 19, 10, 1.68, 30)];
+  var lone = [ord('p1', 16, 19, 0, 14, 30, { carried: 2 })];
+  var singles = [ord('s10', 10, 18, 0, 10, 30), ord('s11', 11, 18, 0, 11, 30), ord('s12', 12, 18, 0, 12, 30),
+                 ord('s13', 13, 18, 0, 9, 30), ord('s14', 14, 20, 30, 13, 30), ord('s15', 15, 20, 30, 10, 25),
+                 ord('s16', 10, 16, 0, 20, 30)];
+  // The cards: k1b's own, seen while k1a was in the car and taken; one let
+  // go meanwhile; an Uber add-on during the 11th's stack; and one free card
+  // at 17:30 each evening. d1b's suspect card is no offer section 1 counts.
+  var offs = [card('k1b', at(10, 19, 9, 30), 12, 15, 3), card('h1', at(10, 19, 20), 7, 20, 4),
+              card('h2', at(11, 19, 25), 4, 8, 1, { addon: true }),
+              card('d1b', at(15, 19, 9), 1.68, 20, 4, { suspect: true })];
+  for (var d = 10; d <= 16; d++) offs.push(card('f' + d, at(d, 17, 30), 8, 20, 4));
+  var all = stacksOnly.concat(undone, doubted, lone, singles);
+  var r9 = S.analyse({ offers: offs, orders: all });
+  var k = r9.stacks;
+  eq('stacks: five timed at the door on four shift days, eleven orders, one of three',
+     [k.stacks.n, k.stacks.days, k.orders, k.sizes], [5, 4, 11, { two: 4, more: 1 }]);
+  eq('...each one\'s $/hr is its pay over the first Took to the last end, the three-order one included',
+     k.list.map(function (s) { return [s.size, s.minutes, s.net, s.ph]; }),
+     [[2, 45, 27, 36], [3, 60, 27, 27], [2, 45, 27, 36], [2, 30, 21, 42], [2, 45, 30, 40]]);
+  eq('...the three-order stack\'s own clocks shared 15 minutes, counted once here', k.list[1].shared, 15);
+  eq('...median and quartiles over the five', [k.stacks.p25, k.stacks.p50, k.stacks.p75], [36, 36, 40]);
+  eq('singles in the blocks the stacks began in: six, median 23, the 4pm one out of the comparison',
+     [k.blocks, k.singles.n, k.singles.days, k.singles.p25, k.singles.p50, k.singles.p75, k.singlesAll.n],
+     [['6–9pm', '9pm–12'], 6, 6, 20.5, 23, 24, 7]);
+  eq('...an undone Drop (no end) keeps its partner out of the singles; a doubted card and a partner off the record are left out',
+     k.leftOut, { door: 1, clock: 0, pay: 1, partner: 1 });
+  eq('...by block, each half with its n',
+     k.byBlock.map(function (b) { return [b.name, b.stacks.n, b.singles.n]; }),
+     [['3–6pm', 0, 1], ['6–9pm', 4, 6], ['9pm–12', 1, 0]]);
+  // Believed, the undone Drop's moment (19:05) would end A before B's Took:
+  // B a single at $24/hr and the stack gone.
+  var believed = S.analyse({ offers: offs, orders: stacksOnly.concat(
+    [ord('u1a', 14, 19, 0, 11, null, { cardMinutes: 25, endedAt: at(14, 19, 5) }), undone[1]], doubted, lone, singles) }).stacks;
+  eq('...the undone Drop believed would have made its partner a single: why the end is the one after the undo',
+     [believed.leftOut.door, believed.singles.n], [0, 7]);
+  // The doubted card's pay is the one to fear: $1.68 in a stack would have
+  // read $16.68 over 40 min, $25.02/hr, and moved the median.
+  eq('...the doubted card is in no stack', k.list.some(function (s) { return s.ids.indexOf('d1b') >= 0; }), false);
+  eq('arrivals: three of ten offers came with an order in the car, one an add-on, one taken',
+     k.arrivals, { offers: 10, held: 3, share: 0.3, addons: 1, took: 1, phone: 0 });
+  var said = r9.lines.filter(function (l) { return /^Stacks you took/.test(l); });
+  eq('the words: both medians with their n and spread, and what was left out',
+     said, ['Stacks you took (two or more orders in the car at once): 5 stacks timed at the door on 4 shift days '
+            + '(11 orders, 1 of three or more), from the first Took to the last order\'s end: a median $36.00/hr (half '
+            + 'between $36.00 and $40.00). Single orders taken in the same three-hour blocks (6–9pm, 9pm–12): a median '
+            + '$23.00/hr (half between $20.50 and $24.00), n=6 on 6 shift days. Left out: 1 stack with an order not timed '
+            + 'at the door by the rig; 1 stack with a card whose pay was never read cleanly; 1 order marked carried with '
+            + 'another that is not on this record. Each is the cards\' pay less the running cost the rig took off, over '
+            + 'the real clock, as the actual $/hr above. Descriptive: no verdict, line or target reads it.']);
+  ok('...and the share of offers that came with the car held',
+     r9.lines.indexOf('Offers that came while an order was already in the car: 3 of 10 (30%), 1 of them an Uber add-on; '
+                      + 'you took 1 of them.') >= 0);
+  ok('...no line tells the driver to stack or not',
+     !r9.lines.some(function (l) { return /^Stacks/.test(l) && /\b(should|better|worse|worth)\b/.test(l); }));
+
+  // Too few: the first three stacks alone, and five on one evening.
+  var few = S.analyse({ offers: offs, orders: stacksOnly.slice(0, 7).concat(singles) });
+  eq('three stacks: the n, no figure, and said plainly',
+     [few.stacks.stacks.n, few.stacks.stacks.p50,
+      few.lines.filter(function (l) { return /^Stacks you took/.test(l); })[0].indexOf('only 3 stacks timed at the door on '
+        + '3 shift days (7 orders, 1 of three or more), too few to give a figure yet (a figure needs 5 on 2 shift days)') > 0],
+     [3, null, true]);
+  var oneNight = [];
+  for (var i = 0; i < 5; i++) {
+    oneNight.push(ord('n' + i + 'a', 10, 18 + i, 0, 10, 30), ord('n' + i + 'b', 10, 18 + i, 10, 10, 30));
+  }
+  var night = S.analyse({ offers: offs, orders: oneNight }).stacks.stacks;
+  eq('five stacks on one shift day: still no figure (two days needed)', [night.n, night.days, night.p50], [5, 1, null]);
+  // An Uber-timed member: Uber's minutes are no door timing for a stack.
+  var ub = stacksOnly.map(function (o) { return o.id === 'k1b' ? Object.assign({}, o, { timedBy: 'uber' }) : o; });
+  eq('an order timed by Uber\'s minutes leaves its stack out, counted', S.analyse({ offers: offs, orders: ub }).stacks.leftOut.door, 1);
+  // A Took taken back on the offers page was never carried: its partner is
+  // a single, not a stack.
+  var back = [ord('b1a', 10, 19, 0, 10, 30, { by: 'offers' }), ord('b1b', 10, 19, 10, 10, 30)];
+  var rb = S.analyse({ offers: offs, orders: back }).stacks;
+  eq('a Took taken back makes no stack', [rb.stacks.n, rb.singlesAll.n], [0, 1]);
+  // A trip accepted on the phone with no Took held the car too: the order
+  // beside it is no single, and the pair has no door time.
+  var phoneE = [{ key: 'e1', app: 'uber', date: '2026-03-10', startedAt: '19:00', minutes: 30, amount: 9, status: 'completed',
+                  match: { status: 'matched', source: 'offer', offer: 'h1', offsetS: 0, offeredAt: at(10, 18, 59) } }];
+  var rp9 = S.analyse({ offers: offs, orders: [ord('q1', 10, 19, 10, 10, 30)], earnings: phoneE });
+  eq('beside a trip accepted on the phone, an order is no single (the pair has no door time)',
+     [rp9.counts.heldByUber, rp9.stacks.singlesAll.n, rp9.stacks.leftOut.door], [1, 0, 1]);
+  eq('the offers page\'s light answer works none of it out', S.analyse({ offers: offs, orders: all, light: true }).stacks, undefined);
+  // A stack found but not timed whole says so, and gives no figure.
+  ok('a stack with no door time: found, not timed whole, no figure',
+     S.analyse({ offers: offs, orders: undone }).lines.indexOf('Stacks you took (two or more orders in the car at once): '
+       + '1 stack found, not timed whole yet. Left out: 1 stack with an order not timed at the door by the rig. '
+       + 'Descriptive: no verdict, line or target reads it.') >= 0);
+  // Nothing taken: no stacks line at all.
+  ok('no orders: no stacks line', !S.analyse({ offers: offs, orders: [] }).lines.some(function (l) { return /^Stacks/.test(l); }));
+  // The order record's `with` reaches strategy.js through the places
+  // report: takenRuns' `together` (the drop row's carried 2 or the record's
+  // `with`) was dropped by strategyOrders, which kept its own overlap only.
+  eq('the places report keeps takenRuns\' together (the record\'s `with`) beside its own overlap',
+     TB.strategyOrders([{ id: 'w1', tookAt: at(10, 19, 0), endedAt: at(10, 19, 30), by: 'gps', together: true, carried: 1 }], [], null)
+       .map(function (o) { return o.together; }), [true]);
+}());
+
 // Run as a child, it answers one JSON request with the same analysis.
 var cp = require('child_process'), path = require('path');
 var child = cp.spawnSync(process.execPath, [path.join(__dirname, '..', 'tools', 'strategy.js')],
