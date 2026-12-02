@@ -1463,6 +1463,12 @@ function carriedTogether(runs) {
 function strategyOrders(taken, records, fixes, earnings) {
   var runs = (taken || []).filter(function (t) { return t && typeof t.tookAt === 'number'; });
   var together = carriedTogether(runs);
+  // ...or takenRuns' own `together` (the drop row's carried 2, or an order
+  // record whose `with` names another), which this overlap alone dropped:
+  // a partner whose Took fell before the window overlaps nothing here, and
+  // strategy.js timed such an order as carried alone (section 2) and as a
+  // single (section 9), its clock running through the other's delivery.
+  var with_ = runs.map(function (t, i) { return together[i] || t.together === true; });
   return runs.map(function (t, i) {
     var real = realOf(t);
     // An order this report could not time, timed by Uber's own minutes and
@@ -1475,7 +1481,7 @@ function strategyOrders(taken, records, fixes, earnings) {
     if (ub) {
       return { id: t.id, tookAt: t.tookAt, endedAt: typeof t.endedAt === 'number' ? t.endedAt : null, by: by,
                app: t.app || null, pay: t.pay, cardMinutes: t.minutes, cardMiles: t.miles,
-               addon: t.addon === true, carried: t.carried, together: together[i], actualMinutes: ub.minutes,
+               addon: t.addon === true, carried: t.carried, together: with_[i], actualMinutes: ub.minutes,
                actualMiles: ub.miles, milesFrom: ub.miles !== null ? 'uber' : null, timedBy: 'uber',
                clockStepped: false };
     }
@@ -1494,7 +1500,7 @@ function strategyOrders(taken, records, fixes, earnings) {
     }
     return { id: t.id, tookAt: t.tookAt, endedAt: typeof t.endedAt === 'number' ? t.endedAt : null, by: by,
              app: t.app || null, pay: t.pay, cardMinutes: t.minutes, cardMiles: t.miles,
-             addon: t.addon === true, carried: t.carried, together: together[i], actualMinutes: real ? real.mins : null,
+             addon: t.addon === true, carried: t.carried, together: with_[i], actualMinutes: real ? real.mins : null,
              actualMiles: miles, milesFrom: from, clockStepped: stepped };
   });
 }

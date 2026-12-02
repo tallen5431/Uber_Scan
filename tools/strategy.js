@@ -59,6 +59,11 @@
  *      free time) and the busy ones, a $/hr line against a $/mi line in
  *      each, held out by shift day, and the card's minutes against the real
  *      ones by the same split. Read back, never a rule.
+ *   9. HOW TAKEN STACKS REALLY PAID (stacksOf): the orders carried together
+ *      that section 2 leaves out, timed as one: their cards' pay over the
+ *      first Took to the last order's end at the door, against single orders
+ *      taken in the same three-hour blocks, each with its n and spread; and
+ *      the share of offers that came while an order was already in the car.
  *
  * DESCRIPTIVE, AND NOTHING ELSE. Nothing on the rig requires this file: no
  * verdict, state, target, band or panel line reads it. AUDITS.md's Settled
@@ -1479,6 +1484,166 @@ function goldOf(list, inp, uberSlice, shiftH) {
   return { goal: goal, window: GOLD_WINDOW, last: GOLD_LAST, ahead: GOLD_AHEAD, counts: counts, rig: rig, uber: uber,
            path: path, line: line };
 }
+
+/* --- 9. how taken stacks really paid ----------------------------------------
+ *
+ * Section 2 leaves an order carried with another out of every figure, so
+ * the record said nothing about the decision it holds most of: 45% of
+ * accepted jobs had another card within 5 minutes (AUDITS.md), and with
+ * carryTwo on (Oct 2026) many of those were taken. The offers page's Second
+ * jobs tally grades the panel's word against the tick, never what the pair
+ * then paid. This is that, read back off the clock:
+ *
+ *   A STACK is two or more orders whose time in the car overlaps, chained
+ *   (A with B, B with C is one stack of three): each order's hold, Took to
+ *   its end however it ended (holdOf: the same overlap the places report's
+ *   carriedTogether and the shift report's alongside mark `together` by),
+ *   and a trip Uber's earnings screen says was accepted on the phone holds
+ *   the car too (uberHolds). An end that only touches the next Took is no
+ *   overlap. A Took taken back (TAKEN_BACK) was never carried.
+ *   ITS $/hr is the members' pay, each card's less the running cost the rig
+ *   took off it, over ONE clock: the first Took to the last order's end at
+ *   the door. Section 2's actual $/hr, on a stack's own clock. Every member
+ *   must have been timed at the door by the rig (the caller's actualMinutes,
+ *   its own delivery rule, and not Uber's minutes, which run a little short
+ *   of the rig's), its clock believable (not stepped, under HOLD_MAX_MIN,
+ *   not under TOO_SOON of its card), and its card's pay one the rig stands
+ *   behind (A.trustworthy, timedOf's rule). One member short leaves the whole
+ *   stack out, counted by why: a stack timed without one of its orders would
+ *   be a shorter clock over less pay, a figure nobody drove. The pay is the
+ *   card's, as section 2's; what the app paid is section 5's, where a
+ *   guessed amount is kept out, and none of it is read here.
+ *   SINGLES are the orders with nothing else in the car at any moment of
+ *   their hold, by the same checks, not marked carried with another by the
+ *   caller (`together`, `carried` 2: the drop row's count and the order
+ *   record's `with`, whose partner may lie outside the window — such an
+ *   order is in neither half, counted), and not an add-on, which only comes
+ *   with a trip in progress. They are compared IN THE SAME THREE-HOUR BLOCKS
+ *   the stacks began in (advice.js blockOf, at the first Took), because the
+ *   hour moves $/hr on its own and stacks cluster in the busy hours. Not
+ *   weekday against weekend as well: the sample is thin enough split once.
+ *   THE SPREAD. A median and the quartiles from STACK_MIN_N on
+ *   STACK_MIN_DAYS shift days (the floor the review's finding gave: five
+ *   timed stacks on two days), the n always. Under it the n is said and the
+ *   figure is not, and it will be under it for weeks: a stack needs both
+ *   ends at the door, and most ends are not.
+ *   HELD ARRIVALS. Of the offers seen (section 1's), the share that came
+ *   while an order was already in the car, the add-ons among them, and how
+ *   many of those were taken (a Took or a ✓): how often the question came
+ *   up at all, beside how it paid when the answer was yes.
+ *
+ * Descriptive, as every section here. No verdict, line, target or panel
+ * reads it; no pace re-times anything (time is a clock less a clock); no
+ * $/mile figure; and it says which half paid more only as two medians with
+ * their n, never as advice to stack or not. */
+var STACK_MIN_N = 5;
+var STACK_MIN_DAYS = 2;
+
+function stackSpread(vals, days) {
+  var s = sorted(vals), ok = s.length >= STACK_MIN_N && days >= STACK_MIN_DAYS;
+  return { n: s.length, days: days, p25: ok ? r2(quantile(s, 0.25)) : null, p50: ok ? r2(quantile(s, 0.5)) : null,
+           p75: ok ? r2(quantile(s, 0.75)) : null };
+}
+
+// One order as a member of a stack or as a single: its door-timed clock and
+// the pay its card stands behind, or why not ('door', 'clock', 'pay').
+function memberOf(o, offer) {
+  if (o.phoneTrip) return { why: 'door' };
+  var act = num(o.actualMinutes);
+  if (act === null || !(act > 0) || o.timedBy === 'uber') return { why: 'door' };
+  var card = num(o.cardMinutes);
+  if (o.clockStepped === true || act > HOLD_MAX_MIN
+      || (o.addon !== true && card !== null && card > 0 && act < TOO_SOON * card)) return { why: 'clock' };
+  if (offer && !A.trustworthy(offer)) return { why: 'pay' };
+  var pay = num(o.pay) !== null ? o.pay : (offer ? num(offer.pay) : null);
+  if (pay === null) return { why: 'pay' };
+  var cost = offer && num(offer.cost) !== null ? offer.cost : 0;
+  return { from: o.tookAt, to: o.tookAt + act * 60000, act: act, net: pay - cost };
+}
+
+/* `orders` the caller's; `byId` each offer id's folded row; `phoneHolds`
+ * uberHolds' spans. Groups by chained overlap of the holds, then judges each
+ * group whole. */
+function stacksOf(orders, byId, phoneHolds) {
+  var items = [];
+  (orders || []).forEach(function (o) {
+    if (!o || num(o.tookAt) === null) return;
+    if (typeof o.by === 'string' && TAKEN_BACK[o.by]) return;
+    var h = holdOf(o);
+    if (h) items.push({ span: h, o: o });
+  });
+  (phoneHolds || []).forEach(function (h, i) {
+    items.push({ span: h, o: { id: '\u0000phone' + i, tookAt: h[0], phoneTrip: true } });
+  });
+  items.sort(function (a, b) { return a.span[0] - b.span[0] || a.span[1] - b.span[1]; });
+  var groups = [], cur = null;
+  items.forEach(function (it) {
+    if (cur && it.span[0] < cur.end) { cur.items.push(it); cur.end = Math.max(cur.end, it.span[1]); }
+    else { cur = { end: it.span[1], items: [it] }; groups.push(cur); }
+  });
+  var left = { door: 0, clock: 0, pay: 0, partner: 0 };
+  var stacks = [], singles = [];
+  groups.forEach(function (g) {
+    // One offer handed in twice is one order, not a stack of two.
+    var ids = Object.create(null), list = [];
+    g.items.forEach(function (it) {
+      var k = typeof it.o.id === 'string' ? it.o.id : null;
+      if (k !== null && ids[k]) return;
+      if (k !== null) ids[k] = true;
+      list.push(it.o);
+    });
+    var members = list.map(function (o) { return memberOf(o, typeof o.id === 'string' ? byId[o.id] || null : null); });
+    if (list.length === 1) {
+      var o = list[0], m = members[0];
+      if (o.phoneTrip) return;
+      if (o.together === true || (num(o.carried) !== null && o.carried >= 2) || o.addon === true) { left.partner += 1; return; }
+      if (m.why) return;
+      singles.push({ id: o.id, at: m.from, block: A.blockOf(m.from), outing: outingOf(m.from),
+                     minutes: r2(m.act), ph: m.net / (m.act / 60) });
+      return;
+    }
+    var why = ['door', 'pay', 'clock'].filter(function (w) {
+      return members.some(function (m) { return m.why === w; });
+    })[0];
+    if (why) { left[why] += 1; return; }
+    var from = Math.min.apply(null, members.map(function (m) { return m.from; }));
+    var to = Math.max.apply(null, members.map(function (m) { return m.to; }));
+    var mins = (to - from) / 60000;
+    var net = sum(members.map(function (m) { return m.net; }));
+    stacks.push({ ids: list.map(function (o) { return o.id; }), size: list.length, at: from, block: A.blockOf(from),
+                  outing: outingOf(from), minutes: r2(mins), net: r2(net), ph: net / (mins / 60),
+                  // The minutes the orders' own clocks shared: what section 2
+                  // would have counted twice had it timed them one by one.
+                  shared: r2(sum(members.map(function (m) { return m.act; })) - mins) });
+  });
+  function daysOf(l) { return Object.keys(groupBy(l, function (x) { return x.outing; })).length; }
+  function spreadOf(l) { return stackSpread(l.map(function (x) { return x.ph; }), daysOf(l)); }
+  var inBlock = Object.create(null);
+  stacks.forEach(function (s) { inBlock[s.block] = true; });
+  var same = singles.filter(function (x) { return inBlock[x.block]; });
+  return {
+    floors: { n: STACK_MIN_N, days: STACK_MIN_DAYS },
+    stacks: spreadOf(stacks),
+    orders: sum(stacks.map(function (s) { return s.size; })),
+    sizes: { two: stacks.filter(function (s) { return s.size === 2; }).length,
+             more: stacks.filter(function (s) { return s.size > 2; }).length },
+    blocks: A.BLOCK_NAMES.filter(function (n, b) { return inBlock[b]; }),
+    singles: spreadOf(same),
+    singlesAll: spreadOf(singles),
+    byBlock: A.BLOCK_NAMES.map(function (n, b) {
+      var st = stacks.filter(function (s) { return s.block === b; }), si = singles.filter(function (x) { return x.block === b; });
+      if (!st.length && !si.length) return null;
+      return { name: n, stacks: spreadOf(st), singles: spreadOf(si) };
+    }).filter(Boolean),
+    leftOut: left,
+    // Each stack, oldest first, rounded: what the medians are of.
+    list: stacks.map(function (s) {
+      return { ids: s.ids, size: s.size, at: s.at, block: s.block, minutes: s.minutes, net: s.net, ph: r2(s.ph),
+               shared: s.shared };
+    })
+  };
+}
+
 function at2(k, n) { return n ? k / n : 0; }
 
 /* --- the whole thing --------------------------------------------------------
@@ -1749,8 +1914,22 @@ function analyse(input) {
   // or the caller's `top` where it is one of them). Not in `light`: the
   // offers page's /api/gold, asked on every load, draws none of it.
   var passed = null;
+  var how = light ? null : acceptedIds(dd.list, inp.orders, inp.earnings);
+  // 9. How taken stacks really paid, and how often a card came while the
+  // car was held. Not in `light` either.
+  var stacks = null;
   if (!light) {
-    var how = acceptedIds(dd.list, inp.orders, inp.earnings);
+    stacks = stacksOf(inp.orders, byId, phoneHolds);
+    var heldOffers = offers.filter(function (o) { return within(heldU, o.at); });
+    stacks.arrivals = {
+      offers: offers.length, held: heldOffers.length,
+      share: offers.length ? r2(heldOffers.length / offers.length) : null,
+      addons: heldOffers.filter(function (o) { return o.addon; }).length,
+      took: heldOffers.filter(function (o) { return typeof o.id === 'string' && how[o.id] === 'took'; }).length,
+      phone: heldOffers.filter(function (o) { return typeof o.id === 'string' && how[o.id] === 'phone'; }).length
+    };
+  }
+  if (!light) {
     var seenAll = dd.list.filter(function (x) { return x.seen !== null; })
       .map(function (x) { return { id: x.row ? x.row.id : null, seen: x.seen }; });
     var top = T.TOPS.indexOf(Number(inp.top)) >= 0 ? Number(inp.top) : PASSED_TOP;
@@ -1780,6 +1959,7 @@ function analyse(input) {
   if (paid) res.paid = paid;
   if (passed) res.passed = passed;
   if (quiet) res.quiet = quiet;
+  if (stacks) res.stacks = stacks;
   // 6. Uber's acceptance rate and the line that keeps the goal, over Uber's
   // own curve above.
   res.gold = goldOf(dd.list, inp, slices.app.filter(function (x) { return x.name === 'Uber'; })[0] || null, shiftH);
@@ -2038,6 +2218,62 @@ function passedLines(p) {
   return out;
 }
 
+/* Section 9 in words: two medians with their n and spread, or the n alone
+ * and plainly too few; what was left out and why; how often a card came
+ * with the car held. Never which is better to do. */
+function stackLines(st, c) {
+  var out = [];
+  if (!st) return out;
+  var fl = st.floors, floorSaid = 'a figure needs ' + fl.n + ' on ' + plural(fl.days, 'shift day');
+  function spreadSaid(sp) {
+    return 'a median ' + d2(sp.p50) + '/hr (half between ' + d2(sp.p25) + ' and ' + d2(sp.p75) + ')';
+  }
+  if (c.orders) {
+    var k = st.stacks, si = st.singles, lo = st.leftOut;
+    var sizes = st.sizes.more ? ', ' + plural(st.sizes.more, 'of three or more', 'of three or more') : '';
+    var s;
+    var found = k.n + lo.door + lo.pay + lo.clock;
+    if (!found) {
+      s = 'Stacks you took (two or more orders in the car at once): none in this window';
+    } else if (!k.n) {
+      s = 'Stacks you took (two or more orders in the car at once): ' + plural(found, 'stack') + ' found, '
+        + (found === 1 ? 'not' : 'none of them') + ' timed whole yet';
+    } else if (k.p50 === null) {
+      s = 'Stacks you took (two or more orders in the car at once): only ' + plural(k.n, 'stack') + ' timed at the door on '
+        + plural(k.days, 'shift day') + ' (' + plural(st.orders, 'order') + sizes + '), too few to give a figure yet ('
+        + floorSaid + ')';
+    } else {
+      s = 'Stacks you took (two or more orders in the car at once): ' + plural(k.n, 'stack') + ' timed at the door on '
+        + plural(k.days, 'shift day') + ' (' + plural(st.orders, 'order') + sizes + '), from the first Took to the last '
+        + 'order\'s end: ' + spreadSaid(k);
+    }
+    if (k.n) {
+      s += '. Single orders taken in the same three-hour blocks (' + st.blocks.join(', ') + '): '
+        + (si.p50 !== null ? spreadSaid(si) + ', n=' + si.n + ' on ' + plural(si.days, 'shift day')
+           : si.n ? 'only ' + si.n + ' on ' + plural(si.days, 'shift day') + ', too few to give a figure'
+           : 'none timed at the door');
+    }
+    var why = [];
+    if (lo.door) why.push(plural(lo.door, 'stack') + ' with an order not timed at the door by the rig');
+    if (lo.pay) why.push(plural(lo.pay, 'stack') + ' with a card whose pay was never read cleanly');
+    if (lo.clock) why.push(plural(lo.clock, 'stack') + ' with an order whose clock is no timing (stepped, too long, or '
+                           + 'ended too soon to be the delivery)');
+    if (lo.partner) why.push(plural(lo.partner, 'order') + ' marked carried with another that is not on this record');
+    s += (why.length ? '. Left out: ' + why.join('; ') : '') + '.'
+      + (k.n ? ' Each is the cards\' pay less the running cost the rig took off, over the real clock, as the actual '
+         + '$/hr above.' : '') + (found ? ' Descriptive: no verdict, line or target reads it.' : '');
+    out.push(s);
+  }
+  var ar = st.arrivals;
+  if (ar && ar.held) {
+    out.push('Offers that came while an order was already in the car: ' + ar.held + ' of ' + ar.offers + ' ('
+             + pct(ar.share) + ')' + (ar.addons ? ', ' + plural(ar.addons, 'of them an Uber add-on', 'of them Uber add-ons') : '')
+             + '; you took ' + ar.took + ' of them' + (ar.phone ? ', and ' + ar.phone + ' more were accepted on the phone '
+             + 'with no Took' : '') + '.');
+  }
+  return out;
+}
+
 function lines(r) {
   var out = [], c = r.counts, s = r.seen.all, a = r.actual.all, cv = r.curve;
   if (!c.offers) {
@@ -2118,6 +2354,7 @@ function lines(r) {
                : 'A line per block did not beat one line out of sample, as AUDITS.md\'s Settled entry found.'));
   }
   if (r.passed) passedLines(r.passed).forEach(function (l) { out.push(l); });
+  stackLines(r.stacks, c).forEach(function (l) { out.push(l); });
   // How far to trust it. The ±$2 is arithmetic, not a measurement here: the
   // owner's one measured week swung $13.92 to $27.06 night to night
   // (AUDITS.md), a spread of about $5 a night, and 1.96 x 5 / sqrt(n) is
@@ -2169,5 +2406,6 @@ module.exports = {
   GOLD_GOAL: GOLD_GOAL, GOLD_WINDOW: GOLD_WINDOW, GOLD_LAST: GOLD_LAST, GOLD_AHEAD: GOLD_AHEAD,
   quietOf: quietOf, quietSplit: quietSplit, quietLines: quietLines, QUIET_SHARE: QUIET_SHARE,
   QUIET_MIN_DAYS: QUIET_MIN_DAYS, QUIET_MIN_TIMED: QUIET_MIN_TIMED, QUIET_BOOTS: QUIET_BOOTS,
-  PLATEAU: PLATEAU, HOLD_MAX_MIN: HOLD_MAX_MIN, TOO_SOON: TOO_SOON, BANDS: BANDS, RATE_BANDS: RATE_BANDS
+  PLATEAU: PLATEAU, HOLD_MAX_MIN: HOLD_MAX_MIN, TOO_SOON: TOO_SOON, BANDS: BANDS, RATE_BANDS: RATE_BANDS,
+  stacksOf: stacksOf, stackLines: stackLines, STACK_MIN_N: STACK_MIN_N, STACK_MIN_DAYS: STACK_MIN_DAYS
 };
