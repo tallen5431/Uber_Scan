@@ -6585,9 +6585,13 @@ def card_span(where, legs=()):
     $92.91/hr, spoken and journalled. The Eats card's `6 items` leaked the
     same way into a fully read ride under it (nine minutes of shopping). So
     where the chosen headline has legs of its own after it — one_card kept
-    some, which is the payout-first layout — the card starts AT its payout,
-    as the one-payout crop below already does. The gap stays for a card
-    with no legs after it, the payout-last delivery card it was written for.
+    some, which is the payout-first layout — the card starts just after the
+    other card's last leg above its payout. Not AT the payout, as the first
+    version of this did: the card's own `+ ` (an add-on) and `Boost +$3.00`
+    are printed over its headline, and starting at the money blanked both on
+    every two-payout frame. The gap stays for a card with no legs after it,
+    the payout-last delivery card it was written for, and for one with no
+    other card's leg above it.
     """
     if len(where) < 2:
         # ...and the one-payout crop, where the card above has no payout in
@@ -6608,12 +6612,32 @@ def card_span(where, legs=()):
     before = [at for at in starts if at < top]
     after = [at for at in starts if at > top]
     edge = min(after) if after else None
+    lo = max(before) if before else 0
     # The legs one_card keeps, asked the same way: after this payout and
-    # before the next. Any at all and this is the money-first layout.
+    # before the next. Any at all and this is the money-first layout, and the
+    # card starts just after the last leg that ends before its payout: the
+    # other card's journey, with its `6 items` above it. NOT at the payout
+    # itself. That blanked this card's own words printed over its headline,
+    # the `+ ` that makes it an add-on and Uber's `Boost +$3.00` chip, on
+    # every frame with two payouts, the upper card chosen too, where nothing
+    # of another card sits before it: `+ $9.50 … $4.20` read addon False and
+    # `Boost +$3.00 $14.48 … $6.53` boost None in both ports. A payout with
+    # no leg before it keeps the gap, which on the upper card is 0.
+    #
+    # The leg has to be another card's, as a_card_above asks it: one after
+    # the previous payout (that card printed its money first), or a total
+    # (a whole journey above a payout belongs to something printed earlier).
+    # A bare `12 min` over an upper payout with nothing before it is no such
+    # leg: on `… 4 items 0.6 mi 12 min $14.00 … 12 items 9.4 mi 25 min $8.00`
+    # starting after it gave the $14.00 the lower card's 9.4 mi and 12 items,
+    # where the gap reads its own 0.6 and 4.
     if any(l['start'] > top and (edge is None or l['start'] < edge)
            for l in legs):
-        return (top, edge)
-    return (max(before) if before else 0, edge)
+        lo = max([lo] + [l['end'] for l in legs
+                         if l['end'] <= top
+                         and ((before and l['start'] > max(before))
+                              or l['isTotal'])])
+    return (lo, edge)
 
 
 def half_a_ride(used, where, legs, miles=None):
@@ -6797,10 +6821,11 @@ def parse(raw_text):
                  if l['miles'] is not None or l.get('labelled')]
     if miles is None and not travelled:
         # ...and never a distance inside a leg one_card cut off: that is the
-        # other card's journey, whatever span `mine` was given. card_span now
-        # starts a money-first card at its payout, which keeps the upper
-        # card's `(7.9 mi)` out of reach on row 410's shape; this holds the
-        # same line where a span still reaches a neighbour's leg. A leg this
+        # other card's journey, whatever span `mine` was given. card_span
+        # now starts a money-first card just after the other card's leg,
+        # which keeps the upper card's `(7.9 mi)` out of reach on row 410's
+        # shape; this holds the same line where a span still reaches a
+        # neighbour's leg. A leg this
         # card kept is not asked: "l.S mi + 25 min" is one leg whose lead
         # did not read, and its distance is exactly what this branch is for.
         cut = [l for l in found_legs if l not in legs]

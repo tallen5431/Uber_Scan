@@ -643,7 +643,8 @@
    * $24.05 * 4.91 Verified 14 min` (frame ends) took the Eats card's 7.9 mi for
    * the ride, whole and green at $92.91/hr, and its `6 items` leaked into a
    * fully read ride the same way. Where oneCard keeps legs after the chosen
-   * payout, the card starts AT the payout, as the one-payout crop does; the gap
+   * payout, the card starts just after the other card's last leg above it (not
+   * AT the payout, which blanked this card's own `+ ` and Boost chip); the gap
    * stays for a card with no legs after it. See card_span's twin. */
   function cardSpan(where, legs) {
     if (!where || !where.length) return null;
@@ -666,11 +667,27 @@
       if (where[i].at > top.at && (hi === null || where[i].at < hi)) hi = where[i].at;
     }
     // The legs oneCard keeps, asked the same way: any at all and this is the
-    // money-first layout.
+    // money-first layout, and the card starts just after the last leg ending
+    // before its payout (the other card's journey). Not at the payout: that
+    // blanked this card's own `+ ` and `Boost +$3.00` printed over its
+    // headline, upper card chosen or lower. The leg has to be another card's
+    // as aCardAbove asks it: after the previous payout, or a total. A bare
+    // `12 min` over an upper payout is the payout-last card's own, and
+    // starting after it read the lower card's 9.4 mi. See card_span's twin.
+    var prev = null;
+    for (i = 0; i < where.length; i++) {
+      if (where[i].at < top.at && (prev === null || where[i].at > prev)) prev = where[i].at;
+    }
     var kept = (legs || []).some(function (l) {
       return l.start > top.at && (hi === null || l.start < hi);
     });
-    return { lo: kept ? top.at : lo, hi: hi };
+    if (kept) {
+      for (i = 0; i < legs.length; i++) {
+        var other = (prev !== null && legs[i].start > prev) || legs[i].isTotal;
+        if (other && legs[i].end <= top.at && legs[i].end > lo) lo = legs[i].end;
+      }
+    }
+    return { lo: lo, hi: hi };
   }
 
   /* True when this card shares the frame with another and its journey is one
