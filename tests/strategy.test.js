@@ -176,6 +176,25 @@ ok('...and the summary says how many were Uber\'s',
    rU.lines.some(function (l) { return /2 of them were timed by Uber's earnings screen/.test(l); })
    && !r1.lines.some(function (l) { return /timed by Uber/.test(l); }));
 
+// A taken card whose pay the rig never read cleanly (withPay's payUnread: a
+// Boost+-only card read as $1.68, set aside as suspect, its perHour nulled)
+// is no evidence of what a card turned into: left out of the timed figures
+// and counted, while its hold still makes the car busy. Before, panelRate
+// rebuilt a $5.04 card $/hr off the misread, and it sat in a $0-15 band of
+// its own at $3.36 actual.
+var ordsX = ords.map(function (o, i) { return i === 0 ? Object.assign({}, o, { pay: 1.68 }) : o; });
+var unread = card(ords[0].id, ords[0].tookAt - 60000, 1.68, 20, 5,
+                  { suspect: true, payUnread: true, doubt: 'unread', perHour: null });
+var rX = S.analyse({ offers: two.concat([unread]), orders: ordsX, costPerMile: 0.3, target: 25 });
+eq('a taken card whose pay was never read cleanly is out of the timed figures and counted, its hold kept',
+   [rX.counts.timed, rX.counts.untrustedPay, rX.counts.untrusted, rX.actual.all.ratio, rX.actual.all.actualPH,
+    rX.counts.freeHours],
+   [5, 1, 1, 1.5, 20, 3]);
+eq('...no band is made of the misread', rX.actual.byRate.map(function (g) { return g.name; }), ['$30–40/hr']);
+ok('...and the summary says so beside the figure',
+   rX.lines.some(function (l) { return /1 more order timed but left out: the card's pay was never read cleanly\./.test(l); })
+   && !r1.lines.some(function (l) { return /never read cleanly/.test(l); }));
+
 /* --- what is not counted --------------------------------------------------- */
 
 // A card read four times is one card, seen at its first reading.
@@ -479,6 +498,13 @@ var phoneTrip = { key: 'tz1', app: 'uber', date: '2026-03-12', startedAt: '19:20
                   match: { status: 'matched', offer: 'j40', source: 'offer', said: 'accepted on the phone, no Took' } };
 var rx = S.analyse({ offers: G.concat(extra), orders: [tookOrder, addOrder], earnings: [phoneTrip] });
 var gx = rx.gold;
+// The orders-paid-per-hour figure beside the kept line sums only cards the
+// rig priced: with the folded accept's card read as suspect (its pay a
+// misread), it is counted beside and not summed as if paid.
+var extraX = extra.map(function (o) { return o.id === 'acc1' ? Object.assign({}, o, { suspect: true, pay: 1.68 }) : o; });
+var gxe = S.analyse({ offers: G.concat(extraX), orders: [tookOrder, addOrder], earnings: [phoneTrip] }).gold.line.earned;
+eq('gold: a taken card the rig could not price is left out of what the orders paid, and counted',
+   [gxe.orders, gxe.unpriced, gx.line.earned.orders, gx.line.earned.unpriced], [gx.line.earned.orders - 1, 1, gx.line.earned.orders, 0]);
 eq('gold: left out and counted — Trip Radar, Early look, DoorDash, a reservation',
    [gx.counts.radar, gx.counts.early, gx.counts.doordash, gx.counts.reserve], [1, 1, 1, 1]);
 eq('...a card with no tag read is counted, as unknown; add-ons counted by the same rule',

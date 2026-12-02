@@ -412,6 +412,14 @@ function timedOf(o, offer, area, stats) {
   if (card === null || !(card > 0)) { stats.noCard += 1; return null; }
   if (o.clockStepped === true || act > HOLD_MAX_MIN) { stats.clock += 1; return null; }
   if (act < TOO_SOON * card) { stats.tooSoon += 1; return null; }
+  // A card whose pay the rig never read cleanly (suspect, partial, hidden:
+  // withPay's payUnread leaves o.pay at the misread figure and nulls
+  // perHour, so panelRate would rebuild a card $/hr off the misread too) is
+  // no evidence of what a card turned into. Section 1 leaves such offers out
+  // of every figure; a Boost+-only card read as $1.68 and taken landed here
+  // in the $0-15 band at $3.36 actual. Its hold still stands: the car was
+  // not free. Counted apart from section 1's `untrusted`, which is offers.
+  if (offer && !A.trustworthy(offer)) { stats.untrustedPay += 1; return null; }
   var pay = num(o.pay) !== null ? o.pay : (offer ? num(offer.pay) : null);
   if (pay === null) { stats.noCard += 1; return null; }
   var billed = offer ? cardMinutesOf(offer) : null;
@@ -1385,10 +1393,14 @@ function goldOf(list, inp, uberSlice, shiftH) {
       everything: uberSlice.everything ? uberSlice.everything.gross : null
     };
     // What the Uber orders taken actually paid per hour on shift (their
-    // cards' pay), beside the kept line, for a rate below the goal.
-    var paid = reqs.filter(function (q) { return q.how && q.pay !== null; });
+    // cards' pay), beside the kept line, for a rate below the goal. Only a
+    // card the rig priced (`ph`, which needs a trustworthy row): a taken
+    // card whose pay was never read cleanly kept its misread figure in
+    // `pay`, and was summed here as if paid. Counted beside.
+    var paid = reqs.filter(function (q) { return q.how && q.ph !== null; });
+    var unpricedTaken = reqs.filter(function (q) { return q.how && q.ph === null; }).length;
     line.earned = shiftH > 0 ? { orders: paid.length, perShiftHour: r2(sum(paid.map(function (q) { return q.pay; })) / shiftH),
-                                 hours: r2(shiftH) } : null;
+                                 hours: r2(shiftH), unpriced: unpricedTaken } : null;
   }
   return { goal: goal, window: GOLD_WINDOW, last: GOLD_LAST, ahead: GOLD_AHEAD, counts: counts, rig: rig, uber: uber,
            path: path, line: line };
@@ -1438,7 +1450,7 @@ function analyse(input) {
 
   // The orders: holds for the shift, timed ones for the ratios.
   var stats = { orders: 0, unmeasured: 0, addons: 0, noCard: 0, clock: 0, tooSoon: 0, rateFromPay: 0,
-                noEnd: 0 };
+                noEnd: 0, untrustedPay: 0 };
   var holds = [], timed = [];
   (inp.orders || []).forEach(function (o) {
     if (!o || num(o.tookAt) === null) return;
@@ -1861,7 +1873,9 @@ function goldLines(gd, floors) {
              + 'Not a rule: no verdict, target or panel line reads it.');
     if (ln.kept && !ln.already && ln.earned && p && !p.reached) {
       out.push('Your Uber orders paid about ' + d2(ln.earned.perShiftHour) + '/hr on shift (their cards\' pay, '
-               + plural(ln.earned.orders, 'order') + ' over ' + hrs(ln.earned.hours) + '), against about '
+               + plural(ln.earned.orders, 'order') + ' over ' + hrs(ln.earned.hours)
+               + (ln.earned.unpriced ? '; ' + plural(ln.earned.unpriced, 'taken card') + ' the rig could not price left out' : '')
+               + '), against about '
                + d2(ln.kept.value) + '/hr for the ' + d0(ln.kept.T) + '+ line.');
     }
   } else if (ln) {
@@ -1886,6 +1900,12 @@ function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one +
 function uberSaid(n) {
   return n ? ' ' + plural(n, 'of them was', 'of them were') + ' timed by Uber\'s earnings screen, the rig not having '
     + 'timed ' + (n === 1 ? 'it' : 'them') + ' (Uber\'s minutes run a little shorter than the rig\'s).' : '';
+}
+
+// The timed orders left out because their card's pay was never read cleanly
+// (timedOf): said beside the figure they would have been in.
+function unreadSaid(n) {
+  return n ? ' ' + plural(n, 'more order', 'more orders') + ' timed but left out: the card\'s pay was never read cleanly.' : '';
 }
 
 /* Section 7 in words: what happened, in the past tense, each figure with its
@@ -1950,11 +1970,11 @@ function lines(r) {
              + (a.mileRatio !== null ? ' and the miles driven ' + a.mileRatio.toFixed(2) + 'x the card\'s (' + a.milesN + ' with miles)' : '')
              + ', so a card\'s $/hr has turned into about card ÷ ' + a.ratio.toFixed(2) + ': a $25/hr card about '
              + d2(at25) + '/hr actual. The median timed order showed ' + d2(a.cardPH) + '/hr and made '
-             + d2(a.actualPH) + '/hr.' + uberSaid(a.byUber));
+             + d2(a.actualPH) + '/hr.' + uberSaid(a.byUber) + unreadSaid(c.untrustedPay));
   } else {
     out.push('Cards against what they took: ' + plural(a.timed, 'timed order') + ', fewer than the ' + r.floors.ratio
              + ' a ratio is taken over' + (c.orders ? ' (' + c.orders + ' taken, ' + c.unmeasured + ' not measured at the door)' : '')
-             + ', so the curve below takes the cards at their word.' + uberSaid(a.byUber));
+             + ', so the curve below takes the cards at their word.' + uberSaid(a.byUber) + unreadSaid(c.untrustedPay));
   }
   // 3. the curve
   if (!cv.drawn || !cv.best) {
