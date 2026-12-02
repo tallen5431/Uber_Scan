@@ -10145,6 +10145,7 @@
       }
       var floor = got.floor > 0 ? got.floor : null;
       return T.paidOnline(money.entries, got.allRuns, got.all, { startMs: E.startMs, to: to,
+        bandMin: [E.START_EARLY_FULL, E.START_LATE_FULL],
         from: from === null ? floor : floor === null ? from : Math.max(from, floor) });
     }
     function perHr(v) { return v === null ? '—' : money2(v) + '/h'; }
@@ -10193,7 +10194,9 @@
     function drawPaid() {
       var box = $('trPaid');
       var p = paidFigures(null, null);
-      if (!p) { box.hidden = true; return; }
+      // Hidden, its "How this is measured" entry goes with it: left, the
+      // fold explained a section a range with no upload no longer shows.
+      if (!p) { box.hidden = true; $('trPaidNote').textContent = ''; how('trPaidNote', '', ''); return; }
       box.hidden = false;
       var u = p.uber, c = p.coverage, o = p.outside, fl = p.floors, html = '';
       function para(t) { html += '<p>' + t + '</p>'; }
@@ -10249,7 +10252,8 @@
       $('trPaidBody').innerHTML = html;
       note('trPaidNote', 'Uber paid per hour online', 'Uber only, off the earnings screenshots you uploaded, over the hours '
         + 'the rig was reading cards. A trip counts against the hours only where it started inside a run of scanning, '
-        + 'placed on the rig\'s clock by its match where the matcher measured the two clocks apart; trips outside every '
+        + 'on the rig\'s clock: by the card it was matched to, else by Uber\'s start, allowing the few minutes the rig '
+        + 'sees a card after the phone does and any clock difference the matcher measured; trips outside every '
         + 'run are their own line. A day with no upload is unknown, not $0: its hours are in no rate. A trip is in the '
         + 'block it started in. A rate under ' + fl.hours + ' h online or ' + fl.trips + ' trips is marked thin: it is those '
         + 'few trips. Tips are the settled ones; a tip still processing is not in yet. Nothing here moves the verdict, '

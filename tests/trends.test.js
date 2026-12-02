@@ -1254,8 +1254,11 @@ function offer(x) {
     trip('2026-10-30', '21:30', 80, { amountGuessed: true }),
     trip('2026-10-30', '21:40', 6, { status: 'canceled', minutes: null }),
     trip('2026-10-30', '23:10', 11),                       // the rig was off: outside
-    // Uber's 17:56 is 18:01 on the rig's clock by the matcher's offset.
-    trip('2026-10-30', '17:56', 10, { match: { status: 'matched', offer: 'po1', offsetS: 300 } }),
+    // Uber's 17:56, the card the rig saw at 18:01 that began it: a match
+    // inside score()'s full band, so offsetS 0 (earnings.js's offset is only
+    // what falls outside the band), placed by the card's own moment.
+    trip('2026-10-30', '17:56', 10, { match: { status: 'matched', offer: 'po1', offeredAt: lt(9, 30, 18, 1),
+                                               offsetS: 0 } }),
     trip('2026-10-31', '23:30', 14),
     trip('2026-10-31', '01:30', 20),                       // 1 Nov, the small hours
     trip('2026-10-31', '02:40', 7),                        // 1 Nov, after the change
@@ -1319,12 +1322,55 @@ function offer(x) {
   var poCut = T.paidOnline(poEntries, poRuns, poRows, { startMs: E.startMs, from: lt(9, 30, 20) });
   eq('[paid/hr] a window opening inside Friday starts at Saturday, the first whole day',
      [poCut.days[0].day, poCut.uber.trips, poCut.outside.trips], ['2026-10-31', 3, 0]);
-  // Without the offset Uber's 17:56 is before the run began: outside.
-  var poNoOff = T.paidOnline(poEntries.map(function (e) {
-    return e.match && e.match.offsetS ? Object.assign({}, e, { match: { status: 'matched' } }) : e;
-  }), poRuns, poRows, { startMs: E.startMs, from: poWk[0], to: poWk[1] });
-  eq('[paid/hr] a trip is placed on the rig\'s clock by the match\'s offset', [poNoOff.uber.trips, poNoOff.outside.trips],
-     [7, 3]);
+  /* A run starts at its first card and ends at its last (trendsOut), and
+     the trip a card began starts on Uber's clock BEFORE the rig saw it:
+     score() takes a sighting 2 min before to 10 min after Uber's start as
+     the rig's ordinary lag, and the day's offsetS is only what falls
+     outside that band, 0 for a match inside it. Placed by Uber's start
+     plus offsetS, the trip a run's first card began went on the outside
+     line (run 18:05, Uber 18:01, card 18:05, offsetS 0: inside 0, outside
+     1). Tuesday 3 Nov, one run 18:05:30 to 22:00, every trip but two
+     inside it. */
+  var pfRuns = [[lt(10, 3, 18, 5) + 30000, lt(10, 3, 22)]];
+  var pfEntries = [
+    // The run's first card: seen 18:05:10 (its first sighting, before the
+    // fold's latest reading that opens the run), Uber's start 18:01.
+    trip('2026-11-03', '18:01', 10, { match: { status: 'matched', offer: 'pf1', offeredAt: lt(10, 3, 18, 5, 10),
+                                               offsetS: 0 } }),
+    // The run's last card, on its last moment; Uber's start 21:57.
+    trip('2026-11-03', '21:57', 8, { match: { status: 'picked', by: 'you', offer: 'pf2', offeredAt: lt(10, 3, 22),
+                                              offsetS: 0 } }),
+    // No card matched: Uber's 17:58 is inside the band of the run's start.
+    trip('2026-11-03', '17:58', 6, { match: { status: 'needs', offsetS: 0 } }),
+    // Uber's 17:50 plus the band ends at 18:00, before the run: outside.
+    trip('2026-11-03', '17:50', 5, { match: { status: 'none', offsetS: 0 } }),
+    // A clock 10 min out (offsetS outside the band): Uber's 17:46 is 17:56
+    // on the rig's, and its band reaches the run.
+    trip('2026-11-03', '17:46', 7, { match: { status: 'needs', offsetS: 600 } }),
+    // A card matched but seen with no run near it (the rig was off by the
+    // runs' measure): its own moment decides, outside, though Uber's start
+    // plus the band would have reached the run.
+    trip('2026-11-03', '17:57', 4, { match: { status: 'matched', offer: 'pf3', offeredAt: lt(10, 3, 17, 40),
+                                              offsetS: 0 } })
+  ];
+  var pf = T.paidOnline(pfEntries, pfRuns, [], { startMs: E.startMs });
+  eq('[paid/hr] the trip a run\'s first card began counts inside (card 18:05, Uber 18:01, offsetS 0), as do the '
+     + 'last card\'s, an unmatched trip inside score()\'s band and one the offset moves into it',
+     [pf.uber.trips, pf.uber.paid, pf.outside.trips, pf.outside.paid], [4, 31, 2, 9]);
+  eq('[paid/hr] each is credited to the block of its moment on the rig, clamped into its run: none in the 3pm '
+     + 'block, which had no hour online, and the last card\'s (22:00, the run\'s end) in the 9pm one',
+     pf.blocks.map(function (b) { return [b.name, b.trips, b.paid]; }),
+     [['Tue ' + T.BLOCK_NAMES[6], 3, 23], ['Tue ' + T.BLOCK_NAMES[7], 1, 8]]);
+  var pfNoOff = T.paidOnline(pfEntries.map(function (e) {
+    return e.match.offsetS ? Object.assign({}, e, { match: { status: 'needs', offsetS: 0 } }) : e;
+  }), pfRuns, [], { startMs: E.startMs });
+  eq('[paid/hr] an unmatched trip is placed on the rig\'s clock by the day\'s offset', [pfNoOff.uber.trips,
+     pfNoOff.outside.trips], [3, 3]);
+  var pfOut = T.paidOnline([trip('2026-11-03', '18:01', 10, { match: { status: 'none', offsetS: 0 } })],
+                           [[lt(10, 3, 18, 12), lt(10, 3, 22)]], [], { startMs: E.startMs });
+  ok('[paid/hr] the band is score()\'s full band, earnings.js\'s START_EARLY_FULL and START_LATE_FULL, and no wider '
+     + '(Uber 18:01, a run from 18:12: outside)', T.PAID_BAND_MIN[0] === E.START_EARLY_FULL
+     && T.PAID_BAND_MIN[1] === E.START_LATE_FULL && pfOut.uber.trips === 0 && pfOut.outside.trips === 1);
   ok('[paid/hr] the floors are a cell\'s hours and five trips', T.PAID_FLOOR_HOURS === T.GOOD_FLOOR_HOURS
      && T.PAID_FLOOR_TRIPS === 5);
   // The page: a line on the week card and a fold on the Trends tab (so off in
@@ -1335,6 +1381,11 @@ function offer(x) {
   ok('[paid/hr] the page words paidOnline over every run and row with earnings.js\'s startMs, from the range\'s floor',
      ppSrc.length > 2000 && /T\.paidOnline\(money\.entries, got\.allRuns, got\.all, \{ startMs: E\.startMs/.test(ppSrc)
      && /Math\.max\(from, floor\)/.test(ppSrc));
+  ok('[paid/hr] the page hands paidOnline earnings.js\'s own band, and a fold hidden for want of an upload clears '
+     + 'its "How this is measured" entry',
+     /bandMin: \[E\.START_EARLY_FULL, E\.START_LATE_FULL\]/.test(ppSrc)
+     && /if \(!p\) \{ box\.hidden = true; \$\('trPaidNote'\)\.textContent = ''; how\('trPaidNote', '', ''\); return; \}/
+       .test(ppSrc));
   ok('[paid/hr] the week card carries the line after paid-against-the-card, and it opens the fold',
      /html \+= paidRow\(wr, row\);\n\s*html \+= paidHourRow\(wr, row\);/.test(pageSrc)
      && /if \(where === 'paid'\) \{ \$\('trPaid'\)\.open = true;/.test(pageSrc)

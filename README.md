@@ -809,7 +809,9 @@ So the Pi scanner keeps one line per offer it was confident about, in
   **Uber paid per hour online.** On the Trends tab, a line on the week card
   and a fold under it: what Uber's uploaded screens say it paid, over the
   hours the rig was reading cards, for the range, by day and by weekday ×
-  three-hour block. Only trips that started inside a run of scanning count;
+  three-hour block. Only trips that started inside a run of scanning count,
+  placed on the rig's clock by the card each was matched to (Uber's start is
+  minutes before the rig saw it);
   trips with the rig off are listed apart as *trips outside a recorded run*
   and are in no rate. A day online with no upload is unknown, not $0: it is
   named and its hours are left out of every rate. Hours and trips beside each

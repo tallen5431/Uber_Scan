@@ -2032,10 +2032,9 @@
    * flatter:
    *
    *   ONLY TRIPS THAT STARTED ONLINE. A trip is held against the hours only
-   *   where its start (earnings.js startMs, handed in as opts.startMs, moved
-   *   onto the rig's clock by the match's offsetS where the matcher measured
-   *   one, with score()'s sign) falls inside a run of scanning. The hours are
-   *   rig-on time only; a trip driven with the rig off or the camera down is
+   *   where it began inside a run of scanning, on the rig's clock (placeTrip
+   *   below: the card it was matched to where there is one, else Uber's
+   *   start with score()'s band). The hours are rig-on time only; a trip driven with the rig off or the camera down is
    *   pay this tab has no minute for, and mixed in, an evening read at twice
    *   what its hours paid. Those trips are their own line ("outside a
    *   recorded run"), counted and summed, never in a rate. Usually that is
@@ -2062,9 +2061,9 @@
    * reads and `pending` says the figure is short by those tips (never a $0
    * tip); a canceled trip counts what Uber paid for it, a fee or nothing.
    * A trip is credited to the weekday and three-hour block it STARTED in
-   * (BLOCK_NAMES, the driver's day's weekday); its heading's day decides
-   * which day it is, so a match's offset of a few minutes across 4am moves
-   * its block and not its day.
+   * (BLOCK_NAMES, the driver's day's weekday), at the moment placeTrip puts
+   * it on the rig's clock; its heading's day decides which day it is, so a
+   * few minutes either way across 4am move its block and not its day.
    *
    * DESCRIPTIVE ONLY: no verdict, ruler, line, target or panel reads it —
    * tuning the line to the hour is Settled refused, and a "best hour" here is
@@ -2096,7 +2095,59 @@
     }
     return g;
   }
-  // The runs sorted and merged, and whether a moment lies inside one.
+  /* WHERE A TRIP BEGAN, ON THE RIG'S CLOCK (the paid-per-hour review, Dec
+   * 2026). A run is first card to last card (trendsOut), and Uber's start
+   * comes BEFORE the rig's sighting of the card that began the trip: score()
+   * takes a sighting from START_EARLY_FULL min before to START_LATE_FULL
+   * after Uber's start as the rig's ordinary lag behind the phone, and the
+   * day's offsetS is only the median of what fell OUTSIDE that band (0 for
+   * a match inside it). Placed by Uber's start plus offsetS, the trip a run's
+   * first card began fell before the run and went on the outside line, worded
+   * "the rig was off": an invented run from 18:05, Uber's 18:01, its card
+   * 18:05, offsetS 0, read inside 0 and outside 1. strategy.js uberHolds met
+   * the same edge from the other side. So:
+   *
+   *   MATCHED OR PICKED TO A CARD: the card's own moment (offeredAt, the
+   *   first sighting, else its Took), both on the rig's clock, against the
+   *   runs, CARD_SLACK_MS either way: the run opens at its first card's
+   *   reading in the fold while the match times the card by its first
+   *   sighting (firstAt) or the hold's start, and an offer card is up well
+   *   under a minute (server.js REOFFER_GAP_MS). Uber's clock is not asked.
+   *   ANY OTHER: Uber's start plus offsetS, inside where a sighting anywhere
+   *   in score()'s full band of it would lie in a run. No wider: a trip
+   *   whose card could not have been seen in a run is outside.
+   *
+   * Returns the moment clamped into the run it is placed in (the block is
+   * credited by it: a trip placed at 17:58 against a run from 18:05 is the
+   * 6pm block's, which has the hours), null outside every run, undefined
+   * with no moment at all (no card and no clock Uber printed). */
+  var PAID_BAND_MIN = [2, 10];          // earnings.js START_EARLY_FULL, START_LATE_FULL (a test holds them equal)
+  var CARD_SLACK_MS = 60 * 1000;
+  function placeTrip(merged, e, s, band) {
+    var m = e.match || {};
+    if (m.status === 'matched' || m.status === 'picked') {
+      var card = num(m.offeredAt) !== null ? m.offeredAt : num(m.tookAt);
+      if (card !== null) return runNear(merged, card - CARD_SLACK_MS, card + CARD_SLACK_MS, card);
+    }
+    if (s === null) return undefined;
+    var off = num(m.offsetS);
+    var t = s + (off === null ? 0 : off * 1000);
+    return runNear(merged, t - band[0] * 60000, t + band[1] * 60000, t);
+  }
+  // The run meeting [a, b] (ends included) nearest t, and t clamped into it
+  // (before its last millisecond, so a trip at a run's end is in the hour
+  // that has its minutes); null where none meets it.
+  function runNear(merged, a, b, t) {
+    var lo = 0, hi = merged.length;
+    while (lo < hi) { var mid = (lo + hi) >> 1; if (merged[mid][1] < a) lo = mid + 1; else hi = mid; }
+    var best = null, bestD = Infinity;
+    for (var i = lo; i < merged.length && merged[i][0] <= b; i++) {
+      var r = merged[i], d = t < r[0] ? r[0] - t : t > r[1] ? t - r[1] : 0;
+      if (d < bestD) { best = r; bestD = d; }
+    }
+    return best ? Math.max(best[0], Math.min(t, best[1] - 1)) : null;
+  }
+  // The runs sorted and merged.
   function mergedRuns(runs) {
     var list = (runs || []).filter(function (r) { return r && r[1] > r[0]; })
       .map(function (r) { return [r[0], r[1]]; }).sort(function (a, b) { return a[0] - b[0]; });
@@ -2107,20 +2158,11 @@
     });
     return out;
   }
-  function insideRuns(merged, t) {
-    var lo = 0, hi = merged.length - 1;
-    while (lo <= hi) {
-      var mid = (lo + hi) >> 1;
-      if (t < merged[mid][0]) hi = mid - 1;
-      else if (t >= merged[mid][1]) lo = mid + 1;
-      else return true;
-    }
-    return false;
-  }
   /* `entries` the Money tab's earnings entries (newest version of each);
    * `runs` the runs of scanning, [from, to] ms; `rows` this tab's rows (for
    * DoorDash's ticked card pay); opts: startMs (earnings.js's, required),
-   * from and to (ms, either null for no edge; a `from` inside a driver day
+   * bandMin ([START_EARLY_FULL, START_LATE_FULL], earnings.js's, else
+   * PAID_BAND_MIN), from and to (ms, either null for no edge; a `from` inside a driver day
    * starts at the next whole one, a weekSpanMs edge is kept). Null without
    * startMs. */
   function paidOnline(entries, runs, rows, opts) {
@@ -2138,6 +2180,8 @@
     }
     function inSpan(day) { return (dFrom === null || day >= dFrom) && (dTo === null || day <= dTo); }
     var merged = mergedRuns(runs);
+    var bm = opts.bandMin;
+    var band = Array.isArray(bm) && num(bm[0]) !== null && num(bm[1]) !== null ? bm : PAID_BAND_MIN;
     var days = Object.create(null), blocks = Object.create(null);
     function dayOf(k) {
       return days[k] || (days[k] = { day: k, dow: dateOfKey(k).getDay(), hours: 0, uploaded: false,
@@ -2163,11 +2207,10 @@
       if (head === null || !inSpan(head)) return;
       var d = dayOf(head);
       d.uploaded = true;
-      // A trip with no clock Uber printed cannot be placed against a run.
-      if (s === null) { d.noStart += 1; return; }
-      var off = num((e.match || {}).offsetS);
-      var t = s + (off === null ? 0 : off * 1000);
-      if (!insideRuns(merged, t)) { paidAdd(d.outside, e); return; }
+      var t = placeTrip(merged, e, s, band);
+      // A trip with no card and no clock Uber printed cannot be placed.
+      if (t === undefined) { d.noStart += 1; return; }
+      if (t === null) { paidAdd(d.outside, e); return; }
       paidAdd(d.inside, e);
       paidAdd(blockOf(d.dow, Math.floor(new Date(t).getHours() / 3)).side, e);
     });
@@ -3043,6 +3086,7 @@
     periodSpan: periodSpan, inPeriod: inPeriod,
     weekSpanMs: weekSpanMs, weekKeys: weekKeys, weekReview: weekReview, BLOCK_NAMES: BLOCK_NAMES,
     paidOnline: paidOnline, PAID_FLOOR_HOURS: PAID_FLOOR_HOURS, PAID_FLOOR_TRIPS: PAID_FLOOR_TRIPS,
+    PAID_BAND_MIN: PAID_BAND_MIN,
     onlinePieces: onlinePieces, cellDetail: cellDetail,
     periods: periods, hoursBy: hoursBy, onlineHoursBy: onlineHoursBy, goodPerHour: goodPerHour, hourly: hourly, monthsOf: monthsOf,
     grid: grid, calendar: calendar, fit3: fit3, rateFit: rateFit, rateCard: rateCard,
