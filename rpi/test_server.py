@@ -14158,7 +14158,7 @@ try:
     eq('[shift] /api/shift answers today\'s shift as the report computes it',
        (_sc, _sj.get('ok'), _sj.get('day'), sorted(_srep)),
        (200, True, _sday,
-        ['cardVsActual', 'day', 'end', 'gps', 'night', 'orders', 'pinning', 'start', 'summary',
+        ['cardVsActual', 'day', 'drive', 'end', 'gps', 'night', 'orders', 'pinning', 'start', 'summary',
          'totals', 'unreadable', 'waits']))
     _sdrops = [r for r in _rows(_uj, 'drop') if r.get('id') == 'ud-a']
     eq('[shift] ...an undone Drop is no end: the order ends at the Drop that stood',
