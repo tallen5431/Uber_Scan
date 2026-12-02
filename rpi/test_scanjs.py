@@ -532,6 +532,33 @@ const cards = JSON.parse(fs.readFileSync(path.join(dir, 'cards.json'), 'utf8'));
   }, whole);
   await page.unroute('**/api/journal/ingest');
 
+  // A server that answers and refuses: /api/journal/ingest's 403 where
+  // SYNC_TOKEN is set, which a browser page never carries. It read as the rig
+  // out of reach, "has not answered", while every flush was answered.
+  await page.route('**/api/journal/ingest',
+                   r => r.fulfill({ status: 403, contentType: 'application/json',
+                                    body: '{"ok":false,"error":"bad token"}' }));
+  out.turnedAway = await page.evaluate(async (src) => {
+    const before = JournalClient.waiting();
+    const kept = JournalClient.keep(JournalClient.row(
+      { pay: 12.4, minutes: 22, miles: 6, legs: 2, complete: true },
+      { ready: true, state: 'no', perHour: 33.8, grossPerHour: 36,
+        perMile: 2.1, cost: 2.1, minutes: 22 },
+      { target: 25, band: 15, costPerMile: 0.35 },
+      { browser: true, prefix: 'ta' }));
+    const answer = await JournalClient.flush();
+    // Past status()'s 2500ms hold, as above.
+    await new Promise(r => setTimeout(r, 2700));
+    await window.__scan.readImage(src);
+    const queued = JSON.parse(localStorage.getItem('uberscan.unsent.v1') || '[]');
+    return { answer: answer, reachable: JournalClient.reachable(),
+             refused: JournalClient.refusedByServer(),
+             grew: JournalClient.waiting() - before,
+             stillQueued: queued.some((r) => r.id === kept.id),
+             line: document.getElementById('statusline').textContent };
+  }, whole);
+  await page.unroute('**/api/journal/ingest');
+
   // A rate that is only a ceiling, on the screen that had nothing to say
   // about it. rate() caps the verdict at CLOSE CALL when a cost per mile is
   // set and the card states no chargeable distance — and live.html and the
@@ -1531,6 +1558,19 @@ try:
         'find the rig' not in (lb.get('line') or '')
         and 'queue is full' not in (lb.get('line') or ''))
 
+    # --- a server that refuses this page's rows (403) ---------------------
+    ta = got.get('turnedAway') or {}
+    eq('a 403 from the journal is an answer that refused, not a server out of reach',
+       [(ta.get('answer') or {}).get('ok'), (ta.get('answer') or {}).get('refused'),
+        (ta.get('answer') or {}).get('sent'), ta.get('reachable'), ta.get('refused')],
+       [False, True, [], True, True])
+    eq('...and the row stays queued for when the server takes it',
+       [ta.get('grew'), ta.get('stillQueued')], [1, True])
+    ok_('...and the line says the server refused, not that it has not answered (%r)'
+        % (ta.get('line') or '')[:120],
+        'refused this page\'s rows (sync token is set)' in (ta.get('line') or '')
+        and 'has not answered' not in (ta.get('line') or ''))
+
     # --- a rate that is only a ceiling, said in words ---------------------
     #
     # rate() caps the verdict at CLOSE CALL when a cost per mile is set and the
@@ -2024,6 +2064,24 @@ try:
                  'console.log(String(f(MIN_BOX)([0.1,0.1,%g,%g])));'
                  % (os.path.join(ROOT, 'scan.js'), w, h)],
                 capture_output=True, text=True).stdout)
+
+    # --- a rate that rounds across the width, or onto zero ------------------
+    #
+    # rateText asked whether a rate was wide before rounding it: 99.96 came
+    # out "$100.0", a place wider than "$100", and -0.04 "-$0.0", a minus on
+    # a zero. live.html's copy is held by rpi/test_dashboard.py; this one,
+    # private to scan.js's closure, is lifted out as validBox is above.
+    said = subprocess.run(
+        ['node', '-e',
+         'const s=require("fs").readFileSync(%r,"utf8");'
+         'const m=s.match(/function rateText[\\s\\S]*?\\n  \\}/)[0];'
+         'const f=new Function(m + ";return rateText")();'
+         'console.log(JSON.stringify([99.96,99.94,-99.96,-0.04,100.4,9.84].map(f)));'
+         % os.path.join(ROOT, 'scan.js')],
+        capture_output=True, text=True).stdout.strip()
+    eq('the phone scanner rounds a rate before it asks its width and its sign',
+       said, json.dumps(['$100', '$99.9', '-$100', '$0.0', '$100', '$9.8'],
+                        separators=(',', ':')))
 finally:
     if proc is not None:
         proc.terminate()

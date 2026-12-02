@@ -2321,6 +2321,99 @@ const framed = (page) => page.waitForFunction(
     await ctx.close();
   }
 
+  // --- figures that round across a width or onto zero ---------------------
+  stage = 'figures that round across a width or onto zero';
+  //
+  // rateText asked whether a rate was wide BEFORE rounding it, so 99.96 came
+  // out "$100.0", six places against RATE_CHARS, and the headline shrank a
+  // step for that one reading. And the pair row's ends took their sign from
+  // the unrounded number: a worst end of -$0.40 printed "-$0", a minus on a
+  // zero. The long form at 800x480; the short one (compactRange) at 1024x600.
+  for (const panel of [['800x480', 800, 480], ['1024x600', 1024, 600]]) {
+    const ctx = await browser.newContext({
+      viewport: { width: panel[1], height: panel[2] }, deviceScaleFactor: 1,
+    });
+    const page = await ctx.newPage();
+    await page.addInitScript(STUB.replace('REPLAY_BODY', 'null'));
+    await page.goto(base + '/live.html', { waitUntil: 'domcontentloaded' })
+              .catch(() => {});
+    await page.waitForFunction('window.__es !== undefined', null,
+                               { timeout: 10000 }).catch(() => {});
+    await page.evaluate((r) => window.__es.push(
+      Object.assign({}, r, {
+        perHour: 99.96, grossPerHour: 99.96,
+        holding: { pay: 12, minutes: 30, dropoff: 'Oak Ln, Harrowen' },
+        stack: { pay: 16.8, minMinutes: 30, maxMinutes: 50, worst: -0.4,
+                 best: 12.2, state: 'warn', sure: true, ends: null,
+                 route: null } })),
+      READINGS.deducted);
+    await page.waitForTimeout(250);
+    out['rounding ' + panel[0]] = await page.evaluate(() => {
+      const h = document.getElementById('perHour');
+      const r = document.querySelector('#stack .range');
+      return { rate: (h.textContent || '').trim(),
+               chars: h.style.getPropertyValue('--chars'),
+               range: r ? (r.textContent || '').trim() : null };
+    });
+    await page.close();
+    await ctx.close();
+  }
+
+  // --- the offer on record after the stream comes back --------------------
+  stage = 'the offer on record after the stream comes back';
+  //
+  // /api/events replays the last READING on a reconnect, never the offer, and
+  // the panel asked /api/status for the offer once, at load. So a card
+  // recorded and gone while the stream was down (a server restart) left the
+  // button naming the card before it, and a press ticked that one's row.
+  {
+    const ctx = await browser.newContext({
+      viewport: { width: 800, height: 480 }, deviceScaleFactor: 1,
+    });
+    const page = await ctx.newPage();
+    let statusOffer = { id: 'rc-a', pay: 9.8, minutes: 20, perHour: 29.4, accepted: false };
+    await page.route('**/api/status', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ status: 'scanning', offer: statusOffer, offerAgeMs: 30000 }) }));
+    await page.route('**/api/offers/mark', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ ok: true, holding: false }) }));
+    await page.addInitScript(STUB.replace('REPLAY_BODY', 'null'));
+    await page.goto(base + '/live.html', { waitUntil: 'domcontentloaded' })
+              .catch(() => {});
+    await page.waitForFunction('window.__es !== undefined', null,
+                               { timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const took = () => page.evaluate(() => {
+      const t = document.getElementById('took');
+      return { text: (t.textContent || '').trim(), pressed: t.getAttribute('aria-pressed') };
+    });
+    const reconnect = () => page.evaluate(() => {
+      const es = window.__es;
+      if (es.onerror) es.onerror();
+      if (es.onopen) es.onopen();
+    });
+    out.reconnect = {};
+    // The first open is the load's own: nothing asked again.
+    await page.evaluate(() => { if (window.__es.onopen) window.__es.onopen(); });
+    out.reconnect.atLoad = await took();
+    // Card B recorded and gone while the stream was down.
+    statusOffer = { id: 'rc-b', pay: 14.2, minutes: 25, perHour: 34.1, accepted: false };
+    await reconnect();
+    await page.waitForTimeout(300);
+    out.reconnect.after = await took();
+    // Marked here, then another reconnect over the same card: the mark stays.
+    out.reconnect.pressed = await page.click('#took', { timeout: 3000 }).then(() => true,
+                                                                              () => false);
+    await page.waitForTimeout(300);
+    out.reconnect.marked = await took();
+    await reconnect();
+    await page.waitForTimeout(300);
+    out.reconnect.sameCard = await took();
+    await page.close();
+    await ctx.close();
+  }
+
   // --- a rate the rig could not cost, and one that cannot be true ----------
   stage = 'a rate the rig could not cost, and one that cannot be true';
   //
@@ -9880,6 +9973,21 @@ try:
     nxt = got.get('tookNext') or {}
     posted = got.get('tookPosted') or []
 
+    # --- the offer on record after a reconnect ----------------------------
+    rc = got.get('reconnect') or {}
+    ok_('the button names the card on record at load (%r)'
+        % (rc.get('atLoad') or {}).get('text'),
+        '9.80' in ((rc.get('atLoad') or {}).get('text') or ''))
+    ok_('...and after a reconnect, the card recorded while the stream was down, '
+        'not the one before it (%r)' % (rc.get('after') or {}).get('text'),
+        '14.20' in ((rc.get('after') or {}).get('text') or '')
+        and '9.80' not in ((rc.get('after') or {}).get('text') or ''))
+    eq('...marked here, a reconnect over the same card keeps the mark',
+       [rc.get('pressed'), (rc.get('marked') or {}).get('pressed'),
+        (rc.get('sameCard') or {}).get('pressed'),
+        '14.20' in ((rc.get('sameCard') or {}).get('text') or '')],
+       [True, 'true', 'true', True])
+
     # --- a connection that opens and never closes ------------------------
     #
     # The failure this page is bolted into a car for. `fetch` has no timeout of
@@ -10221,6 +10329,19 @@ try:
                 ends_seen[0] <= ends_seen[1])
         ok_('%s: ...with a separator that cannot be read as a sign' % panel,
             '\u2013-' not in losing)
+
+        # A rate rounding up to 100 is "$100", five places, and a pair end
+        # rounding to zero carries no minus (the stage of the same name).
+        rnd = got.get('rounding ' + panel) or {}
+        if panel == '800x480':
+            eq('%s: 99.96/hr is "$100" at RATE_CHARS, not "$100.0" a step smaller'
+               % panel, [rnd.get('rate'), rnd.get('chars')], ['$100', '5'])
+            eq('%s: ...and a pair end of -$0.40 is "$0", never "-$0"' % panel,
+               rnd.get('range'), '$0 to $12/hr')
+        rnd = got.get('rounding 1024x600') or {}
+        if panel == '800x480':
+            eq('1024x600: the short pair range tests its ROUNDED ends: "$0\u201312/hr"',
+               rnd.get('range'), '$0\u201312/hr')
 
         # The pair row carries no verdict colour. Its green was the blend of
         # the job in the car and the offer, so a PASS card drawn in against a

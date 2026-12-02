@@ -138,6 +138,17 @@ var JournalClient = (function () {
    * alone cannot tell them apart. */
   var landed = null;
 
+  /* Whether the last flush was turned away: the server answered 403, which
+   * /api/journal/ingest does when SYNC_TOKEN is set and the row carries no
+   * x-sync-token — and a browser page carries none, on purpose (a token in a
+   * page is a token anyone who opens it can read). That counted as the
+   * server out of reach, so the scanner said "the rig has not answered" and
+   * the keypad pointed the driver at the network, while every flush was
+   * answered and refused; the rows waited until QUEUE_CAP shed them. It is
+   * told apart now, and the rows still wait: whether a server with a token
+   * takes rows from browsers is the owner's call, not this file's. */
+  var turnedAway = false;
+
   /* The queue's length without parsing the queue to find out.
    *
    * scan.js asks on every rendered frame, and load() at the ceiling is 811KiB
@@ -357,6 +368,10 @@ var JournalClient = (function () {
   /* Whether the last flush reached a server. Null until one has been tried. */
   function reachable() { return landed; }
 
+  /* Whether the last flush reached a server that refused this page's rows
+     (403: SYNC_TOKEN is set there). See `turnedAway`. */
+  function refusedByServer() { return turnedAway; }
+
   /* What the queue could not do, or null when it has done everything asked of
      it — so a page can lead with this and say nothing on an ordinary night. */
   function trouble() {
@@ -385,7 +400,10 @@ var JournalClient = (function () {
       method: 'POST', body: body,
       headers: { 'Content-Type': 'application/x-ndjson' }
     })
-      .then(function (res) { return res.ok ? res.json() : Promise.reject(res.status); })
+      .then(function (res) {
+        if (res.status === 403) return Promise.reject(403);
+        return res.ok ? res.json() : Promise.reject(res.status);
+      })
       .then(function (answer) {
         if (!answer || answer.ok !== true) throw new Error('refused');
         var ids = q.map(function (r) { return r.id; });
@@ -395,9 +413,21 @@ var JournalClient = (function () {
         save(left);
         count = left.length;
         landed = true;
+        turnedAway = false;
         return { ok: true, sent: ids };
       })
-      .catch(function () { landed = false; return { ok: false, sent: [] }; })
+      .catch(function (why) {
+        // A 403 is an answer: the server is there and said no. Nothing comes
+        // off the queue.
+        if (why === 403) {
+          landed = true;
+          turnedAway = true;
+          return { ok: false, sent: [], refused: true };
+        }
+        landed = false;
+        turnedAway = false;
+        return { ok: false, sent: [] };
+      })
       .then(function (result) {
         flying = null;
         // A row kept while that was in flight used to wait for the next
@@ -419,5 +449,6 @@ var JournalClient = (function () {
 
   return { row: row, keep: keep, pending: pending, flush: flush, KEY: KEY,
            waiting: waiting, reachable: reachable, trouble: trouble,
+           refusedByServer: refusedByServer,
            QUEUE_CAP: QUEUE_CAP };
 })();
