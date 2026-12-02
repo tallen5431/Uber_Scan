@@ -14847,6 +14847,56 @@ eq('[finish] ...and card against real counts a finished press as measured at the
 _ftp = open(os.path.join(ROOT, 'journal.html'), encoding='utf-8').read()
 ok_('[finish] ...and the offers page counts the finished ones as timed at the door',
     "t.by === 'finished-door'" in _ftp and "t.by === 'finished-stop'" in _ftp)
+
+# Not every drop row is an order ended. takenRuns walked every one: a Drop
+# taken back by ↶ Undo became a run of a minute and a half beside the order's
+# real end (two runs for one order, the first at $600/hr real), and the offers
+# page's ✓ taken back on an order in the car (`by: 'offers'`) became a
+# 20-second "order". The rows below are the shapes the server writes for each:
+# restoreDrop's undo row naming the press by its id and dropAt, markRoute's
+# withdrawal and its drop row, and a ✓ withdrawn after the order had left.
+_tk = [_pm_offer('tku1', 'uber', 15.0, 5.0, 30.0, 30, 0),
+       _pm_offer('tku2', 'uber', 9.0, 3.0, 20.0, 30, 1),
+       _pm_offer('tku3', 'uber', 11.0, 4.0, 25.0, 30, 2),
+       _pm_offer('tku4', 'uber', 13.0, 4.0, 25.0, 30, 3)]
+for _k, _i in enumerate(('tku1', 'tku2', 'tku3', 'tku4')):
+    _tk.append({'v': 1, 'kind': 'mark', 'id': _i, 'accepted': True, 'via': 'panel',
+                'at': _PM0 + _k * 60000 + 30000})
+_tkd1 = _pm_drop('tku1', None, 1.5, 0)
+del _tkd1['by']
+_tk.append(_tkd1)
+_tk.append({'v': 1, 'kind': 'undo', 'at': _tkd1['at'] + 5000, 'id': 'tku1',
+            'seq': _tkd1['at'] + 5000, 'undoes': 'drop', 'dropAt': _tkd1['at'],
+            'holdId': 'tku1@%d' % _tkd1['acceptedAt']})
+_tk.append(_pm_drop('tku1', 'gps', 34, 0))
+_tkd2 = _pm_drop('tku2', 'offers', 0.3, 1)
+_tk.append(_tkd2)
+_tk.append({'v': 1, 'kind': 'mark', 'id': 'tku2', 'accepted': None, 'via': 'offers',
+            'at': _tkd2['at']})
+_tkd3 = _pm_drop('tku3', None, 2, 2)
+del _tkd3['by']
+_tk.append(_tkd3)
+_tk.append({'v': 1, 'kind': 'mark', 'id': 'tku3', 'accepted': None, 'via': 'offers',
+            'at': _tkd3['at'] + 60000})
+_tk.append(_pm_drop('tku4', 'screen', 27, 3))
+_tkdir = tempfile.mkdtemp()
+write(os.path.join(_tkdir, 'runs.jsonl'), _tk)
+_fp, _fb = start({'SCANNER': '0'}, os.path.join(_tkdir, 'runs.jsonl'))
+try:
+    _tkj = get(_fb, '/api/journal?days=0')
+finally:
+    stop(_fp)
+shutil.rmtree(_tkdir, ignore_errors=True)
+eq('[taken] a Drop taken back by Undo is no run, so the order ended by the GPS is one run; '
+   'an offers-page take-back of an order in the car is none, nor an order whose ✓ was taken '
+   'back after it left the car',
+   sorted((t.get('id'), t.get('by'), round((t['endedAt'] - t['tookAt']) / 60000.0))
+          for t in _tkj.get('taken') or []),
+   [('tku1', 'gps', 34), ('tku4', 'screen', 27)])
+eq('[taken] ...and card against real counts neither the undone press nor the take-backs '
+   'as put down some other way',
+   ((_tkj.get('cardVsReal') or {}).get('n'), (_tkj.get('cardVsReal') or {}).get('notAtDoor')),
+   (2, 0))
 shutil.rmtree(_fdir, ignore_errors=True)
 shutil.rmtree(_fdir2, ignore_errors=True)
 

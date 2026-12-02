@@ -5228,7 +5228,25 @@ function storeWaitsPath() {
  * points"): a Drop or chooser row with a `finished` row naming it (same id,
  * `dropAt` its `at`) ends at the finished row's `at`, `by: 'finished-door'`,
  * 'finished-area' or 'finished-stop' (the weakest: the first stop after
- * the car moved off), the press kept as `pressedAt` / `pressedBy`. */
+ * the car moved off), the press kept as `pressedAt` / `pressedBy`.
+ *
+ * NOT EVERY DROP ROW IS AN ORDER ENDED. Three kinds are left out, as the
+ * order records and the shift report (tools/shift_report.py, _undone and
+ * the final-mark rule) already leave them out:
+ *   - a press ↶ Undo took back: restoreDrop's undo row names it (its id and
+ *     `dropAt`), as orderRecords reads it;
+ *   - `by: 'offers'`, the offers page's ✓ taken back on an order still in
+ *     the car (markRoute): a withdrawal of the Took, not a delivery. The
+ *     panel's own untick writes no drop row at all;
+ *   - any order whose newest word on `accepted` is not a tick — the ✓ taken
+ *     back after the order had already left the car, or Passed. Read off the
+ *     marks themselves, not the folded offer: an offer nobody marked and one
+ *     whose mark was withdrawn fold to the same row.
+ * Each became a run of a minute or two, and the order's real end a second
+ * run for the same id: a Drop pressed by mistake at 90 s on a $15 card and
+ * undone read as $600/hr real at 0.05 of its card, in medians the offers
+ * page draws over a few dozen timed orders, in cardVsReal and in the Gold
+ * card's orders taken (goldOrders). */
 function finishedBy(by) {
   return by === 'finished-door' || by === 'finished-area' || by === 'finished-stop';
 }
@@ -5237,7 +5255,17 @@ function takenRuns(rows, floor, offers) {
   var byId = {};
   (offers || []).forEach(function (o) { if (o && typeof o.id === 'string') byId[o.id] = o; });
   var finished = {};
+  var undone = {};
+  // The newest word on `accepted` per offer id, folded as latestPerOffer
+  // folds it (by `at`, the later row winning a tie): taken only if a tick.
+  var said = {};
   (rows || []).forEach(function (r) {
+    if (r && r.kind === 'undo' && r.undoes === 'drop' && typeof r.id === 'string'
+        && typeof r.dropAt === 'number') undone[JSON.stringify([r.id, r.dropAt])] = true;
+    if (r && r.kind === 'mark' && typeof r.id === 'string' && r.accepted !== undefined) {
+      var when = typeof r.at === 'number' && isFinite(r.at) ? r.at : 0;
+      if (!said[r.id] || when >= said[r.id].at) said[r.id] = { at: when, took: r.accepted === true };
+    }
     if (r && r.kind === 'finished' && typeof r.id === 'string' && typeof r.at === 'number'
         && typeof r.dropAt === 'number' && r.at >= r.dropAt
         && (r.how === 'door' || r.how === 'area' || r.how === 'stop')) {
@@ -5249,6 +5277,8 @@ function takenRuns(rows, floor, offers) {
     if (!r || r.kind !== 'drop' || typeof r.id !== 'string' || typeof r.at !== 'number'
         || typeof r.acceptedAt !== 'number' || r.at < r.acceptedAt) return;
     if (floor && r.acceptedAt < floor) return;
+    if (r.by === 'offers' || undone[JSON.stringify([r.id, r.at])]) return;
+    if (said[r.id] && !said[r.id].took) return;
     var o = byId[r.id];
     if (!o) return;
     var run = { id: r.id, app: o.app || null, pay: o.pay, minutes: o.minutes, miles: o.miles,
