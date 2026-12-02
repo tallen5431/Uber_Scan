@@ -170,6 +170,12 @@ async function stop() {
   try { s.kill('SIGKILL'); } catch (e) { /* gone */ }
 }
 
+// How long a tab is given to see a restart. 15 s passed alone and failed once
+// in the full gate (2 Dec 2026, lite's "new version" note, the machine busy
+// with other suites): the lite page's poll, a server boot and a page load all
+// queue behind them. A wait that ends early costs nothing on a pass.
+var WAIT_MS = 30000;
+
 async function waitFor(fn, ms) {
   var until = Date.now() + ms;
   while (Date.now() < until) {
@@ -272,7 +278,7 @@ async function browser(port) {
     for (k of Object.keys(T)) {
       var t = T[k];
       check('[' + k + '] idle, a new build: the page loads itself again',
-            await waitFor(function () { return t.loads === 2; }, 15000), t.loads);
+            await waitFor(function () { return t.loads === 2; }, WAIT_MS), t.loads);
     }
     await sleep(4000);
     for (k of Object.keys(T)) {
@@ -287,14 +293,14 @@ async function browser(port) {
     for (k of Object.keys(T)) {
       t = T[k];
       check('[' + k + '] a rollback loads once too',
-            await waitFor(function () { return t.loads === 3; }, 15000), t.loads);
+            await waitFor(function () { return t.loads === 3; }, WAIT_MS), t.loads);
     }
     served = 'B';
     await restart(NO_CARD);
     for (k of Object.keys(T)) {
       t = T[k];
       check('[' + k + '] B taken again: the note "new version — reload"',
-            await waitFor(async function () { return (await said(t, k)).indexOf(BW.NEW_VERSION_SAID) >= 0; }, 15000),
+            await waitFor(async function () { return (await said(t, k)).indexOf(BW.NEW_VERSION_SAID) >= 0; }, WAIT_MS),
             await said(t, k));
     }
     await sleep(3000);
@@ -311,7 +317,7 @@ async function browser(port) {
     for (k of Object.keys(T)) {
       t = T[k];
       check('[' + k + '] a card up and a new build: the note, not a load',
-            await waitFor(async function () { return (await said(t, k)).indexOf(BW.NEW_VERSION_SAID) >= 0; }, 15000),
+            await waitFor(async function () { return (await said(t, k)).indexOf(BW.NEW_VERSION_SAID) >= 0; }, WAIT_MS),
             await said(t, k));
     }
     await sleep(3000);
