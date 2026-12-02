@@ -19,7 +19,8 @@ by the journal's own rule (_places_agree, which OP.same_place decides) with
 each naming at least one. Every such pair is then held against what
 _returning asks, in its order — the payout to the cent, the card's own
 minutes and miles (content[1:3], see _figures) of the first id's last
-believable reading — and counted by the first test it fails.
+believable reading, believable judged on those same figures as consider()
+judges it — and counted by the first test it fails.
 
 What it prints: counts, and with --pairs one line a pair of DIFFERENCES — the
 gap in seconds, the payout's change in cents, the minutes' and miles' change,
@@ -72,8 +73,16 @@ def readings_by_id(lines):
 
 
 def _believable(row):
+    """Whether consider() would have taken this reading as possibly true, by
+    its own test (journal.py, `impossible = OP.doubt(...)`), which is asked of
+    the parsed figures, so of _figures here and not the row's `minutes` and
+    `miles`. Asked of the verdict's, an invented deadline card at $18.00 over
+    24 mi with the deadline eight then seven minutes off read as 'speed' and
+    the pair went under 'first id never believable', when the journal had
+    doubted (18, None, 24), found nothing, and remembered the card."""
+    minutes, miles = _figures(row)
     return row.get('pay') is not None and \
-        OP.doubt(row.get('pay'), row.get('minutes'), row.get('miles')) is None
+        OP.doubt(row.get('pay'), minutes, miles) is None
 
 
 def _span(rows):
@@ -99,11 +108,26 @@ def _figures(row):
     rated a minute apart wrote minutes 35 then 34 with content minutes None
     both times, so every such twin was filed under 'minutes' although
     _returning had compared None with None and passed. A row written before
-    content existed falls back to the row's own figures."""
-    content = row.get('content')
-    if isinstance(content, list) and len(content) >= 3:
-        return tuple(content[1:3])
+    content existed falls back to the row's own figures (and see _pair)."""
+    if _has_content(row):
+        return tuple(row['content'][1:3])
     return (row.get('minutes'), row.get('miles'))
+
+
+def _has_content(row):
+    content = row.get('content')
+    return isinstance(content, list) and len(content) >= 3
+
+
+def _pair(a, b):
+    """Two readings' (minutes, miles), like with like. When either was
+    written before content existed, both are held by the row's own figures:
+    content's None against an old row's 35 for one deadline card would be a
+    'minutes' that no journal ever compared. Only a journal that spans the
+    change has such pairs."""
+    if _has_content(a) and _has_content(b):
+        return _figures(a), _figures(b)
+    return (a.get('minutes'), a.get('miles')), (b.get('minutes'), b.get('miles'))
 
 
 def _diff(a, b):
@@ -127,7 +151,7 @@ def why_split(a_rows, b_rows):
     a = kept[-1]
     out['payCents'] = None if a.get('pay') is None or b0.get('pay') is None \
         else int(round((b0['pay'] - a['pay']) * 100))
-    fa, fb = _figures(a), _figures(b0)
+    fa, fb = _pair(a, b0)
     out['minutes'] = _diff(fa[0], fb[0])
     out['miles'] = _diff(fa[1], fb[1])
     out['labelledA'] = bool(a.get('payLabelled'))
@@ -137,7 +161,8 @@ def why_split(a_rows, b_rows):
     # split was one passing reading, and every reading after it was filed
     # under the wrong id because the episode had already moved on.
     out['backLater'] = any(_cents(r.get('pay')) == _cents(a.get('pay'))
-                           and _figures(r) == fa for r in b_rows[1:])
+                           and _pair(a, r)[0] == _pair(a, r)[1]
+                           for r in b_rows[1:])
     if fb[1] is None:
         out['why'] = 'no miles on the second'
     elif _cents(b0.get('pay')) != _cents(a.get('pay')):
