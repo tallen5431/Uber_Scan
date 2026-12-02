@@ -10,9 +10,9 @@ before `now`, written the way the journal holds them, so server.js
     every one tagged Exclusive but the four `UNTAGGED` (the tag not read:
     counted all the same);
   - the two highest rates of each ten Took'd (a `mark` row, accepted, with
-    no drop row: no order holds the car, so every hour is free): 32 of the
-    180, and one more card accepted on the phone with no Took, known
-    only from an earnings row matched to it (`PHONE`);
+    no drop row: no order holds the car): 32 of the 180, and one more card
+    accepted on the phone with no Took, known only from an earnings row
+    matched to it (`PHONE`), whose 24 minutes are the one hold;
   - left out of the count: two Trip Radar cards, one Early look card and
     five DoorDash offers.
 

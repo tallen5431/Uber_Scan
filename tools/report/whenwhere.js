@@ -167,8 +167,10 @@ function inAny(spans, at) {
  * car's fix, its 2-mile cell and that cell's town, and its credited minutes
  * (to the next card, at most CREDIT_MAX_MIN; none across a silence longer
  * than NEXT_GAP_MIN, the rig's own break). */
-function waitingLine(offers, taken, cellTown, cellBoxes) {
-  var held = heldOf(taken);
+function waitingLine(offers, taken, cellTown, cellBoxes, earnings) {
+  // A trip accepted on the phone holds the car too, where the report has the
+  // app's earnings (tables.js heldOf).
+  var held = heldOf(taken, earnings);
   var line = timelineOf(offers).filter(function (t) { return t.counted && !inAny(held, t.at); });
   return line.map(function (t, i) {
     var fix = MV.fixOf(t.o);

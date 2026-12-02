@@ -12,6 +12,9 @@ var AS = require('../../assemble.js');
 var OP = require('../../offer-parser.js');
 // What the app paid, for an order this report could not time (uberTimingFor).
 var E = require('../../earnings.js');
+// A trip accepted on the phone, held for Uber's own minutes (heldOf): the
+// Strategy tab's rule, not a second copy of it.
+var SG = require('../strategy.js');
 
 var ST = require('./stats.js');
 var PL = require('./place.js');
@@ -709,11 +712,22 @@ function spellsOf(fixes, held) {
   return out;
 }
 
-// The time an order was in the car: every takenRuns run, Took to put-down.
-function heldOf(taken) {
-  return (taken || []).filter(function (t) {
+// The time an order was in the car: every takenRuns run, Took to put-down;
+// and, where the report has the app's earnings, every trip accepted on the
+// phone with no Took, for Uber's own start and minutes (strategy.js
+// uberHolds, which says why and how short Uber's minutes run). Without them
+// a phone trip's parked minutes read as a spell with nothing in the car, on
+// the Busy tables, and its cards as waiting.
+function heldOf(taken, earnings) {
+  var runs = (taken || []).filter(function (t) {
     return t && typeof t.tookAt === 'number' && typeof t.endedAt === 'number' && t.endedAt >= t.tookAt;
   }).map(function (t) { return [t.tookAt, t.endedAt]; });
+  if (!Array.isArray(earnings) || !earnings.length) return runs;
+  var tookIds = Object.create(null);
+  (taken || []).forEach(function (t) {
+    if (t && typeof t.id === 'string' && typeof t.tookAt === 'number') tookIds[t.id] = true;
+  });
+  return runs.concat(SG.uberHolds(earnings, tookIds));
 }
 
 /* --- restaurants: every offer of a name, placed or not --------------------

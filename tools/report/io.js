@@ -660,10 +660,15 @@ async function main(argv) {
     return cardFixAfter(offers, tr.endedAt);
   }
 
+  // The trips read off the earnings screenshots: before the spells, which
+  // hold the car for a trip accepted on the phone too (heldOf).
+  var earnings = await loadEarnings(o.server);
+  console.log('earnings: ' + earnings.length + ' trips read off uploaded screenshots');
+
   // Spells parked with no order in the car, over the record's own span.
   var spells = null, cellTown = Object.create(null);
   if (fx) {
-    spells = spellsOf(fx.fixes, heldOf(taken));
+    spells = spellsOf(fx.fixes, heldOf(taken, earnings));
     console.error('spells: ' + spells.length + ' parked with no order in the car, off ' + fx.fixes.length
                   + ' fixes (one per ' + SPELL_THIN_S + ' s)');
     if (nominatim || o.nominatim) {
@@ -702,9 +707,6 @@ async function main(argv) {
     } catch (e) { console.error('store waits: ' + (e && e.message || e) + '; none used'); }
   }
   console.log('store waits: ' + waits.length + (waitsFrom ? ' from ' + waitsFrom : ' (none on record)'));
-
-  var earnings = await loadEarnings(o.server);
-  console.log('earnings: ' + earnings.length + ' trips read off uploaded screenshots');
 
   var gold = await loadGold(o.server);
 

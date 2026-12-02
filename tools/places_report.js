@@ -230,7 +230,7 @@ function analyse(offers, taken, placed, dropAt, opts) {
   // Where you waited (waitingLine): the cards that came with no order in the
   // car, by the car's own fix. Their cells join cellBoxes so the page names
   // them as it names every cell, by the cell's centre.
-  var waiting = waitingLine(offers, taken, opts.cellTown, cellBoxes);
+  var waiting = waitingLine(offers, taken, opts.cellTown, cellBoxes, opts.earnings);
   var waitBy = new Map();
   waiting.forEach(function (w) { waitBy.set(w.o, w); });
   function waitCellKey(o) { var w = waitBy.get(o); return w ? w.cell : null; }

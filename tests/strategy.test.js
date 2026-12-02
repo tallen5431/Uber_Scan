@@ -705,6 +705,40 @@ var ph = S.analyse(Object.assign(recP(), { boots: 20, earnings: [
   { key: 'e1', app: 'uber', amount: 15, match: { status: 'matched', offer: 'G1', source: 'offer', cardPay: 15 } }] })).passed;
 eq('...a card Uber\'s earnings screen matched with no Took is counted apart, neither taken nor let go',
    [ph.all.phone, ph.all.taken, ph.all.passed, ph.all.free], [1, 2, 4, 7]);
+// A trip accepted on the phone with no Took, and paid on Uber's earnings
+// screen: the app's own record says the car was out, from Uber's start for
+// its minutes, moved onto the rig's clock by the match's offset (rig = Uber
+// + offset, as score() matches). Uber says 1:58 for 10 min, the match says
+// the rig's clock ran 10 min ahead: 2:08 to 2:18 on the rig's, over G1 at
+// 2:10, which turns from let go to busy, and 10 min leave the free hours.
+// Without the offset the trip would end at 2:08, before G1. Left out: one
+// matched to G2, which has a Took (its own hold), and a canceled trip.
+var phoneHold = { key: 'e9', app: 'uber', date: '2026-03-16', startedAt: '01:58', minutes: 10, amount: 5,
+                  match: { status: 'matched', offer: 'pf1', source: 'offer', cardPay: 5, offsetS: 600 } };
+var phH = S.analyse(Object.assign(recP(), { boots: 20, earnings: [phoneHold,
+  { key: 'e8', app: 'uber', date: '2026-03-16', startedAt: '02:30', minutes: 30, amount: 15,
+    match: { status: 'matched', offer: 'G2', source: 'offer', cardPay: 15 } },
+  { key: 'e7', app: 'uber', date: '2026-03-16', startedAt: '04:20', minutes: 20, amount: 0, status: 'canceled',
+    match: { status: 'matched', offer: 'pf30', source: 'offer', cardPay: 5 } }] }));
+eq('a trip accepted on the phone holds the car for Uber\'s minutes: G1 in it is busy, not let go',
+   [phH.counts.heldByUber, phH.passed.all.busy, phH.passed.all.passed, phH.passed.all.unanswered, phH.passed.all.taken],
+   [1, 4, 4, 3, 2]);
+near('...and its minutes leave the free hours', phH.counts.freeHours, rP.counts.freeHours - 10 / 60, 0.011);
+eq('...the offset taken with score()\'s sign: without it the trip ends before G1',
+   [S.uberHolds([phoneHold], {}), S.uberHolds([Object.assign({}, phoneHold, { match: Object.assign({}, phoneHold.match, { offsetS: 0 }) })], {})],
+   [[[at(17, 2, 8), at(17, 2, 18)]], [[at(17, 1, 58), at(17, 2, 8)]]]);
+ok('...and section 7 says so, beside the busy count',
+   S.passedLines(phH.passed)[0].indexOf('4 came with an order already in the car (1 trip accepted on the phone with no Took held '
+     + 'the car for Uber\'s own start and minutes, which end a little before the rig\'s would)') > 0
+   && S.passedLines(rP.passed)[0].indexOf('accepted on the phone') < 0);
+eq('...and with no earnings handed, nothing is held by Uber', rP.counts.heldByUber, 0);
+// The places report's held time (its Busy tables' spells, its waiting line)
+// holds the same trip by the same rule; one with a Took run is its run's.
+var heldRun = { id: 'G2', tookAt: at(17, 2, 31), endedAt: at(17, 3, 0) };
+eq('...the places report\'s held time takes the phone trip too, by the same rule, and only where earnings are handed',
+   [TB.heldOf([heldRun], [phoneHold, Object.assign({}, phoneHold, { key: 'e6', match: Object.assign({}, phoneHold.match, { offer: 'G2' }) })]),
+    TB.heldOf([heldRun])],
+   [[[at(17, 2, 31), at(17, 3, 0)], [at(17, 2, 8), at(17, 2, 18)]], [[at(17, 2, 31), at(17, 3, 0)]]]);
 eq('...the other rulers beside it, each worked by the same function (at 50%, the cut is $10 and every card is good)',
    pp.tops.map(function (t) { return [t.top, t.cut, t.good]; }), [[10, 30, 10], [20, 14, 10], [30, 10, 50], [50, 10, 50]]);
 var pLines = S.passedLines(pp);
