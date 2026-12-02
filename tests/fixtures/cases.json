@@ -157,10 +157,21 @@
   },
   {
    "name": "53 mph is fast but real, so untouched",
+   "_why": "Not corrected: 53 mph is under MAX_MPH. Uncertain since the point-lost rule: Uber prints this distance to one decimal place, so `(40 mi)` with no point at 10 mi or more is a point the reader may have lost, and is not charged until a frame reads it. The sibling below prints its point and is trusted.",
    "text": "$60.00 45 min (40 mi) trip",
    "expect": {
     "miles": 40,
-    "milesCorrected": false
+    "milesCorrected": false,
+    "milesUncertain": true
+   }
+  },
+  {
+   "name": "...and 53 mph printed with its point is trusted",
+   "text": "$60.00 45 min (40.0 mi) trip",
+   "expect": {
+    "miles": 40,
+    "milesCorrected": false,
+    "milesUncertain": false
    }
   },
   {
@@ -2989,6 +3000,25 @@
     "minutes": null,
     "miles": null
    }
+  },
+  {
+   "name": "a distance after its time, 10 mi or more with no point, is kept as read and flagged uncertain",
+   "_why": "Invented. `(45 mi)` for a 4.5 mile job over 50 minutes is 54 mph, under MAX_MPH, so recover_decimal and check_distance let it stand and it was a trusted 45 miles. Uber prints that distance to one decimal place; one of 10 or more without a point is a point the reader may have lost. Not corrected (the 45 stays), only not trusted.",
+   "text": "$11.20 Includes expected tip 50 min (45 mi) total",
+   "expect": {
+    "miles": 45,
+    "milesCorrected": false,
+    "milesUncertain": true
+   }
+  },
+  {
+   "name": "...and one under 10 mi with no point is left as it was",
+   "_why": "Invented. The rule is about a figure of 10 or more: `(9 mi)` may be 0.9 but the speed line is the one that judges it, as before.",
+   "text": "$11.20 Includes expected tip 50 min (9 mi) total",
+   "expect": {
+    "miles": 9,
+    "milesUncertain": false
+   }
   }
  ],
  "rate": [
@@ -3599,6 +3629,21 @@
    "expect": {
     "state": "doubt",
     "doubt": "leg"
+   }
+  },
+  {
+   "name": "a lost point under 55 mph is not charged ten times over",
+   "_why": "Invented. Before: 45 miles at $0.35 took $15.75 off an $11.20 card, -$5.46/hr, PASS, where the card's 4.5 miles is $11.55/hr. Uncertain miles are not charged, so the rate is a ceiling and the verdict is capped at CLOSE CALL until a frame reads the point.",
+   "text": "$11.20 Includes expected tip 50 min (45 mi) total",
+   "settings": {
+    "target": 12,
+    "band": 15,
+    "costPerMile": 0.35
+   },
+   "expect": {
+    "milesUncertain": true,
+    "uncosted": true,
+    "state": "warn"
    }
   }
  ],

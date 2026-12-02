@@ -1591,6 +1591,24 @@ def find_legs(text):
                 and text[:m.start(4)].rstrip().endswith('(')
                 and re.match(r'[0Oo]\d', side) and not had_decimal):
             miles = None
+        # ...and the same lost point UNDER the speed line, where nothing above
+        # can see it. recover_decimal and check_distance act only past MAX_MPH,
+        # so a ten-times distance at a believable speed stayed a trusted one:
+        # `50 min (45 mi) total` for a 4.5 mile job is 54 mph, charged 45 miles
+        # at $0.35, -$5.46/hr and PASS where the card is $11.55/hr. The card's
+        # own printing is the signal. Uber prints the distance after its time
+        # to one decimal place, `(8.0 mi)`, so one of 10 or more with no point
+        # is suspect. Over the corpus's strings 432 such distances carry a
+        # point and 30 do not, 23 of those 10 mi or more, and nearly all are
+        # visibly lost points that only the speed line was catching:
+        # `(69 mi)` on 25 min, `(76 mi)` on 23. Flagged, not corrected: the
+        # distance stays what was read and the reading's milesUncertain says
+        # so, which charges no mileage and caps the verdict at CLOSE CALL
+        # (rate()'s uncosted rule) until a frame of the card reads the point.
+        # Not DoorDash's `8.3 mi + 36 min`, whose distance comes before its
+        # time and is left as it was.
+        point_lost = bool(miles is not None and miles >= 10 and not had_decimal
+                          and not leg_corrected and m.group(4) is not None)
 
         tail = text[m.end():m.end() + 14].lower()
         legs.append({
@@ -1631,6 +1649,9 @@ def find_legs(text):
             # mi)`, the Uber layout — rather than before it, `8.3 mi + 36 min`,
             # DoorDash's one-line summary of a whole job. See half_a_ride.
             'milesAfter': m.group(4) is not None,
+            # A distance after its time, 10 mi or more, with no point read.
+            # See point_lost above and distance_point_lost.
+            'pointLost': point_lost,
             # Where this leg sat in the text, so the address printed after it
             # can be found without searching the whole card again.
             'start': start, 'end': m.end(),
@@ -2162,6 +2183,16 @@ def leg_travels(leg):
     """
     return (leg.get('miles') is not None or bool(leg.get('labelled'))
             or bool(leg.get('lostMiles')))
+
+
+def distance_point_lost(legs):
+    """True when a leg priced into the journey carries a distance of 10 mi or
+    more printed after its time with no decimal point read (find_legs'
+    `pointLost`): a distance the reading must not charge until a frame reads
+    the point. Asked of one frame's legs by parse() and of the merged legs by
+    accumulate.py, so one frame and a window agree about the same card."""
+    return any(l.get('pointLost') and l.get('miles') is not None
+               for l in legs or ())
 
 
 def legs_short_a_distance(legs, miles=None):
@@ -6824,6 +6855,9 @@ def parse(raw_text):
     # so nothing else moves.
     short_a_leg = legs_short_a_distance(used, miles)
     uncertain = uncertain or short_a_leg
+    # ...and a distance whose point was lost under the speed line. See
+    # find_legs' point_lost: the miles stay as read, uncharged.
+    uncertain = uncertain or distance_point_lost(used)
 
     _whose = []
     # The reader's own line breaks go with it, as offsets into `text` — which
@@ -6979,7 +7013,10 @@ def parse(raw_text):
         'legDetail': [{'minutes': l['minutes'], 'miles': l['miles'],
                        'isTotal': l['isTotal'], 'labelled': l['labelled'],
                        'isApproach': l['isApproach'],
-                       'lostMiles': l['lostMiles']}
+                       'lostMiles': l['lostMiles'],
+                       # ...so the window can ask distance_point_lost of
+                       # its merged legs too. See accumulate.py.
+                       'pointLost': l['pointLost']}
                       for l in used],
         # How much of the sum above is the drive to the pickup rather than the
         # job. Null whenever the card did not split it, which is most delivery

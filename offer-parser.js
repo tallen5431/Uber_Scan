@@ -3642,6 +3642,16 @@
           && /^[0Oo]\d/.test(side) && !hadDecimal) {
         miles = null;
       }
+      // ...and the same lost point UNDER the speed line, where recoverDecimal
+      // and checkDistance cannot see it: `50 min (45 mi) total` for a 4.5 mile
+      // job is 54 mph, charged 45 miles, -$5.46/hr PASS where the card is
+      // $11.55/hr. Uber prints the distance after its time to one decimal
+      // place, so one of 10 or more with no point is suspect. Flagged, not
+      // corrected: the reading's milesUncertain charges no mileage and caps
+      // the verdict at CLOSE CALL until a frame reads the point. Not DoorDash's
+      // `8.3 mi + 36 min`. See point_lost in the Python port.
+      var pointLost = miles !== null && miles >= 10 && !hadDecimal && !fixed.corrected
+        && m[4] !== undefined && m[4] !== null;
 
       // Uber labels a combined figure "total"; a card that has one is not also
       // listing its legs, so mixing the two would double count the trip.
@@ -3676,6 +3686,9 @@
         // the Uber layout — rather than before it, `8.3 mi + 36 min`,
         // DoorDash's one-line summary of a whole job. See halfARide.
         milesAfter: m[4] !== undefined && m[4] !== null,
+        // A distance after its time, 10 mi or more, with no point read. See
+        // pointLost above and distancePointLost.
+        pointLost: pointLost,
         // Where this leg sat in the text, so the address printed after it can
         // be found without searching the whole card again.
         start: start, end: m.index + m[0].length
@@ -4116,6 +4129,16 @@
      has no distance at all - which is also the default, so a caller that
      forgets to say lands on doubt rather than on a number nobody checked. */
 
+  /* True when a leg priced into the journey carries a distance of 10 mi or
+     more printed after its time with no decimal point read (findLegs'
+     `pointLost`). Asked of one frame's legs by parse() and, in the Python
+     port, of a window's merged legs. See distance_point_lost. */
+  function distancePointLost(legs) {
+    return (legs || []).some(function (l) {
+      return !!(l && l.pointLost && l.miles !== null && l.miles !== undefined);
+    });
+  }
+
   function legsShortADistance(legs, miles) {
     var list = [], i;
     for (i = 0; i < (legs || []).length; i++) if (legs[i]) list.push(legs[i]);
@@ -4332,6 +4355,9 @@
        delivery" card is No a few lines before the lone branch makes it Yes.
        The multi-leg branch does not look at miles at all. */
     dist.uncertain = dist.uncertain || legsShortADistance(used, miles);
+    // ...and a distance whose point was lost under the speed line. See
+    // pointLost in findLegs: the miles stay as read, uncharged.
+    dist.uncertain = dist.uncertain || distancePointLost(used);
 
     var whose = [];
     // The reader's own line breaks go with it, as offsets into `text` - which
@@ -4459,7 +4485,7 @@
         // survive the trip is a rule that quietly stops working.
         return { minutes: l.minutes, miles: l.miles, isTotal: l.isTotal,
                  labelled: l.labelled, isApproach: l.isApproach,
-                 lostMiles: l.lostMiles };
+                 lostMiles: l.lostMiles, pointLost: l.pointLost };
       }),
       // How much of the sum above is the drive to the pickup rather than the
       // job. Null whenever the card did not split it, which is most delivery
