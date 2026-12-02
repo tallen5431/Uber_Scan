@@ -689,6 +689,8 @@ class Phone(object):
         self._thread = None
         # The open session's socket, so stop() can shut it under a recv().
         self._sock = None
+        # Whether the session now open has taken a fix: see _run.
+        self._took = False
 
     # --- what the rig asks -------------------------------------------------
 
@@ -912,21 +914,33 @@ class Phone(object):
             self._state = 'off'
 
     def _run(self):
+        # How many sessions in a row have given no fix. The reset used to sit
+        # after a session that returned, and a session returns only on stop():
+        # one that read fixes for hours and then lost the phone raises like
+        # one that never connected. A stand-in socket handing one TPV a
+        # session and then closing waited 2, 4, 8, 15, 30 s — every session
+        # had a fix, and even the first retry skipped the 1 s step. So the
+        # count clears on a session that took a fix, however it ended, and
+        # the wait is read before the count climbs: the first retry after a
+        # loss is BACKOFF[0], and only sessions with nothing in them climb.
         attempt = 0
         while not self._stop.is_set():
+            self._took = False
             try:
                 self._session()
-                attempt = 0            # it worked; the next loss starts over
             except Exception as e:     # noqa: BLE001 - a car; everything fails
                 with self._lock:
                     self._error = '%s: %s' % (type(e).__name__, e)
                     self._state = 'looking'
-                attempt += 1
+            if self._took:
+                attempt = 0            # it worked; the next loss starts over
             if self._stop.is_set():
                 break
+            wait = BACKOFF[min(attempt, len(BACKOFF) - 1)]
+            attempt += 1
             # Event.wait, not sleep: a stop during the backoff is honoured at
             # once rather than up to thirty seconds later.
-            self._stop.wait(BACKOFF[min(attempt, len(BACKOFF) - 1)])
+            self._stop.wait(wait)
 
     def _session(self):
         sock = self._connect(self.host, self.port)
@@ -979,6 +993,9 @@ class Phone(object):
                     if got is None:
                         continue
                     self.take(got)
+                    # Read by _run once this session ends, however it ends.
+                    # Only this thread writes or reads it, so no lock.
+                    self._took = True
         finally:
             with self._lock:
                 self._sock = None
