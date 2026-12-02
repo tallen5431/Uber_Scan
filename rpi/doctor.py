@@ -328,6 +328,24 @@ def main():
                 # and an up row is not an offer.
                 if r.get('kind') == 'up':
                     continue
+                # ...nor the driver's own notes, which this rig's scan loop
+                # did not write and whose `at` is not this rig's clock at the
+                # moment of appending. sync.py's pull_notes fetches the copy's
+                # marks, rules, typed and browser rows (the filter
+                # /api/journal/notes uses, the same four here) and hands them
+                # to this rig's ingest, which appends each verbatim with its
+                # ORIGINAL stamp, after whatever the rig wrote since. A tag
+                # made on the NucBox at 23:30 and pulled the next afternoon,
+                # behind that afternoon's first offer, read as "1 row stamped
+                # before a row written earlier, by up to 16.0 hours", blocking,
+                # and the remedy blamed the Pi's clock. It stayed until the
+                # file rolled, since the whole live file is walked. Skipped
+                # before `peak`, too, so a note cannot raise the bar the next
+                # offer is held to. The rig's own offers, which are what the
+                # clock question is about, are still every one asked.
+                if (r.get('kind') in ('mark', 'rule') or r.get('typed') is True
+                        or r.get('browser') is True):
+                    continue
                 if peak and at < peak - 1000:
                     back += 1
                     worst = max(worst, (peak - at) / 3600000.0)

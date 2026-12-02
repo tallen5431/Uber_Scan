@@ -647,6 +647,46 @@ _powercut = _clock_journal(
     + [_crow(50 + i, _cnow - 7200000 + i * 600000) for i in range(3)])
 eq('a boot\'s rows on fake-hwclock\'s restored time are not a step backwards',
    findings(run(JOURNAL=_powercut).stdout).get("the journal's stamps run forwards"), True)
+# ...nor are the driver's own notes pulled back from the copy. sync.py's
+# pull_notes hands the copy's marks, rules, typed and browser rows to this
+# rig's ingest, which appends each verbatim with its ORIGINAL `at`, behind
+# whatever the rig has written since. A tag made on the NucBox at night and
+# pulled after the next afternoon's first offer is sixteen hours "before" it,
+# and the check failed, blocking, blaming the Pi's clock.
+_yday = _cnow - 20 * 3600000
+_pulled = _clock_journal(
+    'pulled.jsonl',
+    [_crow(i, _yday + i * 600000) for i in range(10)]            # last night's shift
+    + [_crow(20, _cnow - 3600000)]                               # today's first offer
+    + [{'v': 1, 'kind': 'mark', 'at': _cnow - 17 * 3600000, 'id': 'c3',
+        'accepted': True},
+       {'v': 1, 'kind': 'rule', 'at': _cnow - 17 * 3600000 + 5000,
+        'id': 'r1', 'rule': 'pass'},
+       dict(_crow(90, _cnow - 17 * 3600000 + 9000), id='t90', typed=True),
+       dict(_crow(91, _cnow - 17 * 3600000 + 12000), id='b91', browser=True)]
+    + [_crow(21 + i, _cnow - 3000000 + i * 600000) for i in range(3)])
+_pu = run(JOURNAL=_pulled)
+eq('notes pulled back from the copy with older stamps are not a step backwards (%r)'
+   % [l for l in _pu.stdout.splitlines() if 'stamps run forwards' in l][:1],
+   findings(_pu.stdout).get("the journal's stamps run forwards"), True)
+no_('...and add no blocking problem of their own',
+    any('stamps run forwards' in l and l.startswith('FAIL')
+        for l in _pu.stdout.splitlines()))
+# ...while one of the rig's OWN offers stamped back among them is still caught:
+# the skip is by who wrote the row, not by where it sits.
+_pulled_back = _clock_journal(
+    'pulled_back.jsonl',
+    [_crow(i, _yday + i * 600000) for i in range(10)]
+    + [_crow(20, _cnow - 3600000),
+       {'v': 1, 'kind': 'mark', 'at': _cnow - 17 * 3600000, 'id': 'c3',
+        'accepted': True},
+       _crow(21, _cnow - 3 * 3600000)])
+_pb = run(JOURNAL=_pulled_back)
+eq('...but a scanner offer stamped backwards among them still fails',
+   findings(_pb.stdout).get("the journal's stamps run forwards"), False)
+ok_('...by the offer\'s step, not the note\'s',
+    any('1 row stamped before' in l and '2.0 hours' in l
+        for l in _pb.stdout.splitlines()))
 # One row cannot be out of order with itself, and an empty file has nothing to
 # be out of order — both must still print the line rather than skipping it, or
 # a green report would be indistinguishable from an unasked question.
