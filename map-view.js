@@ -2398,7 +2398,8 @@
    * answers are a general area is "≈", like any refused pickup's area
    * (dropPoint). A store with no door read is never searched by its name (a
    * chain's name in a disc is whichever branch) — the run skips it and says
-   * so (storesSkipped). With two or more stores only: a one-store card's
+   * so (storesSkipped). Its name rides BESIDE its door only, for the door
+   * printed short (NbxSearch.storePins, storeTail: along that street alone). With two or more stores only: a one-store card's
    * run is exactly what it was.
    *
    * cardStores(o): the stores AFTER the first on an offer (the first is the
@@ -5216,6 +5217,48 @@
           });
       });
     });
+  };
+
+  /* A DoorDash card's stores AFTER its first (cardStores' [{q, name, n}]),
+     for Map view's preview: each by its printed door in the card's disc, AND
+     with its own store's name beside the door (`store`), so a door printed
+     short gets the same door-then-name-along-its-street questions the card's
+     first store gets (storeTail, pickStoreAlong) — the rule word for word,
+     its refusals too: two places of the name along the street, or a list cut
+     at the limit, are no pin. Each store is asked on its own, whatever the
+     one before it came to. Until 2 Dec the preview asked them only once the
+     first store was placed and never with a name (the AUDITS-DONE entry of
+     the pill in the black mount, its last part: both stores of a real
+     two-store card said "street found, not that door" over full doors). The
+     server already asked each with its name (pickupAsks, searchCardEarly),
+     so these are its questions, answered from its cache.
+     Bounded: one place() a store, and nothing more is asked once the NucBox
+     is out of reach (one dead NucBox is not a timeout a store, as askNucBox
+     has it). Resolves [{n, name, q, at}] in the card's order, `at` the
+     door's pin or its answers' area (dropPoint) or null; null once
+     `opts.gone()` says the walk was left. Drawing only, as before. */
+  NbxSearch.prototype.storePins = function (list, disc, opts) {
+    opts = opts || {};
+    var me = this, marks = [], down = false;
+    var stores = Array.isArray(list) ? list : [];
+    var gone = function () { return !!(opts.gone && opts.gone()); };
+    var step = function (i) {
+      if (gone()) return Promise.resolve(null);
+      if (i >= stores.length) return Promise.resolve(marks);
+      var st = stores[i] || {};
+      var q = typeof st.q === 'string' && st.q ? st.q : null;
+      var mark = { n: st.n, name: st.name || null, q: q, at: null };
+      marks.push(mark);
+      if (!q || !disc || down) return step(i + 1);
+      return me.place(q, disc, { streets: !!opts.streets, car: opts.car || null,
+                                 store: typeof st.name === 'string' && st.name ? st.name : null })
+        .then(function (res) {
+          if (res && res.why === 'unreachable') down = true;
+          mark.at = dropPoint(res);
+          return step(i + 1);
+        });
+    };
+    return step(0);
   };
 
   /* A place by its name, inside the disc (pickPlace): Nominatim's free-text

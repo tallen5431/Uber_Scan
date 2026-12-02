@@ -5800,6 +5800,25 @@ const framed = (page) => page.waitForFunction(
         r.guessHoldNone = { note: await note(), at: await guessMarks(), rings: await guessRings(),
                             pick: await pick(), posts: areaPosts.slice() };
         page.off('request', onPost);
+        // [dd stores] DoorDash's card of two stores whose FIRST store's door
+        // the NucBox has nothing for ("77 Nowhere Rd"): the second's,
+        // "250 Example Road" (the fake's Example Grill), searched all the
+        // same and drawn P2, with no run (car -> store 2 would say the car
+        // goes there first). Until 2 Dec the stores walk waited on the
+        // first store being placed (NbxSearch.storePins). Invented.
+        await push({ id: 'n-stores', pickup: 'Example Wok', holdId: 'h-stores',
+                     card: Object.assign({}, dash, {
+                       app: 'doordash', pickupLine: '77 Nowhere Rd, Harrowen',
+                       stores: [{ name: 'Example Wok', door: '77 Nowhere Rd, Harrowen' },
+                                { name: 'Example Grill', door: '250 Example Road, Harrowen' }] }) });
+        await page.waitForTimeout(2500);
+        r.ddStores = {
+          p2: await page.evaluate(() => (window.__marks || []).filter(
+            (k) => String(k.popup || '').indexOf('pick this one up at store 2') >= 0)
+            .map((k) => k.ll)),
+          picks: await page.evaluate(() => (window.__marks || []).filter(
+            (k) => String(k.popup || '').indexOf('pick this one up') >= 0).length),
+          job: (await keyNow()).job };
         // The same street-only door, no place, but the SERVER armed it by
         // the short street (endBy 'street', its point): Map view draws that
         // as D, not "NO PIN" (the owner, 19 Oct). A pin of Map view's own
@@ -12477,6 +12496,12 @@ try:
         'trip: \u2248 label not placed: none ~5.9 mi from store'
         in (_gn.get('note') or ''), bool(_gn.get('pick')), _gn.get('posts')),
        ([], [([33.97, -44.53], 5.9, True, True)], True, True, []))
+    _ds = both.get('ddStores') or {}
+    eq('[dd stores] a two-store card whose first store\'s door finds nothing: the second '
+       'store searched all the same and drawn P2 at its door, the only pickup pin, and no '
+       'run drawn (%r)' % (_ds,),
+       (_ds.get('p2'), _ds.get('picks'), _ds.get('job')),
+       ([[33.97, -44.53]], 1, False))
     # ...and the same card for two customers: the label is one of the two
     # dropoffs, which first not known (MV.guessOneOf). cdfe959 routed the run
     # to it as the end, the last stop; now it hangs off the pickup on a dashed

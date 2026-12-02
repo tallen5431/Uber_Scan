@@ -8918,22 +8918,22 @@
            door — a pin, P2 — or its answers' general area, "≈"
            (MV.dropPoint); one with no door read, or none found, is left out
            of the run and said. In the card's order, after its pickup.
-           DRAWING ONLY: never `found`, never posted, never a figure's stop. */
+           DRAWING ONLY: never `found`, never posted, never a figure's stop.
+           Each with its own store's name beside its door, and each whatever
+           the first store came to (NbxSearch.storePins; 2 Dec): asked only
+           once the first was placed and with no name, a real two-store
+           card's second store never had the name-along-its-street question
+           its door printed short needed. A store pinned with the first not
+           placed is drawn, P2, but no run is: car -> store 2 would say the
+           car goes there first, which the card does not say. */
         var storePts = [], storeMarks = [];
-        if (pickOk && want.stores && want.stores.length && nbx.search && mapNbx.place
+        if (want.stores && want.stores.length && nbx.search && mapNbx.storePins
             && MV.dropPoint) {
-          var sdisc = MV.discFor(want.card);
-          for (var si = 0; si < want.stores.length; si++) {
-            var wst = want.stores[si];
-            var sres = wst.q && sdisc
-              ? await mapNbx.place(wst.q, sdisc,   // eslint-disable-line no-await-in-loop
-                                   { streets: nbx.streets, car: pickOk })
-              : null;
-            if (gone()) return;
-            var spt = MV.dropPoint(sres);
-            storeMarks.push({ n: wst.n, name: wst.name, q: wst.q, at: spt });
-            if (spt) storePts.push(spt);
-          }
+          storeMarks = await mapNbx.storePins(want.stores, MV.discFor(want.card),
+                                              { streets: nbx.streets, car: pickOk || here,
+                                                gone: gone });
+          if (gone() || !storeMarks) return;
+          storeMarks.forEach(function (m) { if (m.at) storePts.push(m.at); });
           areas.stores = storeMarks;
         }
         // The last store the run reaches: where the guessed end is searched
