@@ -612,7 +612,7 @@ for _page in ('journal.html', 'map.html'):
 # it as "5.7MB a week" beside that name, so a reader can find where it came
 # from. What is held here is that every such quotation agrees with the
 # constant, points at it, and that the retired wording has not come back.
-# AUDITS.md and AUDITS-DONE.md are left out: they are a ledger of what was
+# AUDITS.md and the AUDITS-DONE files are left out: they are a ledger of what was
 # found, and quote the old figures on purpose.
 _jr_src = open(os.path.join(ROOT, 'rpi', 'journal.py')).read()
 _wb = re.search(r'(?m)^WEEK_BYTES\s*=\s*([0-9_]+)\s*$', _jr_src)
@@ -625,7 +625,8 @@ for _dir, _subdirs, _names in os.walk(ROOT):
         if not _name.endswith(('.py', '.js', '.html', '.md', '.sh', '.css')):
             continue
         _rel = os.path.relpath(os.path.join(_dir, _name), ROOT)
-        if _rel in ('AUDITS.md', 'AUDITS-DONE.md', os.path.join('rpi', 'test_lint.py')):
+        if _rel == 'AUDITS.md' or re.match(r'AUDITS-DONE(-\d+)?\.md$', _rel) \
+                or _rel == os.path.join('rpi', 'test_lint.py'):
             continue
         with open(os.path.join(_dir, _name), encoding='utf-8',
                   errors='replace') as _fh:
@@ -1166,8 +1167,13 @@ for _code, _says in (('taken = CX.take_request()', 'A box drawn on the live view
 # AUDITS.md reached the one-megabyte cap above (Nov 2026), and an entry
 # claimed in both, or opening like one in the other, is the same rot as two
 # in one file.
-_audits = (open(os.path.join(ROOT, 'AUDITS.md')).read() + '\n'
-           + open(os.path.join(ROOT, 'AUDITS-DONE.md')).read())
+# AUDITS-DONE.md reached the same cap in turn (Dec 2026) and its later
+# headings went to AUDITS-DONE-2.md: every AUDITS-DONE file is read, in name
+# order, so a third split needs no change here.
+_DONE_FILES = sorted(n for n in os.listdir(ROOT)
+                     if re.match(r'AUDITS-DONE(-\d+)?\.md$', n))
+_audits = '\n'.join(open(os.path.join(ROOT, n)).read()
+                    for n in ['AUDITS.md'] + _DONE_FILES)
 _readme = open(os.path.join(ROOT, 'README.md')).read()
 
 ok_('the record of what has been audited is readable', len(_audits) > 500)

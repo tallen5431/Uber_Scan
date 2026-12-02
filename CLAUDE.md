@@ -2,7 +2,9 @@
 
 Read first: [AUDITS.md](AUDITS.md) — **Settled** (proposals checked and refused:
 do not re-propose) and **Open** (known, not done); **Done** (fixed, with the
-commit) is [AUDITS-DONE.md](AUDITS-DONE.md), where new Done entries go.
+commit) is [AUDITS-DONE.md](AUDITS-DONE.md) (the harness, the reader, the order in
+the car, the maps) and [AUDITS-DONE-2.md](AUDITS-DONE-2.md) (the GPS onward): a new
+Done entry goes under its heading in whichever file holds it.
 The rig itself is explained in [rpi/README.md](rpi/README.md); the site and the
 NucBox in [README.md](README.md).
 
