@@ -1083,8 +1083,26 @@ class OfferLog:
         # One more than the payout on record, not as many: a tie that went to
         # the newer figure would swing back and forth on a card whose reads
         # alternate between the two, a row each way.
-        if held not in self.pay_labelled \
-                or self.pay_votes.get(cents, 0) + 1 > self.pay_votes.get(held, 0):
+        if held not in self.pay_labelled:
+            # Unless the labelled figure is a card just left, come back whole.
+            # A lone unlabelled misread that locks ($12.99 read "$12.89 Gu
+            # ranteed" off one glared pair) is an offer of its own beside the
+            # right one, as the 17 Nov entry's Open note says; the clean
+            # $12.99 four seconds later is then the same card to same_card and
+            # nothing labelled is on record, so this used to rewrite the
+            # misread's id to $12.99 — and the first card, still on `recent`,
+            # never got its id back. Two ids ending at one payout, one route,
+            # seconds apart: twin_ids.py's profile. A reading identical to a
+            # recent card in every figure is that card back, which _returning
+            # answers once this says None; the misread keeps its one row.
+            # Only here, where the record has no label of its own: a labelled
+            # record outvoted is a correction of a card that was read right
+            # at least once, and that is the vote's call below.
+            back = self._recent_match(parsed, at)
+            if back is not None and back['id'] != self.id:
+                return None
+            return 'switch'
+        if self.pay_votes.get(cents, 0) + 1 > self.pay_votes.get(held, 0):
             return 'switch'
         # A labelled figure outvoted so far: counted, not written, so the
         # readings that agree with it can overtake the one on record.
@@ -1161,6 +1179,15 @@ class OfferLog:
         the reason resume() gives: a Pi's clock steps, and a card from the
         far side of a step is not the card on screen.
         """
+        card = self._recent_match(parsed, at)
+        if card is not None:
+            self.recent.remove(card)
+        return card
+
+    def _recent_match(self, parsed, at):
+        """The recent card this reading is identical to, left on the list —
+        _returning's test, asked without taking the card off it, so _corrects
+        can ask it too (see there)."""
         miles = parsed.get('miles')
         if miles is None:
             return None
@@ -1174,7 +1201,6 @@ class OfferLog:
                 continue
             if not _places_agree(parsed.get('places') or [], card['places']):
                 continue
-            self.recent.remove(card)
             return card
         return None
 
