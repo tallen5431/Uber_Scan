@@ -798,7 +798,11 @@ const KNOWN = {
     // The way back, read as the browser paints it: its colour and the page's.
     out.backLink = await hp.evaluate(() => {
       const a = document.querySelector('header a[href="journal.html"]');
+      const b = document.querySelector('header a[href="live.html"]');
       return { fg: a ? getComputedStyle(a).color : null,
+               live: b ? getComputedStyle(b).color : null,
+               sameRow: !!(a && b) && Math.abs(a.getBoundingClientRect().top
+                                               - b.getBoundingClientRect().top) < 2,
                bg: getComputedStyle(document.body).backgroundColor };
     });
     await hp.clock.runFor(16000);
@@ -886,6 +890,18 @@ try:
     map_page = urllib.request.urlopen(base + '/map.html', timeout=5) \
                              .read().decode('utf-8', 'replace')
     ok_('...and the map offers a way back', 'href="journal.html"' in map_page)
+    # ...and one straight to the panel, after it on the same line: back from a
+    # page opened parked on the car glass was two presses, through the offer
+    # log (the navigation round, Dec 2026). And the page is called what its
+    # heading calls it, in the title every other page's has the form of.
+    _hd = map_page[map_page.index('<header>'):map_page.index('</header>')]
+    ok_('...and one straight to the panel, after the offer log\'s on the same line',
+        'href="live.html"' in _hd
+        and _hd.index('href="journal.html"') < _hd.index('href="live.html"')
+        and re.search(r'<div class="sub"><span><a href="journal.html">[^<]*</a>[^<]*'
+                      r'<a href="live.html">', _hd) is not None)
+    ok_('...and its title is "Uber Scan — Map check", as its heading says',
+        '<title>Uber Scan \u2014 Map check</title>' in map_page and '<h1>Map check</h1>' in map_page)
 
     driver = os.path.join(work, 'mapdrive.js')
     open(driver, 'w').write(DRIVER)
@@ -1332,6 +1348,8 @@ try:
               if _fg and _bg else 0)
     ok_('map.html\'s way back to the offer log can be read: %.2f:1 (%s on %s)'
         % (_ratio, _bl.get('fg'), _bl.get('bg')), _ratio >= 4.5)
+    eq('...and the way to the panel beside it is the same colour, on the same row',
+       (_bl.get('live'), _bl.get('sameRow')), (_bl.get('fg'), True))
 
     # --- the miles nobody paid for ------------------------------------------
     #

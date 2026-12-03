@@ -964,6 +964,13 @@ const framed = (page) => page.waitForFunction(
     // ...and the scanner goes quiet: no beat for longer than STALE_MS.
     await page.clock.runFor(14000);
     st.quiet = await row();
+    // ...and the connection's own words, back on the row, open that sheet.
+    // They were a link to /api/status, and in the car's kiosk a page of JSON
+    // has no way back but a keyboard (the navigation round, Dec 2026).
+    await page.click('#conn', { timeout: 5000 }).catch(() => {});
+    await page.clock.runFor(100);
+    st.connPressed = Object.assign(await row(), { url: page.url(),
+      connExpanded: await page.evaluate(() => document.getElementById('conn').getAttribute('aria-expanded')) });
     out.statusRow = st;
     await page.close();
     await ctx.close();
@@ -1680,7 +1687,14 @@ const framed = (page) => page.waitForFunction(
     await push({ ready: false, state: 'empty', track: null });
     await tick(1100);
     const lineTap = { before: page.url(), drivingAt: (await look()).driving,
-                      lineShown: (await look()).heldLine.shown };
+                      lineShown: (await look()).heldLine.shown,
+                      // The "›" that says this line opens a page, and that
+                      // it is the line's last thing, after the GPS words.
+                      mark: await page.evaluate(() => {
+                        const l = document.getElementById('heldLine');
+                        const m = getComputedStyle(l, '::after');
+                        return [m.content, m.display !== 'none'];
+                      }) };
     await page.evaluate(() => document.getElementById('heldLine').click());
     await tick(200);
     lineTap.peeked = !(await look()).driving;
@@ -8675,6 +8689,8 @@ const framed = (page) => page.waitForFunction(
     });
     const posts = [];
     page.on('request', (q) => { if (q.method() !== 'GET') posts.push(q.url()); });
+    let liteAsks = 0;
+    await page.route('**/api/lite', (route) => { liteAsks++; return route.continue(); });
     await page.goto(base + '/live.html?route', { waitUntil: 'domcontentloaded' }).catch(() => {});
     await page.waitForFunction('window.__es !== undefined', null, { timeout: 10000 }).catch(() => {});
     const push = (m) => page.evaluate((x) => window.__es.push(x), m);
@@ -8724,7 +8740,29 @@ const framed = (page) => page.waitForFunction(
     r.offer = await lines();
     r.offerLook = await look();
     r.posts = posts.slice();
+    r.liteAsks = liteAsks;
     out['routeView_' + vw] = r;
+    await page.close();
+  }
+  // ...and on a lite rig, which shuts shift.html, no ◷ Shift: /api/lite
+  // answered as lite/lite.js answers it there. One ask, and the bar is
+  // ▤ Offers alone (the navigation round, Dec 2026).
+  {
+    stage = 'the route view on a lite rig';
+    const page = await browser.newContext({ viewport: { width: 390, height: 844 } })
+                              .then((c) => c.newPage());
+    await page.addInitScript(STUB.replace('REPLAY_BODY', 'null'));
+    await page.addInitScript(MAPSTUB);
+    let asks = 0;
+    await page.route('**/api/lite', (route) => { asks++; return route.fulfill({ status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ lite: true, page: '/lite/lite.html', shut: ['map.html', 'shift.html'] }) }); });
+    await page.goto(base + '/live.html?route', { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await page.waitForFunction('window.__es !== undefined', null, { timeout: 10000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    out.routeViewLite = { asks: asks, bar: await page.evaluate(() => Array.from(
+      document.querySelectorAll('.bottombar > *')).filter(
+        (n) => getComputedStyle(n).display !== 'none' && !n.hidden).map((n) => n.textContent.trim())) };
     await page.close();
   }
 
@@ -8805,8 +8843,11 @@ const framed = (page) => page.waitForFunction(
    * evening with the longest words the report writes — a gap, stops at both
    * edges of the log, an expired order's note, every Pinning phrase — at a
    * phone's two sizes. No sideways scroll, nothing under 12px, the way back
-   * at 44px, every section drawn, and nothing but GETs. */
-  for (const [vw, vh] of [[390, 844], [360, 640]]) {
+   * at 44px, every section drawn, and nothing but GETs. ...and at the 7"
+   * panel and the 3.5" hat too, since it is opened from the offers page on
+   * the car glass and has a way back to the panel of its own (◂ Live, the
+   * navigation round, Dec 2026): the same floors there. */
+  for (const [vw, vh] of [[390, 844], [360, 640], [800, 480], [480, 320]]) {
     stage = 'the shift page at ' + vw + 'x' + vh;
     const page = await browser.newContext({ viewport: { width: vw, height: vh } })
                               .then((c) => c.newPage());
@@ -9658,6 +9699,11 @@ try:
            (['#2dd4bf'], True, True))
         eq('[route view] %d: ...and nothing written: no POST left the page, not even the '
            'held pickup\'s pin' % _vw, _rv.get('posts'), [])
+        eq('[route view] %d: ...having asked /api/lite once, on the phone' % _vw,
+           _rv.get('liteAsks'), 1)
+    _rl = got.get('routeViewLite') or {}
+    eq('[route view] on a lite rig, which shuts shift.html: no ◷ Shift, ▤ Offers alone, '
+       'after one ask of /api/lite', (_rl.get('bar'), _rl.get('asks')), (['▤ Offers'], 1))
     # ↶ Undo after a Drop (22 Oct).
     _du = got.get('dropUndo') or {}
     _f = lambda k: ((_du.get(k) or {}).get('text'), (_du.get(k) or {}).get('shown'))
@@ -9680,17 +9726,18 @@ try:
     eq('[drop undo] ...and the Undo goes by itself when its seconds are up',
        (_f('short'), (_du.get('after') or {}).get('shown')), (('↶ Undo', True), False))
     # The shift on the phone (shift.html, 22 Oct).
-    for _vw in (390, 360):
+    for _vw in (390, 360, 800, 480):
         _sp = got.get('shiftPage_%d' % _vw) or {}
         eq('[shift page] %d: every section drawn, an order each, a Pinning line each' % _vw,
            (_sp.get('sections'), _sp.get('orders'), _sp.get('pins')),
            (['night', 'totals', 'orders', 'pinning', 'summary'], 4, 4))
-        ok_('[shift page] %d: upright with no sideways scroll, nothing under 12px (%r)'
+        ok_('[shift page] %d: no sideways scroll, nothing under 12px (%r)'
             % (_vw, _sp.get('small')),
             _sp and not _sp.get('wide') and (_sp.get('small') or 0) >= 12)
-        eq('[shift page] %d: the way back to the route and the offers, each 44px or more' % _vw,
+        eq('[shift page] %d: the way back to the panel, the route and the offers, each 44px '
+           'or more' % _vw,
            [(h, (px or 0) >= 44) for h, px in _sp.get('links') or []],
-           [('live.html?route', True), ('journal.html', True)])
+           [('live.html', True), ('live.html?route', True), ('journal.html', True)])
         _st = _sp.get('text') or ''
         ok_('[shift page] %d: the totals, card against actual, how each ended and the rate, in '
             'the report\'s words' % _vw,
@@ -9980,6 +10027,8 @@ try:
            'goes nowhere (%r)' % (_lt,),
            (_lt.get('drivingAt'), _lt.get('lineShown'), _lt.get('peeked'),
             _lt.get('stayed') == _lt.get('before')), (True, True, True, True))
+        eq('[in car list] the in-car line ends in a "›", so it reads as the way to a page',
+           _lt.get('mark'), ['"\u203a"', True])
         ok_('[in car list] ...and a tap on the peeked card\'s in-car line opens the offers '
             'page at its In car list (%r)' % (_lt.get('after'),),
             (_lt.get('after') or '').endswith('/journal.html#incar'))
@@ -10725,6 +10774,12 @@ try:
         _q.get('conn') and (_q.get('connText') or '').startswith('nothing from the scanner')
         and not _q.get('dot'))
     eq('...with the separator back in front of the figures', _q.get('sep'), '"\u00b7\u00a0"')
+    _cp = _sr.get('connPressed') or {}
+    eq('a press on the connection\'s words opens the "…" sheet and stays on the panel, '
+       'the status link first on the sheet (%r)' % _cp.get('url'),
+       (_cp.get('sheet'), _cp.get('connExpanded'), (_cp.get('url') or '').endswith('/live.html'),
+        _cp.get('link'), (_cp.get('lines') or [''])[0] == _q.get('connText')),
+       (True, 'true', True, '/api/status', True))
 
     # --- the notices as chips, the sentence one tap away ---------------------
     #

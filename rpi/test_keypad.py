@@ -486,6 +486,22 @@ const [base] = process.argv.slice(2);
   await page.unroute('**/api/status');
   await page.unroute('**/api/journal/ingest');
 
+  // --- the bar's links, with a rig's scanner and without -------------------
+  // 📷 Camera is the phone's own browser scanner, and on the rig it asks the
+  // browser for a camera the Pi does not hand it. So where /api/status says
+  // a scanner runs it steps aside for ◉ Live (the navigation round, Dec 2026).
+  const links = () => page.evaluate(() => ['toLive', 'toRoute', 'toCamera'].map(
+    (id) => { const a = document.getElementById(id); return a ? !a.hidden : null; }));
+  await open(null);
+  await page.waitForTimeout(300);
+  out.barNoRig = await links();
+  await page.route('**/api/status', r => r.fulfill({ status: 200, contentType: 'application/json',
+    body: JSON.stringify({ ok: true, scanner: { enabled: true, running: true, error: null } }) }));
+  await open(null);
+  await page.waitForTimeout(300);
+  out.barOnRig = await links();
+  await page.unroute('**/api/status');
+
   // --- a server that refuses this page's rows ---------------------------------
   // /api/journal/ingest answers 403 where SYNC_TOKEN is set, and a browser
   // page never carries the token. That read as the rig not answering, which
@@ -938,6 +954,10 @@ rl = got.get('rigless') or {}
 ok_('a phone that has never had a rig is not told the rig did not answer (%r)' % rl.get('toast'),
     'did not answer' not in (rl.get('toast') or '') and 'Logged' in (rl.get('toast') or ''))
 eq('...though the row is kept for one', rl.get('queued'), 1)
+eq('with no rig\'s scanner the bar offers 📷 Camera and not ◉ Live or ⤳ Route',
+   got.get('barNoRig'), [False, False, True])
+eq('...and where a rig\'s scanner runs, ◉ Live and ⤳ Route, and 📷 Camera (the phone\'s '
+   'scanner, which fails on the Pi) steps aside', got.get('barOnRig'), [True, True, False])
 ok_('...in the history as well', 'kept here only' in (got.get('keptList') or ''))
 eq('...and nothing reached the journal meanwhile',
    len(got.get('journalWhileDown') or []) - before, 1)

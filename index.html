@@ -89,7 +89,12 @@
          VPN: the held order's route and whether an offer fits along it
          (live.html?route). Shown and hidden with ◉ Live, for the same reason. -->
     <a class="linkbtn" id="toRoute" href="live.html?route" hidden>⤳ Route</a>
-    <a class="linkbtn" href="scan.html">📷 Camera</a>
+    <!-- The phone's own browser scanner. Hidden where /api/status says a
+         rig's scanner runs (ui.js, with ◉ Live): there it is the wrong page —
+         it asks the browser for a camera the Pi does not hand it, and fails on
+         the glass — and the rig's reading is ◉ Live's (the navigation round,
+         Dec 2026). Shown otherwise, which is the phone this page mostly runs on. -->
+    <a class="linkbtn" id="toCamera" href="scan.html">📷 Camera</a>
   </nav>
 </main>
 

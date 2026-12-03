@@ -535,6 +535,15 @@ try:
         ok_('[lite] /api/lite names snaps and the Trends tab among what is off',
             all(w in (_info.get('off') or []) for w in ('snaps', 'the Trends tab',
                                                         'the journal copy (sync)')))
+        # map.html is the map check page; Map view is the panel's own map,
+        # whose pins and walk are shut on their own rows. The 404 for
+        # /map.html said "Map view" (the navigation round, Dec 2026).
+        _s, _body, _h = raw(_lb, '/map.html')
+        eq('[lite] /map.html is refused as the map check page, not as Map view',
+           (_s, (as_json(_body) or {}).get('error')),
+           (404, 'the map check page: not part of the lite edition'))
+        ok_('[lite] ...and /api/lite lists it under that name',
+            'the map check page' in (_info.get('off') or []))
         # ...by every spelling route() serves them by, not only the plain one.
         # lite/lite.js read the target up to its `?` and decoded it, while
         # route() asks url.parse's pathname, which drops an absolute-form
@@ -932,6 +941,23 @@ WORDS = {'accept': 'ACCEPT', 'close': 'CLOSE CALL \u2026', 'pass': 'PASS',
 # changes nothing until it has a plain `lite: false`.
 _jp = open(os.path.join(ROOT, 'journal.html'), encoding='utf-8').read()
 ok_('the offers page asks /api/lite which program runs', "fetch('/api/lite'" in _jp)
+
+# --- the route view's ◷ Shift, withheld on lite ---------------------------
+#
+# live.html?route made a ◷ Shift button on its bar unasked, and on a lite rig
+# shift.html is shut: the button led to a 404 (the navigation round, Dec
+# 2026). It asks /api/lite once first, on the phone that opened the view, and
+# only a plain `lite: true` withholds it. (rpi/test_dashboard.py drives both
+# answers in a browser.)
+_lv = open(os.path.join(ROOT, 'live.html'), encoding='utf-8').read()
+_rv = _lv[_lv.index('if (ROUTE_VIEW) {'):]
+_rv = _rv[:_rv.index('\n  }\n') + 4]
+ok_('the route view asks /api/lite before it makes ◷ Shift',
+    "askNow('/api/lite'" in _rv and "'shift.html'" in _rv
+    and 'ans.lite === true' in _rv
+    and _rv.index('makeToShift()') > _rv.index("askNow('/api/lite'"))
+ok_('...and makes it nowhere else in the page',
+    _lv.count("toShift.href = 'shift.html'") == 1)
 _seam = _jp[_jp.index("fetch('/api/lite'"):]
 _seam = _seam[:_seam.index('.catch(')]
 ok_('...hides the time charts only on a plain "lite: false", after keeping them for lite',

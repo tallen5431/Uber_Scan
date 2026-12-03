@@ -619,7 +619,19 @@
     font-size: 12px; color: var(--muted); padding: 8px;
   }
   .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--no); }
-  .connbar a { color: inherit; text-decoration: none; border-bottom: 1px dotted currentColor; }
+  /* The connection's words open the "…" sheet, not /api/status (the
+     navigation round, Dec 2026). They were a link to the raw JSON, and in the
+     car's kiosk browser a page of JSON has no way back but a keyboard: one
+     press on the row's smallest words stranded the panel. The sheet already
+     says the same words with the status link under them (fillMore), so that
+     link is one press further on and nothing is lost. A button drawn as the
+     link was — the row's grey, a dotted underline, no box — so the row is
+     laid out exactly as before. */
+  #conn {
+    appearance: none; font: inherit; color: inherit; background: transparent;
+    border: 0; border-bottom: 1px dotted currentColor; border-radius: 0;
+    padding: 0; margin: 0; cursor: pointer;
+  }
   /* The connection state keeps its width and the shift line gives way.
      Both are flex items on one row; without this the longer shift line
      wraps "no Pi scanner on this machine" onto two lines, which is the
@@ -1404,6 +1416,13 @@
   .heldline.between { font-size: clamp(15px, 4.4cqw, 22px); margin-top: 8px; flex-wrap: wrap; }
   .heldline[hidden] { display: none; }
   #heldLine, #heldLine2, #detail .held { cursor: pointer; }
+  /* ...and a "›" at the end of the in-car line, the one hidden tap on the
+     panel that opens another page (openInCar). Peek, zoom and the lines that
+     unfold stay unmarked on purpose: they change this screen, and a mark on
+     each would be clutter beside the card. U+203A is in DejaVu Sans, the
+     rig's font; muted with the line, and flex: none so it is never the part
+     that gives way — the stop's words are. */
+  #heldLine::after { content: '\203A'; flex: none; }
   /* ...and the same line under an offer, after the reading's age (showHeld
    * says why it is not in the card). One row: the
    * age, the pay and the GPS state whole, the stop the part that gives way. */
@@ -2064,7 +2083,7 @@
            and how many addresses are waiting for an owner. See showHeld. -->
       <div class="heldline" id="heldLine2" hidden><span class="pay"></span><span class="stop"></span><span class="gps"></span></div>
       <div class="heldline whose" id="whose" hidden></div>
-      <!-- Uber's Trip Planner, as ⌖ Dropoff read it: every stop in order, one
+      <!-- Uber's Trip Planner, as ⌖ Scan reads it: every stop in order, one
            line each. Between offers only — when the card holds nothing but the
            phase and the notice, which it gives way to — and forgotten when the
            destination the same press read is. See showStops. -->
@@ -2145,9 +2164,11 @@
     <pre id="rawText"></pre>
   </details>
 
-  <!-- The status link lives here rather than in the bottom bar, which has three
-       slots and now spends one on something needed mid-shift. This is raw JSON
-       for diagnosing a rig, so it belongs next to the connection state anyway. -->
+  <!-- The status link lives with the connection state rather than in the
+       bottom bar, which holds six and spends them on what is needed
+       mid-shift. It is raw JSON for diagnosing a rig, so since Dec 2026 it is
+       on the "…" sheet, under the connection's words; the words on the row
+       open that sheet (see #conn in the stylesheet). -->
   <!-- The verdict is the content of this page and it changes without a
        navigation, a focus move or anything else assistive tech notices.
        `atomic` because "ACCEPT $25.3" is one statement, not two updates. -->
@@ -2198,7 +2219,7 @@
        Not 52px, which every control on the bar is held to. Those are pressed
        at a red light; this is pressed parked, with the mouse, to keep a
        picture, and the status link beside it is the same kind of target. -->
-  <div class="connbar"><span class="dot" id="dot"></span><a id="conn" href="/api/status">connecting…</a><span id="health" hidden></span><span id="shift" hidden></span><button type="button" id="snap" title="Snap: keep a picture of the rig's own screen, on the rig, to share. They are listed on the offers page under 📷 Snaps."><svg class="cam" viewBox="0 0 20 16" aria-hidden="true" focusable="false"><path d="M2.5 4.5h3.2l1.6-2h5.4l1.6 2h3.2v9h-15z"/><circle cx="10" cy="9" r="3"/></svg><span class="word"> Snap</span></button><button type="button" id="more" aria-expanded="false" aria-controls="moreSheet" aria-label="Everything the status row has to say" title="Everything the status row has to say">…</button></div>
+  <div class="connbar"><span class="dot" id="dot"></span><button type="button" id="conn" aria-controls="moreSheet" aria-expanded="false" title="Everything the status row has to say, with the status link">connecting…</button><span id="health" hidden></span><span id="shift" hidden></span><button type="button" id="snap" title="Snap: keep a picture of the rig's own screen, on the rig, to share. They are listed on the offers page under 📷 Snaps."><svg class="cam" viewBox="0 0 20 16" aria-hidden="true" focusable="false"><path d="M2.5 4.5h3.2l1.6-2h5.4l1.6 2h3.2v9h-15z"/><circle cx="10" cy="9" r="3"/></svg><span class="word"> Snap</span></button><button type="button" id="more" aria-expanded="false" aria-controls="moreSheet" aria-label="Everything the status row has to say" title="Everything the status row has to say">…</button></div>
   <!-- ...and what "…" opens: the status row in full, over the foot of the
        verdict pane. See fillMore. -->
   <div class="moresheet" id="moreSheet" hidden></div>
@@ -2353,13 +2374,27 @@
   // ...and beside ▤ Offers on its bar, the shift so far (shift.html, read-only
   // like this view; the owner, 22 Oct). Made here and only here, so the
   // panel's own bar is the markup's six and never holds a seventh control.
+  //
+  // ...and not on a lite rig, which shuts shift.html (lite/lite.js): the
+  // button led to a 404 (the navigation round, Dec 2026). So /api/lite is
+  // asked once first. It costs the panel nothing — this is the phone's view,
+  // never the car glass — and only a plain `lite: true` withholds the button:
+  // a server too old to know /api/lite, or one that does not answer, is the
+  // full rig it always was, and the button is what it always was.
   if (ROUTE_VIEW) {
-    var toShift = document.createElement('a');
-    toShift.className = 'linkbtn';
-    toShift.href = 'shift.html';
-    toShift.textContent = '◷ Shift';
-    var toOffers = document.querySelector('.bottombar > [href="journal.html"]');
-    if (toOffers) toOffers.parentNode.insertBefore(toShift, toOffers.nextSibling);
+    var makeToShift = function () {
+      var toShift = document.createElement('a');
+      toShift.className = 'linkbtn';
+      toShift.href = 'shift.html';
+      toShift.textContent = '◷ Shift';
+      var toOffers = document.querySelector('.bottombar > [href="journal.html"]');
+      if (toOffers) toOffers.parentNode.insertBefore(toShift, toOffers.nextSibling);
+    };
+    askNow('/api/lite', { cache: 'no-store' }).then(function (r) {
+      return r.ok ? r.json() : null;
+    }).then(function (ans) {
+      if (!(ans && ans.lite === true)) makeToShift();
+    }, makeToShift);
   }
 
   /* Every press goes through ask() (a POST), and how many are still out is
@@ -5451,12 +5486,17 @@
     clearTimeout(moreBack);
     moreSheet.hidden = !on;
     moreBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
+    el.conn.setAttribute('aria-expanded', on ? 'true' : 'false');
     if (on) {
       fillMore();
       moreBack = setTimeout(function () { showMore(false); }, MORE_MS);
     }
   }
   moreBtn.addEventListener('click', function () { showMore(moreSheet.hidden); });
+  // ...and the connection's own words do the same: they were the link to
+  // /api/status, which stranded the kiosk on a page of JSON (#conn in the
+  // stylesheet). The link is the sheet's first line now.
+  el.conn.addEventListener('click', function () { showMore(moreSheet.hidden); });
   // A press on the sheet itself puts it away, except on the status link.
   moreSheet.addEventListener('click', function (e) {
     if (e.target && e.target.tagName === 'A') return;
@@ -11115,7 +11155,7 @@
     step(drawHere);
     // The screening state ages out on a clock and nothing arrives to announce
     // it: between cards the scanner can be silent for minutes, which is the
-    // whole reason this tick exists. Without it ⌖ Dropoff would stay lit over
+    // whole reason this tick exists. Without it ⌖ Scan would stay lit over
     // a card that left the screen long ago.
     step(showDest);
     // ...and Map view, whose card goes stale on the same clock (cardOnMap):
