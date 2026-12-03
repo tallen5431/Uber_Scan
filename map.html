@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Uber Scan — map check</title>
+<title>Uber Scan — Map check</title>
 <!-- The same chrome as every other page here. This one had none of it: no
      icon, no home-screen icon, no theme colour, so the browser painted its own
      bar a different shade around this page alone and a driver who saved it to
@@ -212,8 +212,16 @@
       see whether it is right. Nothing here changes the journal.</div>
     <!-- The way back. This page was a dead end: nothing linked to it and it
          linked nowhere, so arriving here meant typing the address and leaving
-         meant the back button. -->
-    <div class="sub"><a href="journal.html">◂ back to the offer log</a></div>
+         meant the back button.
+         ...and the panel on the same line (the navigation round, Dec 2026):
+         back to it was two presses, through the offer log, from a page opened
+         parked on the car glass. The offer log stays first, the door this
+         page was opened from; the second is in the same colour, inline, so
+         the header is no taller on the 3.5" hat and the map loses nothing.
+         One <span> round both: the shared .sub is a flex column
+         (styles.css), which stacked the two links and the dot between them
+         as three rows. -->
+    <div class="sub"><span><a href="journal.html">◂ back to the offer log</a> · <a href="live.html">◂ Live</a></span></div>
   </header>
 
   <!-- Nothing is searched until this is pressed. The rig never sends a place

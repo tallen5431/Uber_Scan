@@ -107,7 +107,11 @@ var OFF = [
   [/^\/api\/held-(end|pickup)$/, 'map pins'],
   [/^\/api\/mapwalk$/, 'Map view'],
   [/^\/api\/specialdays$/, 'special days (a Trends reading aid)'],
-  [/^\/map\.html$/, 'Map view']
+  // The map check page, not Map view: Map view is the panel's own map (its
+  // pins and walk are the two rows above), and this page puts the journal's
+  // past offers on a map to check them. /api/lite and the 404 named the
+  // wrong one (the navigation round, Dec 2026).
+  [/^\/map\.html$/, 'the map check page']
 ];
 
 // The shell's pages (sw.js ASSETS, as it spells them) that OFF refuses, for

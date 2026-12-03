@@ -828,6 +828,9 @@
       if (live && s && s.scanner && s.scanner.enabled) live.hidden = false;
       var route = document.getElementById('toRoute');
       if (route && s && s.scanner && s.scanner.enabled) route.hidden = false;
+      // ...and the phone's scanner steps aside on the rig (index.html says why).
+      var camera = document.getElementById('toCamera');
+      if (camera && s && s.scanner && s.scanner.enabled) camera.hidden = true;
     })
     .catch(function () {});
 
