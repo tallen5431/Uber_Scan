@@ -584,20 +584,25 @@ used. A one-line key across the map's foot names the marks on it.
 
 ## Files
 
+Which page answers what, who opens it and how many presses it is from the
+panel: the **Where is what** table at the front of [rpi/README.md](rpi/README.md),
+with a map of which file decides what and which suite checks each page.
+
 | Path | |
 |---|---|
-| `index.html` | Layout |
+| `index.html` | The keypad (**⌨ Type**, titled "$/hr Ride Calculator"): pay, minutes and miles typed by hand and the verdict on them, the **⚙︎ Targets** sheet and **☰ History**. The landing page at `/` on the full rig; one press from the driving screen |
 | `styles.css` | Styling |
 | `ui.js` | All of the app logic — browser only, never run under Node |
 | `journal-client.js` | Hands an offer typed here, or read by the phone's scanner, to the rig's journal when there is one to answer |
 | `server.js` | Zero-dependency static server; the Node entry point |
 | `journal.html` | Every offer the scanner kept, and what it adds up to — including, under the orders taken, where an offer's $/mi sits among those seen (by app, trip length and time of day), each app's card minutes against the real ones, real $/hr by the card's $/mi, and how many verdicts would flip with the measured time. Descriptions of the record, not rules: nothing there moves a verdict |
-| `map.html` | Puts a whole range of places on a map, to check whether the rig is right about where the work happened — one pin per place, with the pins that landed in another state drawn in red and listed rather than allowed to set the view, a toggle for the positions the rig's own GPS recorded — only those its one fix-quality gate passed, with the refused ones counted — and a dot for where the car is now, with a circle the size of the GPS's own error. Needs a network; asks nothing until you press the button |
+| `map.html` | Puts a whole range of places on a map, to check whether the rig is right about where the work happened — one pin per place, with the pins that landed in another state drawn in red and listed rather than allowed to set the view, a toggle for the positions the rig's own GPS recorded — only those its one fix-quality gate passed, with the refused ones counted — and a dot for where the car is now, with a circle the size of the GPS's own error. Needs a network; asks nothing until you press the button. The page is called **Map check**, reached from the offers page's bar; its one way out is back to the offers page. Shut in lite |
 | `map-view.js` | The deciding behind both maps with no map in it — the geocoder, its one-request-a-second rule, the box drawn around where the car was, the test for a pin that cannot be in this shift, and the panel's NucBox search inside a card's disc and its road detour (see *The NucBox at home*). Runs under Node, which is what lets the rate limit be checked against a fake clock |
 | `streets.js` | The NucBox's street index: where two named streets meet, and the stretch of one street inside a box, answered by the NucBox's own `server.js` from the file `tools/street_index.py` makes, and relayed by the rig's (see *The NucBox at home*) |
 | `live.html` | The driving screen: the rig's verdict, the phone as the camera sees it, and the controls used while moving |
+| `live.html?route` | The route view: the driving screen's Map view, read-only (every POST is refused), for the phone over the VPN. Its bar holds **▤ Offers** and **◷ Shift**. Linked as **⤳ Route** from the offers page and the keypad (on a machine with a camera) |
 | `snaps.html` | Every **📷 Snap** the rig has kept, newest first, with a link to open or save each file. The control is on the driving screen, in the row with the connection dot; one press keeps a screenshot of the rig's own display, the camera's last picture with its age, and what `/api/status` said, and says which of those it could not keep and why. **⤓ one file** saves a snap as a single `.html` to share — the pictures inside it, the records as text and as the files themselves, nothing it needs a network for; tick several, or take one **with the newer** ones (the series it starts), and they are one file, oldest first. A snap can carry a short note ("trip planner"), typed here so the press on the driving screen stays one click. Linked from the offers page. See [rpi/README.md](rpi/README.md) for the screenshot tool it needs |
-| `shift.html` | Today's shift on the phone, read-only: what `tools/shift_report.py` says about it — the totals off the GPS log, each order's card against what it really took, how each order's end was pinned — through `GET /api/shift`. No address, no coordinate, no control but the way back. Linked from the route view (**◷ Shift**) and the offers page |
+| `shift.html` | Today's shift on the phone, read-only: what `tools/shift_report.py` says about it — the totals off the GPS log, each order's card against what it really took, how each order's end was pinned — through `GET /api/shift`. No address, no coordinate, no control but the way back. Linked from the route view (**◷ Shift**) and the offers page's Today tab. Shut in lite |
 | `scan.html`, `scan.js`, `scan.css` | The phone's own scanner — a photo of the offer card, read on the phone; see [SCANNING.md](SCANNING.md) |
 | `offer-parser.js` | Turns the text off a card into pay, minutes and miles — one corpus, shared with the Pi's port |
 | `vendor/` | The OCR engine the phone's scanner runs, kept here so the page works with no signal |
@@ -613,17 +618,17 @@ used. A one-line key across the map's foot names the marks on it.
 | `tools/make-cert.sh` | `npm run cert` — local certificate authority for https |
 | `tools/street_index.py` | Makes the street index once, on the NucBox, from the Georgia extract it already holds — osmium-tool for the cutting, Python's standard library for the rest |
 | `tools/install-sync.sh` | Puts the rig's journal on a timer to the machine at home; see the rig's README |
-| `tools/places_report.js`, `tools/places_nightly.sh` | The NucBox's offline report of where good offers start, and its nightly rebuild; see *Where the good offers start* |
+| `tools/places_report.js`, `tools/places_nightly.sh` | The NucBox's offline report of where good offers start, and its nightly rebuild; see *Where the good offers start*. The page is laid out by `tools/report/render.js` and run by `tools/report/page.js`; the NucBox serves it at `/places/` as the **Places report (NucBox)**, and the rig answers 404 there |
 | `tools/report_check.js` | The reports checked against the real journal on the NucBox, aggregates only; see *Checking the reports against the real journal* |
 | `tools/autoupdate.sh`, `tools/install-autoupdate.sh` | The update of the rig (hourly, when quiet, once a driver day) and the NucBox (nightly) — fetch the gated branch, fast-forward, restart, check, roll back — and the timer that runs it; see *Updating itself* |
 | `tools/strategy.js` | What $/hr to expect and what holding out for a line paid, off the record: one computation for the report's Strategy tab and `tools/shift_report.py --strategy`; see *The Strategy tab* |
-| [`lite/`](lite/README.md) | The lite edition: the camera, the reader and one big card on a display with nothing to touch, on at boot — the full rig with its experimental half switched off by one flag (`LITE=1`), not a copy of it. Its page, its server switch, its installer and kiosk, and its parts list; see [lite/README.md](lite/README.md) |
+| [`lite/`](lite/README.md) | The lite edition: the camera, the reader and one big card on a display with nothing to touch, on at boot — the full rig with its experimental half switched off by one flag (`LITE=1`), not a copy of it. Its page, its server switch, its installer and kiosk, and its parts list; see [lite/README.md](lite/README.md). Its two pages: `lite/lite.html`, the card itself (where `/` goes on a lite rig), and `lite/waiting.html`, what the kiosk shows from the checkout as a file while the server is still starting |
 | [`CLAUDE.md`](CLAUDE.md) | What a new working session needs before it starts: the lite decision and its rules, the standing conventions (twin parsers, signed commits, privacy, branches) and the settled list. Short on purpose; AUDITS.md has the reasons |
 | [`AUDITS.md`](AUDITS.md) | What has already been looked at: what is known and still open, and — the point of the file — proposals that were checked against the code and found to be wrong, so the same ground is not dug twice. Read it before starting anything that sounds like an improvement |
 | [`AUDITS-DONE.md`](AUDITS-DONE.md) | AUDITS.md's Done half: what was found and fixed, with the commit and the checks that hold it. Split out when the one file reached the repo's one-megabyte cap; holds the harness, the reader, the order in the car and the maps |
 | [`AUDITS-DONE-2.md`](AUDITS-DONE-2.md) | The rest of the Done half, from the GPS on, split off when AUDITS-DONE.md reached the same cap |
 
-## Looking at a shift afterwards
+## Looking at a shift afterwards: the offers page
 
 The verdict on screen answers one question and then it is gone. The questions
 that need a season of offers behind them cannot be answered that way: what a
@@ -1142,16 +1147,30 @@ tab's town lines; the share of pickups that could not be placed; the caveats
 that used to head every tab ("Read before the numbers"); and every tab listed
 under the question it answers. It works nothing out of its own.
 
-The other tabs are grouped by question, in a nav that stays at the top: **What
-to take** (Strategy, Targets, Uber vs DoorDash, $/mi), **Where & when**
-(Places, Restaurants, Map, Towns, Grid, Busy, Store waits, After a drop,
-Strand risk, Add-ons) and **Record** (Best offers, Your takes, Gone quiet,
-Trend, Coverage, Method). Every tab's old address still works (`#targets`,
+The page is headed **Places report (NucBox)**, then its window, the offer
+count and when it was made (with a link to the nightly checks when there are
+any). Under that, a nav that stays at the top while a long table scrolls: a
+row of four groups, and under it the chosen group's tabs, which scroll
+sideways on a narrow screen. A press on a group opens the tab last open in
+it. The groups and their tabs, in the order `tools/report/render.js`
+(`GROUPS`) draws them:
+
+* **Overview**: the Overview above.
+* **What to take**: Strategy, Targets, Uber vs DoorDash, $/mi.
+* **Where & when**: When & where (the offers page's Trends tab links here, to
+  `#whenwhere`), Offers around you, Places, Restaurants, Map, Towns, Grid,
+  Busy, Waited, Store waits, After a drop, Strand risk, Add-ons.
+* **Record**: Best offers, Your takes, Gone quiet, Trend, Coverage, Method.
+
+Under the nav, one line on every other tab ("Offered, not earned", the share of
+pickups that could not be placed) links back to the Overview's "Read before
+the numbers". Every tab's old address still works (`#targets`,
 `#strategy`, `#best`, ...), and so does the id of a part inside one
-(`#s-blocks`: the Strategy tab's blocks). The Hours picker shows on the tabs
-it changes. On a phone the long tables start folded under their headings
-(tap one to open it), the name column stays put while a table scrolls, and
-the curve is drawn small enough to read; on a laptop everything is open.
+(`#s-blocks`: the Strategy tab's blocks; `#s-quiet`, which the offers page's
+Strategy tab links to). The Hours picker shows only on the tabs it changes.
+On a phone the long tables start folded under their headings (tap one to
+open it), the name column stays put while a table scrolls, and the curve is
+drawn small enough to read; on a laptop everything is open.
 
 ### The Targets tab
 

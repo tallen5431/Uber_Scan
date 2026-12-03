@@ -887,6 +887,29 @@ for _suite in sorted(f for f in os.listdir(os.path.join(ROOT, 'tests'))
                      if f.endswith('.test.js')):
     ok_("rpi/README.md lists tests/%s" % _suite, _suite in _readme_rpi)
 
+# ...and every page the rig serves has a row in the "Where is what" table at the
+# front of it. The README was 9,835 lines with no contents, and the navigation
+# review (Dec 2026) found that how shift.html, snaps.html, map.html or the route
+# view are reached was written down only inside the stories, so finding a page
+# meant grepping for it. The table is the map in front of them, and a map that
+# leaves out the newest page is the same rot as the suite list above: nobody
+# writes the row, and nothing says so. The pages are the shell's own (sw.js
+# ASSETS, which every page the rig serves has to be in to open offline) plus
+# lite's card, which a lite rig serves at `/` and no phone keeps.
+_assets = re.search(r'var ASSETS = \[(.*?)\];',
+                    open(os.path.join(ROOT, 'sw.js'), encoding='utf-8').read(), re.S)
+_served = sorted(set(re.findall(r"'([^'/]+\.html)'",
+                                re.sub(r'//[^\n]*', '', _assets.group(1)) if _assets else ''))
+                 | {'lite/lite.html'})
+ok_("sw.js's ASSETS was found and lists the pages (%d)" % len(_served), len(_served) >= 8)
+_where = re.search(r'(?ms)^## Where is what\n(.*?)(?=^## )', _readme_rpi)
+ok_('rpi/README.md opens with a Where is what table', bool(_where))
+_first_cells = [_row.split('|')[1] for _row in (_where.group(1) if _where else '').splitlines()
+                if _row.startswith('|') and _row.count('|') > 2]
+for _page in _served:
+    ok_("rpi/README.md's Where is what has a row for %s" % _page,
+        any(('`%s`' % _page) in _cell for _cell in _first_cells))
+
 # ...and that the runner names the CLOCK the suites are read on.
 #
 # Six suites read the local clock — `blockOf` buckets by hour, the 4am day
