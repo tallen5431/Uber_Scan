@@ -22,6 +22,244 @@ fiddly.
 > permissions you grant, because there is no webcam to find. Everything below
 > uses the camera directly instead.
 
+## Where is what
+
+This file is long because most of it is the story of what was measured, what
+broke and what was refused, and those stories stay where they are. This
+table and the contents list under it are here so that you can find a page
+without searching for it (the navigation review, Dec 2026). A press count
+starts from the full rig's driving panel (`live.html`) with nothing held. The
+lite glass has nothing to touch, so its pages are opened from a phone on the
+rig's Wi-Fi. `rpi/test_lint.py` fails if a page the rig serves has no row
+here.
+
+| Page | What it answers | Who opens it, and where | Presses from the panel | Lite |
+|---|---|---|---|---|
+| `live.html`, the driving panel | Is this offer worth taking? What is in the car, and where does it go next? | The driver, on the car glass, while driving | 0: it is the panel | The glass shows `lite/lite.html` instead. `/live.html` is still served to a phone on the rig's Wi-Fi, for ▣ Set box |
+| `live.html?route`, the route view | The panel's Map view, read-only (every POST is refused) | The driver's phone over the VPN, parked | 2: ▤ Offers, then ⤳ Route | Served, but lite shuts the NucBox and the shift page it links to |
+| `journal.html`, the offers page | Every offer the rig kept, and what they add up to | The phone, parked; the panel when stopped; a laptop at home on the NucBox's copy | 1: ▤ Offers. It opens on the tab last picked in that browser | Kept: it is lite's offers log |
+| ↳ Today tab (`#today`) | How tonight is going: the orders in the car (`#incar`, with Drop), the offers' $/hr spread, Close the shift, Targets | The phone, parked, at the end of the shift | 1, or 2 if another tab was open last. A tap on the panel's held line opens `#incar` in 1 | Kept, without Gold or the places report; the shift page is shut |
+| ↳ Offers tab (`#offers`) | One offer: search, filter, sort, and open a row to see what was read and why | The phone, parked, to check a misread | 1 or 2 | Kept; the every-offer CSV is hidden |
+| ↳ Money tab (`#money`) | What the app paid against what the card said; upload the earnings screenshots; the order records | The phone, parked, at the end of the night | 1 or 2 | The earnings upload is shut; the records and card-against-real stay |
+| ↳ Strategy tab (`#strategy`) | Gold acceptance, where to draw the line, rides against deliveries, the $/mi and card-against-real tables | The phone or a laptop, weekly | 1 or 2 | Kept without Gold; the time-of-day and weekday cards are drawn here, since lite has no Trends |
+| ↳ Runs tab (`#runs`) | Runs of scanning, second jobs taken with one in the car, restaurant waits | The phone or a laptop, parked | 1 or 2 | Kept |
+| ↳ Trends tab (`#trends`) | When to drive and how it is changing; needs 7 days, 30 days or All pressed | A laptop at home, weekly | 1 or 2, plus a range press | Hidden |
+| ↳ All (`#all`) | Every tab in one scroll, the old page (what the suites read) | Anyone who wants it all at once | 1 or 2 | Kept, without Trends |
+| `shift.html`, Shift | Today's shift as `tools/shift_report.py` tells it: totals off the GPS log, each order's card against what it took, how each end was pinned | The phone, parked or waiting at a restaurant | 2 or 3: ▤ Offers, the Today tab, then its shift link. Also ◷ Shift on the route view's bar | Shut |
+| `map.html`, Map check | Where the rig thinks a range of jobs went, with pins looked up from your own browser on a press | The owner, parked or at home on a laptop | 2: ▤ Offers, then Map check on the offers page's bar | Shut |
+| `snaps.html`, Snaps | Every 📷 Snap the rig kept: open it, add a note, save it as one file | The phone, parked | 2: ▤ Offers, then 📷 Snaps. Taking a snap is 1 (📷 Snap on the status row) | The list stays readable; taking a snap is refused |
+| `index.html`, the keypad (⌨ Type) | What an offer pays an hour from pay, minutes and miles typed by hand; the ⚙︎ Targets sheet; ☰ History | A phone with no rig; on the rig, the panel when the camera cannot read | 1: ⌨ Type. 2 when the bar is full (▤ Offers, then ⌨ Type) | Kept at `/index.html` (`/` goes to the card), for the settings |
+| `scan.html`, the phone's camera scanner | The same verdict, read by the phone's own browser camera (see SCANNING.md) | A phone with no rig. It cannot work on the Pi: the browser finds no webcam | Not meant for the rig: the keypad's Camera link, on a phone | Served as in the full rig; lite does not use it |
+| `lite/lite.html`, the lite card | The verdict on one big card, with nothing to touch | The lite rig's own display, from boot | 0 on a lite rig (`/` goes there). The full rig does not link it | It is lite's panel |
+| `lite/waiting.html` | Nothing yet: the server is still starting | The lite display, at boot, opened from the checkout as a file | 0: it replaces itself with the card | Lite only |
+| `/places/`, Places report (NucBox) | Where and when the good offers start, over weeks: Overview, What to take, Where & when, Record | The owner at home on a laptop, or the phone | 2 or 3: ▤ Offers, the Today, Strategy or Trends tab, then its link. It works only on the NucBox's copy; the rig answers 404 | Refused |
+
+## Contents
+
+Every section and the stories under it, in order. The deepest headings are
+left out; each sits under the story above it.
+
+- [Where is what](#where-is-what)
+- [For whoever works on the code](#for-whoever-works-on-the-code)
+- [Quickstart](#quickstart)
+  - [Or run it from the web server](#or-run-it-from-the-web-server)
+  - [Or as its own service](#or-as-its-own-service)
+- [Why the fixed mount changes everything](#why-the-fixed-mount-changes-everything)
+  - [...but a mount is not a clamp](#but-a-mount-is-not-a-clamp)
+  - [The gate was watching the cabin](#the-gate-was-watching-the-cabin)
+  - [The crop stopped chasing the card](#the-crop-stopped-chasing-the-card)
+  - [The crop is loose on purpose](#the-crop-is-loose-on-purpose)
+- [Where the speed comes from](#where-the-speed-comes-from)
+- [Measured](#measured)
+  - [While a card is up](#while-a-card-is-up)
+  - [What the preflight can and cannot see](#what-the-preflight-can-and-cannot-see)
+  - [Where the job goes, on the screen that decides](#where-the-job-goes-on-the-screen-that-decides)
+  - [Marking one as taken, from the seat](#marking-one-as-taken-from-the-seat)
+  - [Collecting the evidence for a tick the rig could make itself](#collecting-the-evidence-for-a-tick-the-rig-could-make-itself)
+  - [...and what the shift adds up to](#and-what-the-shift-adds-up-to)
+  - [Nothing the rig writes may become a commit](#nothing-the-rig-writes-may-become-a-commit)
+  - [A verdict is only as fresh as its own clock](#a-verdict-is-only-as-fresh-as-its-own-clock)
+  - [Keeping the engine](#keeping-the-engine)
+  - [The read does not hold the camera](#the-read-does-not-hold-the-camera)
+- [The phone does not have to fit in the frame](#the-phone-does-not-have-to-fit-in-the-frame)
+  - [The number you aim by](#the-number-you-aim-by)
+  - [...and the same mistake, one layer down](#and-the-same-mistake-one-layer-down)
+- [Darkness and the wavy screen](#darkness-and-the-wavy-screen)
+  - [A black screen is not read at all](#a-black-screen-is-not-read-at-all)
+  - [Measure the screen, not the room](#measure-the-screen-not-the-room)
+  - [Turning the phone's brightness up](#turning-the-phones-brightness-up)
+- [When the phone is in dark mode](#when-the-phone-is-in-dark-mode)
+- [Hardware setup](#hardware-setup)
+- [Focus](#focus)
+- [Aim the camera](#aim-the-camera)
+  - [Landscape is the breakpoint, not 620 pixels](#landscape-is-the-breakpoint-not-620-pixels)
+  - [The screen bolted to the dashboard](#the-screen-bolted-to-the-dashboard)
+  - [The other three pages](#the-other-three-pages)
+  - [Starting with the Pi](#starting-with-the-pi)
+  - [Dark, but not flat](#dark-but-not-flat)
+  - [A dim phone was being treated as an empty mount](#a-dim-phone-was-being-treated-as-an-empty-mount)
+  - [Reading the phone *through* the live view](#reading-the-phone-through-the-live-view)
+  - [Reading the live view](#reading-the-live-view)
+  - [The rate you ask for is not the rate you get](#the-rate-you-ask-for-is-not-the-rate-you-get)
+  - [How fast the live view actually is](#how-fast-the-live-view-actually-is)
+  - [📷 Snap: keeping what the screen looked like, to share it](#-snap-keeping-what-the-screen-looked-like-to-share-it)
+  - [🗺 Map bands: the map above each offer, kept for a study (experimental)](#-map-bands-the-map-above-each-offer-kept-for-a-study-experimental)
+- [Calibrate](#calibrate)
+- [Draw the box yourself](#draw-the-box-yourself)
+  - [The headline is a *net* rate](#the-headline-is-a-net-rate)
+  - [Both rates, on every screen that shows one](#both-rates-on-every-screen-that-shows-one)
+  - [Picking a number](#picking-a-number)
+  - [Picking the target, from your own offers](#picking-the-target-from-your-own-offers)
+  - [A trip is not a break](#a-trip-is-not-a-break)
+  - [Delivery cards, and where an offer went](#delivery-cards-and-where-an-offer-went)
+  - [How well the three card shapes actually read](#how-well-the-three-card-shapes-actually-read)
+  - [...and the rate is not the payout](#and-the-rate-is-not-the-payout)
+  - [What went past unrecorded](#what-went-past-unrecorded)
+  - [The drive tally](#the-drive-tally)
+  - [When the reading cannot be true](#when-the-reading-cannot-be-true)
+  - [A payout the reader saw and could not read](#a-payout-the-reader-saw-and-could-not-read)
+- [Run](#run)
+  - [Gain holds when the phone is away](#gain-holds-when-the-phone-is-away)
+  - [The middle of the frame is the anchor](#the-middle-of-the-frame-is-the-anchor)
+  - [Re-find, when it needed telling (removed)](#re-find-when-it-needed-telling-removed)
+  - [When the corners get stuck](#when-the-corners-get-stuck)
+- [Keeping the offers](#keeping-the-offers)
+  - [One card, one offer](#one-card-one-offer)
+  - [Which reading to believe](#which-reading-to-believe)
+  - [The keypad had no test](#the-keypad-had-no-test)
+  - [A leg is a leg because the card says so](#a-leg-is-a-leg-because-the-card-says-so)
+  - [The line about waiting that switched the running cost off](#the-line-about-waiting-that-switched-the-running-cost-off)
+  - [Keeping enough to answer the next question](#keeping-enough-to-answer-the-next-question)
+  - [Both ends of the job, lost to a length check](#both-ends-of-the-job-lost-to-a-length-check)
+  - [Two orders at once, and the question this rig can honestly answer](#two-orders-at-once-and-the-question-this-rig-can-honestly-answer)
+  - [What 103 real offers said about mapping any of this](#what-103-real-offers-said-about-mapping-any-of-this)
+  - [Two figures the phone wrote differently from the rig](#two-figures-the-phone-wrote-differently-from-the-rig)
+  - [The rig invented two offers out of screens that were not offers](#the-rig-invented-two-offers-out-of-screens-that-were-not-offers)
+  - [What a read really costs](#what-a-read-really-costs)
+  - [A leg the window had, thrown away; a destination the card refused, invented](#a-leg-the-window-had-thrown-away-a-destination-the-card-refused-invented)
+  - [A check that fired one run in four with nothing wrong](#a-check-that-fired-one-run-in-four-with-nothing-wrong)
+  - [Searching near where the car actually was](#searching-near-where-the-car-actually-was)
+  - [Asking the phone where it is](#asking-the-phone-where-it-is)
+  - [Keeping the phone's position coming, and hearing when it stops](#keeping-the-phones-position-coming-and-hearing-when-it-stops)
+  - [A USB receiver on the Pi](#a-usb-receiver-on-the-pi)
+  - [A rig that was blind for a whole shift, and nothing said so](#a-rig-that-was-blind-for-a-whole-shift-and-nothing-said-so)
+  - [A page nothing linked to, five buttons one press from dead, and a backup with a hole in it](#a-page-nothing-linked-to-five-buttons-one-press-from-dead-and-a-backup-with-a-hole-in-it)
+  - [One limit written in two units, and the screen that hid the clock](#one-limit-written-in-two-units-and-the-screen-that-hid-the-clock)
+  - [Six places the record disagreed with the screen](#six-places-the-record-disagreed-with-the-screen)
+  - [Four checks that could not fail, one of them written that morning](#four-checks-that-could-not-fail-one-of-them-written-that-morning)
+  - [A loss that read as a gain, next to the same figure written correctly](#a-loss-that-read-as-a-gain-next-to-the-same-figure-written-correctly)
+  - [...and the other half of the pairing fix](#and-the-other-half-of-the-pairing-fix)
+  - [A brute force run against the wrong flags](#a-brute-force-run-against-the-wrong-flags)
+  - [Two ends the window kept and then threw away](#two-ends-the-window-kept-and-then-threw-away)
+  - [The cap that deleted what it moved aside](#the-cap-that-deleted-what-it-moved-aside)
+  - [A recovery that had never once fired](#a-recovery-that-had-never-once-fired)
+  - [Two copies of the crop, and a multiplier that was never checked](#two-copies-of-the-crop-and-a-multiplier-that-was-never-checked)
+  - [One bad byte, and the whole journal read as empty](#one-bad-byte-and-the-whole-journal-read-as-empty)
+  - [Every pairing said the panel had advised taking it](#every-pairing-said-the-panel-had-advised-taking-it)
+  - [A token the installer had just proved works, dropped by systemd](#a-token-the-installer-had-just-proved-works-dropped-by-systemd)
+  - [A hole in the one file that cannot be rebuilt](#a-hole-in-the-one-file-that-cannot-be-rebuilt)
+  - [The row that said it was refused and would not say why](#the-row-that-said-it-was-refused-and-would-not-say-why)
+  - [104 offers, 2076 lines, and no check on the export](#104-offers-2076-lines-and-no-check-on-the-export)
+  - [Four faults in a page built to find faults](#four-faults-in-a-page-built-to-find-faults)
+  - [$220.80 an hour, on a card where every figure was right](#22080-an-hour-on-a-card-where-every-figure-was-right)
+  - [The focus the shift was pinned at, and the frame it came from](#the-focus-the-shift-was-pinned-at-and-the-frame-it-came-from)
+  - [A notice that told the driver to dim a phone in their pocket](#a-notice-that-told-the-driver-to-dim-a-phone-in-their-pocket)
+  - [A button that said it had done something it refused to do](#a-button-that-said-it-had-done-something-it-refused-to-do)
+  - [A suite that skipped two checks and said it passed](#a-suite-that-skipped-two-checks-and-said-it-passed)
+  - [The distance that was on the card and thrown away](#the-distance-that-was-on-the-card-and-thrown-away)
+  - [The fifty-dollar offer that was a fifty-cent chip](#the-fifty-dollar-offer-that-was-a-fifty-cent-chip)
+  - [The red run that was nothing to do with the code](#the-red-run-that-was-nothing-to-do-with-the-code)
+  - [Sized for the driving seat, and a column that ate its own frames](#sized-for-the-driving-seat-and-a-column-that-ate-its-own-frames)
+  - [Six more the same review found, and what they had in common](#six-more-the-same-review-found-and-what-they-had-in-common)
+  - [The stacking advice had never once run in the car](#the-stacking-advice-had-never-once-run-in-the-car)
+  - [Letting the driver check the map, because the rig cannot](#letting-the-driver-check-the-map-because-the-rig-cannot)
+  - [What holding a line costs, and the two rules that do not work](#what-holding-a-line-costs-and-the-two-rules-that-do-not-work)
+  - [Where the money is, and the ranking that had to be thrown away](#where-the-money-is-and-the-ranking-that-had-to-be-thrown-away)
+  - [The address the card will not show you until you have taken the job](#the-address-the-card-will-not-show-you-until-you-have-taken-the-job)
+  - [A guard that could not fire, because the damage removed its own evidence](#a-guard-that-could-not-fire-because-the-damage-removed-its-own-evidence)
+  - [The decimal point that belonged to a number it was no longer attached to](#the-decimal-point-that-belonged-to-a-number-it-was-no-longer-attached-to)
+  - [Six invisible characters deciding whether a road is an offer](#six-invisible-characters-deciding-whether-a-road-is-an-offer)
+  - [Does the second order END anywhere near the first?](#does-the-second-order-end-anywhere-near-the-first)
+  - [A control that stopped being a control](#a-control-that-stopped-being-a-control)
+  - [A fix that measured worse than the defect, and was not made](#a-fix-that-measured-worse-than-the-defect-and-was-not-made)
+  - [The offer card still on the phone is not the destination](#the-offer-card-still-on-the-phone-is-not-the-destination)
+  - [A shift driven to test the stacking advice was a test of nothing](#a-shift-driven-to-test-the-stacking-advice-was-a-test-of-nothing)
+  - [The stack line said two things and could show neither](#the-stack-line-said-two-things-and-could-show-neither)
+  - [Two ways the rig could go quiet and never come back](#two-ways-the-rig-could-go-quiet-and-never-come-back)
+  - [The leg that lost its minutes, and took its distance with it](#the-leg-that-lost-its-minutes-and-took-its-distance-with-it)
+  - [Two screens, one card, two answers](#two-screens-one-card-two-answers)
+  - [One card, filed as five offers](#one-card-filed-as-five-offers)
+  - [The distance check that ran before the distance arrived](#the-distance-check-that-ran-before-the-distance-arrived)
+  - [The ACCEPT that was a road](#the-accept-that-was-a-road)
+  - [A street name that read as an eighty-dollar offer](#a-street-name-that-read-as-an-eighty-dollar-offer)
+  - [One payout, read as two numbers, filed as two offers](#one-payout-read-as-two-numbers-filed-as-two-offers)
+  - [The ACCEPT that was made of a missing deduction](#the-accept-that-was-made-of-a-missing-deduction)
+  - [A distance nobody could check](#a-distance-nobody-could-check)
+  - [A guard a shorter trip walks under](#a-guard-a-shorter-trip-walks-under)
+  - [The panel in the car did not hedge](#the-panel-in-the-car-did-not-hedge)
+  - [The second look that could not happen](#the-second-look-that-could-not-happen)
+  - [$816 an hour, on a card that said $1.36](#816-an-hour-on-a-card-that-said-136)
+  - [A rate with no running cost taken off it](#a-rate-with-no-running-cost-taken-off-it)
+  - [Three sentences on the offers page that were not true](#three-sentences-on-the-offers-page-that-were-not-true)
+  - [Three files, and where they live](#three-files-and-where-they-live)
+  - [Getting them off the car](#getting-them-off-the-car)
+  - [On a mobile hotspot](#on-a-mobile-hotspot)
+- [Tuning](#tuning)
+- [One offer, several looks](#one-offer-several-looks)
+- [Correctness](#correctness)
+- [If something is wrong](#if-something-is-wrong)
+  - [Reading the log](#reading-the-log)
+- [Known limits](#known-limits)
+
+## For whoever works on the code
+
+Which file decides what, and which suite holds it. The shared rule is in
+CLAUDE.md: the reader, the parsers and every money-safety rule are one copy
+for the full rig and lite alike, and the two parsers change together, with
+a case.
+
+| What it decides | The file | The suites that hold it |
+|---|---|---|
+| What a card says: pay, minutes, miles, legs | `rpi/offer_parser.py` and `offer-parser.js`, twins over `tests/fixtures/cases.json` | `rpi/test_parser.py`, `tests/parser.test.js`, `tests/corpus.test.js`, `rpi/test_twin_parity.py` |
+| The rate and the verdict against the target (`rate()`) | `rpi/offer_parser.py` | `rpi/test_parser.py`, `rpi/test_money.py`, `rpi/test_scan_pi.py` |
+| Frame in, reading out: the motion gate, where to read, `money_is_clipped` | `rpi/pipeline.py` | `rpi/test_pipeline.py`, `rpi/test_money.py` |
+| The live loop and the rescue rules: `unsure_payout`, re-telling a card | `rpi/scan_pi.py` | `rpi/test_scan_pi.py`, `rpi/test_loop.py` |
+| One reading out of several frames; one card, one offer | `rpi/accumulate.py`, `rpi/journal.py` | `rpi/test_accumulate.py`, `rpi/test_repeats.py`, `rpi/test_journal.py` |
+| Where the card and the phone are in the frame | `rpi/cardfind.py`, `rpi/cropbox.py`, `rpi/track.py`, `rpi/exposure.py` | `rpi/test_cardfind.py`, `rpi/test_cropbox.py`, `tests/crop.test.js`, `rpi/test_track.py`, `rpi/test_exposure.py` |
+| What the card on the panel says (CHECK THE PHONE, raw $/hr and $/mi); display only | `card-words.js` | `rpi/test_dashboard.py`, `rpi/test_lite.py` |
+| The order in the car and where it ends | `assemble.js` | `tests/assemble.test.js`, `rpi/test_stacking.py` |
+| The target the offers argue for | `advice.js` | `tests/advice.test.js` |
+| The Trends tab's figures | `trends.js` | `tests/trends.test.js` |
+| What the app paid, off its earnings screenshots | `earnings.js` | `tests/earnings.test.js`, `rpi/test_earnings.py` |
+| Both maps' deciding, and the NucBox's street index | `map-view.js`, `streets.js` | `tests/mapview.test.js`, `tests/streets.test.js`, `rpi/test_map.py` |
+| Every page served and every `/api` answer; the journal on disk | `server.js` | `rpi/test_server.py`, `rpi/test_watchdog.py` |
+| What lite shuts | `lite/lite.js` (server), `rpi/lite.py` (scanner) | `rpi/test_lite.py` |
+| The offline shell: which pages a phone keeps | `sw.js` (`ASSETS`) | `tests/sw.test.js`, `rpi/test_scanjs.py` |
+| When an open panel loads a new build | `build-watch.js` | `tests/buildstamp.test.js` |
+| The keypad, and the phone's own scanner | `ui.js`, `scan.js` | `rpi/test_keypad.py`, `rpi/test_scanjs.py` |
+| The GPS and the copy to the machine at home | `rpi/gps.py`, `rpi/sync.py` | `rpi/test_gps.py`, `rpi/test_sync.py` |
+| What the shift adds up to (`shift.html`'s figures) | `tools/shift_report.py` | `tools/test_shift_report.py` |
+| The places report: its figures, its tab groups (`GROUPS`), its old anchors | `tools/places_report.js`, `tools/report/render.js`, `tools/report/page.js`, `tools/strategy.js` | `tests/placesreport.test.js`, `tests/strategy.test.js` |
+| The hourly and nightly updates | `tools/autoupdate.sh` | `tools/test_autoupdate.py` |
+
+Which suite checks which page:
+
+| Page | Suites |
+|---|---|
+| `live.html` (and `?route`) | `rpi/test_dashboard.py` (what it shows), `rpi/test_liveview.py` (the picture and its ids), `rpi/test_layout.py` (that it fits each panel), `rpi/test_stacking.py` |
+| `journal.html` | `rpi/test_offerspage.py` (each tab and which sections it holds), `rpi/test_layout.py`, `tests/trends.test.js` |
+| `shift.html` | `tools/test_shift_report.py`, `rpi/test_dashboard.py` |
+| `map.html` | `rpi/test_map.py`, `rpi/test_layout.py` |
+| `snaps.html` | `rpi/test_dashboard.py`, `rpi/test_server.py`, `rpi/test_layout.py` |
+| `index.html` | `rpi/test_keypad.py`, `rpi/test_layout.py` |
+| `scan.html` | `rpi/test_scanjs.py`, `rpi/test_layout.py` |
+| `lite/lite.html`, `lite/waiting.html` | `rpi/test_lite.py` |
+| `/places/` | `tests/placesreport.test.js` |
+| Every page | `rpi/test_lint.py` (a row in the table above); `rpi/test_layout.py` holds the font floors on the pages in its `PAGES` |
+
+`bash tools/test.sh` runs all of them; the full list, with what each one
+counts, is under **Correctness**.
+
 ## Quickstart
 
 ```sh
