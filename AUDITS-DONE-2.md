@@ -1006,6 +1006,8 @@ all of what the panel was told.
 
 ### The panel
 
+**After a server restart both panels learned the new build from one /api/status request, and lost it for good when that one request failed (the full gate, 3 Dec 2026: tests/buildstamp.test.js's lite "new version" check failing twice under load, passing alone).** Measured first: Chromium's EventSource does reconnect across a nine-second outage (readyState 1, 0, then 1 again), so the stream was not the fault. The build (and on lite the scanner block) is read only by the status request each reconnect makes, lite.html's `seed` and live.html's `reseedRecord`, and a server still booting on a busy machine can refuse or outwait it; the failure was swallowed (`catch (function () {})`, an XHR with no onerror), so the panel kept the old code until the next restart. **Changed:** a failed or non-200 status is asked again after 2, 4, 8 and 15 s while the stream is up, a timer only after a failure. Checks, tests/buildstamp.test.js 41 → 43: every /api/status refused for nine seconds after a restart to a new build, and each panel still loads it once; both fail with the panels' change taken out (loads 1, not 2).
+
 **A health window whose only news was "a card reached the journal" was thrown
 away, and the offers page then called that card missing.** `saw` goes up on the
 first read that finds a payout; `kept` goes up on the read that lands the row.
