@@ -839,6 +839,60 @@ try:
     eq('...and the next commit is taken as ever', (outcome()[0], head()), ('updated', tidy))
     latest = tidy
 
+    # --- ALSO_RESTART: the other units on this checkout ---------------------------
+    # The NucBox's streets relay (uberscan-streets.service) is server.js from
+    # the same checkout; an update restarted only Uber Scan and left streets
+    # on the code it booted with. A stand-in systemctl whose answers for that
+    # unit ALSO_MODE sets: ok, fail (its restart refused), inactive, or flap
+    # (active, but its MainPID moves, as a unit dying and restarted does).
+    also_log = os.path.join(work, 'also.log')
+    also_ctl = os.path.join(bin_dir, 'systemctl-also')
+    write(also_ctl, '#!/bin/sh\necho "$*" >> "%s"\n'
+          'case "$1" in\n'
+          '  restart) [ "$2" = uberscan-streets.service ] && [ "$ALSO_MODE" = fail ] && exit 1; exit 0 ;;\n'
+          '  is-active) [ "$ALSO_MODE" = inactive ] && exit 3; exit 0 ;;\n'
+          '  show) if [ "$3" = MainPID ]; then if [ "$ALSO_MODE" = flap ]; then date +%%s%%N; '
+          'else echo 4242; fi; else echo "${SYNC_STATE:-inactive}"; fi ;;\n'
+          'esac\nexit 0\n' % also_log)
+    os.chmod(also_ctl, 0o755)
+
+    def also_run(mode, units='uberscan-streets'):
+        open(also_log, 'w').close()
+        return run(extra={'ROLE': 'nucbox', 'SYSTEMCTL': also_ctl, 'ALSO_RESTART': units,
+                          'ALSO_MODE': mode, 'ALSO_SETTLE': '1'})
+
+    a1 = push('also1', {'server.txt': 'also1\n'})
+    n = len(restarts())
+    got = also_run('ok')
+    eq('[also] streets named: updated, the server restarted and the unit too, its .service added (%r)'
+       % got.stdout[-200:], (outcome()[0], head(), len(restarts()) - n,
+                             'restart uberscan-streets.service' in open(also_log).read()),
+       ('updated', a1, 1, True))
+    a2 = push('also2', {'server.txt': 'also2\n'})
+    got = also_run('fail')
+    eq('[also] its restart refused: rolled back to the commit before, said by name (%r)' % (outcome()[1],),
+       (got.returncode, outcome()[0], head(), (outcome()[1] or '').startswith('could not restart uberscan-streets.service')),
+       (3, 'rolled back', a1, True))
+    eq('[also] ...and asked again after the rollback, so both run the old commit',
+       open(also_log).read().count('restart uberscan-streets.service'), 2)
+    a3 = push('also3', {'server.txt': 'also3\n'})
+    got = also_run('inactive')
+    ok_('[also] the unit never active after its restart: rolled back (%r)' % (outcome(),),
+        outcome()[0] == 'rolled back' and head() == a1
+        and 'uberscan-streets.service not active' in (outcome()[1] or ''))
+    a4 = push('also4', {'server.txt': 'also4\n'})
+    got = also_run('flap')
+    ok_('[also] active but a new process each look (dying and restarted): rolled back (%r)' % (outcome(),),
+        outcome()[0] == 'rolled back' and head() == a1
+        and 'did not stay up' in (outcome()[1] or ''))
+    a5 = push('also5', {'server.txt': 'also5\n'})
+    got = also_run('ok', units='uberscan-streets.service ../evil;reboot other.timer')
+    eq('[also] a name that is not a unit, or not a service, is left out and said; the good one restarted',
+       (outcome()[0], head(), [ln for ln in open(also_log).read().splitlines() if ln.startswith('restart')],
+        'not a unit name' in got.stderr and 'not a service' in got.stderr),
+       ('updated', a5, ['restart uberscan-streets.service'], True))
+    latest = a5
+
     # --- the installer ------------------------------------------------------------
     # A copy of the two scripts inside the clone (as they are in a checkout),
     # its units and settings into the temp dir. Root here, so the account the
@@ -853,7 +907,7 @@ try:
 
     def install(*args, stdin=None):
         env = dict(GITENV, UNIT_DIR=units, ENV_DIR=etc, PATH=bin_dir + ':' + os.environ['PATH'],
-                   SYNC_STATE='inactive')
+                   SYNC_STATE='inactive', SUDOERS_DIR=os.path.join(work, 'sudoers.d'))
         return subprocess.run(['bash', os.path.join(clone, 'tools', 'install-autoupdate.sh')]
                               + list(args), capture_output=True, text=True, env=env,
                               timeout=120, stdin=subprocess.DEVNULL)
@@ -936,6 +990,28 @@ try:
     eq('[install] ...with no --lock and no places.env, the NucBox lock is places_nightly.sh\'s default',
        (got.returncode, value(envtxt, 'ROLE'), value(envtxt, 'LOCK')),
        (0, 'nucbox', '"%s/places-report.lock"' % owner_home))
+    # --also-restart: written with its .service, and kept by a later run that
+    # does not name it, as the restart command is; 'none' clears it.
+    got = install('nucbox', '--also-restart', 'uberscan-streets')
+    envtxt = open(os.path.join(etc, 'autoupdate.env')).read()
+    eq('[install] --also-restart: the unit written as a service, the restart command kept from before',
+       (got.returncode, value(envtxt, 'ALSO_RESTART'), value(envtxt, 'RESTART_CMD'),
+        'kept the restart command' in got.stdout),
+       (0, '"uberscan-streets.service"', '"%s"' % restart_cmd, True))
+    got = install('nucbox')
+    envtxt = open(os.path.join(etc, 'autoupdate.env')).read()
+    eq('[install] ...run again naming neither: both kept, nothing to retype',
+       (got.returncode, value(envtxt, 'ALSO_RESTART'), value(envtxt, 'RESTART_CMD')),
+       (0, '"uberscan-streets.service"', '"%s"' % restart_cmd))
+    ok_('[install] ...run as root (as here), no sudo rule is written',
+        not os.path.exists(os.path.join(work, 'sudoers.d', 'uberscan-update')))
+    got = install('nucbox', '--also-restart', 'none')
+    envtxt = open(os.path.join(etc, 'autoupdate.env')).read()
+    eq('[install] ...and \'none\' clears it, the restart command still kept',
+       (got.returncode, value(envtxt, 'ALSO_RESTART'), value(envtxt, 'RESTART_CMD')),
+       (0, None, '"%s"' % restart_cmd))
+    got = install('nucbox', '--also-restart', 'streets;reboot')
+    ok_('[install] ...a name that is not a unit is refused', got.returncode != 0)
     # The written settings, read back by the script itself: the command runs.
     v20 = push('v20', {'server.txt': 'v20\n'})
     got = run(extra={'AUTOUPDATE_ENV': os.path.join(etc, 'autoupdate.env'), 'ROLE': None,

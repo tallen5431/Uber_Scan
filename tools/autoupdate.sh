@@ -60,6 +60,13 @@
 #                   the rig, unset: systemctl restart uberscan.service, and
 #                   uberscan-kiosk.service too where lite/install.sh made one.
 #                   On the NucBox it is required: the manager's own command
+#   ALSO_RESTART    systemd units restarted after the server and again after a
+#                   rollback, space-separated (e.g. uberscan-streets.service, the
+#                   NucBox's streets relay, which runs from this same checkout
+#                   and kept the old code past every update). Each must be
+#                   active and stay so for ALSO_SETTLE seconds, or the update
+#                   rolls back. As root directly; otherwise `sudo -n`, which
+#                   tools/install-autoupdate.sh allows for exactly these units
 #   QUIET_MIN       minutes with no offer or reading before it counts as no
 #                   shift (default 90). An hour is not enough: a driver online
 #                   can wait longer than that between offers, phone in the
@@ -79,6 +86,7 @@
 #   HEALTH_TIMEOUT  seconds the server has to answer after a restart (default 90)
 #   HEALTH_SETTLE   seconds it then has to stay up, its scanner too (rig 20,
 #                   NucBox 0)
+#   ALSO_SETTLE     seconds each ALSO_RESTART unit must then stay up (default 5)
 #   FETCH_TIMEOUT   seconds for the fetch (default 120)
 #   VERIFY_SIGNED   1: take a new commit only when `git verify-commit` passes on
 #                   it (needs git's signature checking set up for this account);
@@ -97,7 +105,7 @@
 set -u
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-KEYS=" ROLE ENABLED BRANCH REMOTE PORT RESTART_CMD QUIET_MIN UPDATE_HOURS DAILY_CAP BOOT_QUIET_MIN HEALTH_TIMEOUT HEALTH_SETTLE FETCH_TIMEOUT VERIFY_SIGNED LOCK STATUS_FILE REPO SYNC_UNIT SYSTEMCTL "
+KEYS=" ROLE ENABLED BRANCH REMOTE PORT RESTART_CMD ALSO_RESTART QUIET_MIN UPDATE_HOURS DAILY_CAP BOOT_QUIET_MIN HEALTH_TIMEOUT HEALTH_SETTLE ALSO_SETTLE FETCH_TIMEOUT VERIFY_SIGNED LOCK STATUS_FILE REPO SYNC_UNIT SYSTEMCTL "
 
 load_env() {
     local file="${AUTOUPDATE_ENV:-/etc/uberscan/autoupdate.env}" line key val
@@ -146,9 +154,12 @@ settings() {
     fi
     NOW="$(num "${AUTOUPDATE_NOW:-}" "$(date +%s)")"
     RESTART_CMD="${RESTART_CMD:-}"
+    ALSO_RESTART="$(also_units "${ALSO_RESTART:-}")"
+    ALSO_FAILED=""
     QUIET_MIN="$(num "${QUIET_MIN:-}" 90)"
     HEALTH_TIMEOUT="$(num "${HEALTH_TIMEOUT:-}" 90)"
     FETCH_TIMEOUT="$(num "${FETCH_TIMEOUT:-}" 120)"
+    ALSO_SETTLE="$(num "${ALSO_SETTLE:-}" 5)"
     VERIFY_SIGNED="${VERIFY_SIGNED:-0}"
     LOCK="${LOCK:-$REPO/.git/uberscan-update.lock}"
     STATUS_FILE="${STATUS_FILE:-$REPO/rpi/update-status.json}"
@@ -164,6 +175,20 @@ settings() {
 }
 
 say() { printf 'autoupdate: %s\n' "$*"; }
+
+# ALSO_RESTART's units, each checked and given its .service: a name that is not
+# a plain unit name is dropped and said, never handed to systemctl or sudo.
+also_units() {
+    local u out=""
+    for u in $1; do
+        case "$u" in
+            *[!A-Za-z0-9@_.:-]*|-*) echo "autoupdate: ALSO_RESTART: '$u' is not a unit name, left out" >&2; continue ;;
+        esac
+        case "$u" in *.service) ;; *.*) echo "autoupdate: ALSO_RESTART: '$u' is not a service, left out" >&2; continue ;; *) u="$u.service" ;; esac
+        out="${out:+$out }$u"
+    done
+    printf '%s' "$out"
+}
 
 # Every child is started with the lock's descriptor closed (9>&-). A child
 # that outlives this script — a server RESTART_CMD starts in the background, a
@@ -526,7 +551,7 @@ healthy() {
             return 1
         fi
     fi
-    return 0
+    also_up
 }
 
 # Does a process started after SINCE answer its status within HEALTH_TIMEOUT?
@@ -634,16 +659,65 @@ recover_pending() {
 }
 
 restart() {
+    ALSO_FAILED=""
     if [ -n "$RESTART_CMD" ]; then
-        bash -c "$RESTART_CMD" 9>&-
-        return
+        bash -c "$RESTART_CMD" 9>&- || return
+    else
+        "$SYSTEMCTL" restart uberscan.service 9>&- || return
+        # The lite kiosk (lite/install.sh, KIOSK=cage) holds a browser on the
+        # card; restarted with the server so it opens on the new page.
+        if "$SYSTEMCTL" is-enabled --quiet uberscan-kiosk.service 2>/dev/null; then
+            "$SYSTEMCTL" restart uberscan-kiosk.service 9>&- || true
+        fi
     fi
-    "$SYSTEMCTL" restart uberscan.service 9>&- || return
-    # The lite kiosk (lite/install.sh, KIOSK=cage) holds a browser on the
-    # card; restarted with the server so it opens on the new page.
-    if "$SYSTEMCTL" is-enabled --quiet uberscan-kiosk.service 2>/dev/null; then
-        "$SYSTEMCTL" restart uberscan-kiosk.service 9>&- || true
-    fi
+    restart_also
+}
+
+# THE OTHER PROGRAMS ON THIS CHECKOUT (the owner, Dec 2026: "make the nightly
+# update restart streets too so it is all managed automatically"). The
+# NucBox's streets relay is the same server.js on 8081, run by its own unit,
+# and an update restarted only the manager's Uber Scan: streets kept the code
+# it booted with, 13 days of it on the night that was found. Each unit is
+# restarted after the server, and again after a rollback, so both always run
+# the same commit. A unit that will not restart fails the update like the
+# server's own restart does: rolled back, said in the status.
+restart_also() {
+    local u
+    for u in $ALSO_RESTART; do
+        if [ "$(id -u)" = 0 ]; then
+            "$SYSTEMCTL" restart "$u" 9>&- < /dev/null && continue
+        else
+            sudo -n "$SYSTEMCTL" restart "$u" 9>&- < /dev/null && continue
+        fi
+        ALSO_FAILED="${ALSO_FAILED:+$ALSO_FAILED, }$u"
+    done
+    [ -z "$ALSO_FAILED" ]
+}
+
+# Each ALSO_RESTART unit active within HEALTH_TIMEOUT and, ALSO_SETTLE seconds
+# later, still active as the same process: a unit with Restart= that dies on
+# the new code is "active" between its crashes, and only its MainPID moving
+# says so. Prints why not, on failure.
+also_up() {
+    local u deadline pid
+    for u in $ALSO_RESTART; do
+        deadline=$(( $(date +%s) + HEALTH_TIMEOUT ))
+        until "$SYSTEMCTL" is-active --quiet "$u" 2>/dev/null; do
+            if [ "$(date +%s)" -ge "$deadline" ]; then
+                echo "$u not active ${HEALTH_TIMEOUT}s after the restart"
+                return 1
+            fi
+            sleep 2
+        done
+        pid="$("$SYSTEMCTL" show -p MainPID --value "$u" 2>/dev/null)"
+        sleep "$ALSO_SETTLE"
+        if ! "$SYSTEMCTL" is-active --quiet "$u" 2>/dev/null \
+                || [ "$("$SYSTEMCTL" show -p MainPID --value "$u" 2>/dev/null)" != "$pid" ]; then
+            echo "$u did not stay up after the restart"
+            return 1
+        fi
+    done
+    return 0
 }
 
 # A change the merge would bring that an update must not take by itself:
@@ -967,7 +1041,8 @@ except Exception: print("")' "$STATUS_FILE" 2>/dev/null)"
     local since why
     since="$(date +%s)"
     if ! restart > /dev/null 2>&1; then
-        why="the restart command failed"
+        why="${ALSO_FAILED:+could not restart $ALSO_FAILED}"
+        why="${why:-the restart command failed}"
     elif ! why="$(healthy "$since" "$scanner_was")"; then
         :
     else

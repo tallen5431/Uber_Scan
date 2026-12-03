@@ -1390,6 +1390,14 @@ installs run the update once with `--dry-run` to show the fetch works from a
 timer: a key with a passphrase cannot fetch unattended, and it says so. On the
 rig, `--quiet-min N` and `--hours LIST` set the window and the hours.
 
+**Other programs on the same checkout** (the NucBox's streets relay,
+`uberscan-streets.service` on 8081): `--also-restart uberscan-streets` restarts
+that unit after the server and again after a rollback, and the update rolls
+back if it does not come back up and stay up. Run as the owner, the installer
+lets the update `sudo systemctl restart` exactly those units and nothing else
+(`/etc/sudoers.d/uberscan-update`). Re-running the installer keeps the restart
+command and units already in the settings; `--also-restart none` clears them.
+
 **The last outcome:** `bash tools/autoupdate.sh --status`, the file
 `rpi/update-status.json` (gitignored), `journalctl -u uberscan-update`, or the
 `update` field of `/api/status` (`{outcome, words, ageMs, from, to}`) —

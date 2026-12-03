@@ -19,6 +19,14 @@
 #   --lock PATH        the lock (NucBox default: places_nightly.sh's own)
 #   --root             NucBox only: run as root, for a RESTART_CMD that needs it
 #                      (git still runs as the checkout's owner)
+#   --also-restart UNIT  a systemd service restarted with the server and after
+#                      a rollback, e.g. uberscan-streets (repeat for more;
+#                      'none' clears). Run as the owner, the update may then
+#                      `sudo systemctl restart` exactly these units and nothing
+#                      else (/etc/sudoers.d/uberscan-update)
+#
+# Run again with no --restart-cmd or --also-restart, the ones already in the
+# settings are kept: re-running to change one thing never loses the rest.
 #
 # Writes /etc/uberscan/autoupdate.env (the settings, rewritten whole on every
 # run; edit and the next night reads it), and uberscan-update.service and
@@ -35,6 +43,8 @@ usage() { sed -n '2,/^# Paths and the account/p' "$0" | sed '$d; s/^# \{0,1\}//'
 UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
 ENV_DIR="${ENV_DIR:-/etc/uberscan}"
 ENV_FILE="$ENV_DIR/autoupdate.env"
+SUDOERS_DIR="${SUDOERS_DIR:-/etc/sudoers.d}"
+SUDOERS_FILE="$SUDOERS_DIR/uberscan-update"
 
 ROLE="${1:-}"
 case "$ROLE" in
@@ -68,6 +78,8 @@ VERIFY_SIGNED=0
 LOCK=""
 RESTART_CMD=""
 AS_ROOT=0
+ALSO=""
+ALSO_GIVEN=0
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --branch) BRANCH="${2:?--branch needs a name}"; shift 2 ;;
@@ -78,6 +90,13 @@ while [ "$#" -gt 0 ]; do
         --lock) LOCK="${2:?--lock needs a path}"; shift 2 ;;
         --restart-cmd) RESTART_CMD="${2:?--restart-cmd needs a command}"; shift 2 ;;
         --root) AS_ROOT=1; shift ;;
+        --also-restart)
+            u="${2:?--also-restart needs a unit, e.g. uberscan-streets}"; shift 2
+            ALSO_GIVEN=1
+            if [ "$u" = none ]; then ALSO=""; continue; fi
+            case "$u" in *[!A-Za-z0-9@_.:-]*|-*) echo "--also-restart: '$u' is not a unit name" >&2; exit 1 ;; esac
+            case "$u" in *.service) ;; *.*) echo "--also-restart: '$u' is not a service" >&2; exit 1 ;; *) u="$u.service" ;; esac
+            ALSO="${ALSO:+$ALSO }$u" ;;
         *) echo "unknown option: $1" >&2; usage >&2; exit 1 ;;
     esac
 done
@@ -85,6 +104,24 @@ case "$PORT" in *[!0-9]*) echo "--port is a number" >&2; exit 1 ;; esac
 case "$QUIET_MIN" in ''|*[!0-9]*) echo "--quiet-min is minutes" >&2; exit 1 ;; esac
 case "$UPDATE_HOURS" in *[!0-9,\ -]*) echo "--hours: hours and ranges, e.g. 22-10,14-16" >&2; exit 1 ;; esac
 case "$BRANCH" in ''|-*|*[!A-Za-z0-9._/-]*) echo "--branch: a branch name, not '$BRANCH'" >&2; exit 1 ;; esac
+
+# What the settings already say, for whatever this run was not told: a value
+# from the file, one level of quotes off (tools/autoupdate.sh's reader).
+kept() {
+    local line
+    line="$(grep "^$1=" "$ENV_FILE" 2>/dev/null | tail -n 1)" || return 0
+    line="${line#*=}"
+    case "$line" in \"*\") line="${line#\"}"; line="${line%\"}" ;; \'*\') line="${line#\'}"; line="${line%\'}" ;; esac
+    printf '%s' "$line"
+}
+if [ -z "$RESTART_CMD" ] && [ -n "$(kept RESTART_CMD)" ] && [ "$(kept ROLE)" = "$ROLE" ]; then
+    RESTART_CMD="$(kept RESTART_CMD)"
+    echo "kept the restart command already in $ENV_FILE"
+fi
+if [ "$ALSO_GIVEN" = 0 ] && [ -n "$(kept ALSO_RESTART)" ]; then
+    ALSO="$(kept ALSO_RESTART)"
+    echo "kept the units restarted with it: $ALSO"
+fi
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OWNER="$(stat -c '%U' "$REPO")"
@@ -192,6 +229,7 @@ mkdir -p "$ENV_DIR"
     echo "VERIFY_SIGNED=$VERIFY_SIGNED"
     [ -n "$LOCK" ] && echo "LOCK=\"$LOCK\""
     [ -n "$RESTART_CMD" ] && echo "RESTART_CMD=\"$RESTART_CMD\""
+    [ -n "$ALSO" ] && echo "ALSO_RESTART=\"$ALSO\""
 } > "$ENV_FILE.tmp"
 # Readable by the account the update runs as and nobody else: a restart
 # command that asks the manager's API carries (or names) its token, and the
@@ -272,6 +310,37 @@ WantedBy=timers.target
 UNIT
 fi
 
+# THE OTHER UNITS, AND ONLY THEM. Run as the owner, the update cannot restart
+# a system service; rather than run all of it as root, the owner may run
+# `systemctl restart` on exactly these units with no password, and nothing
+# else. Checked by visudo before it is put in place (a broken sudoers file
+# locks sudo out for every account), and removed when no unit is named.
+if [ -n "$ALSO" ] && [ "$RUN_AS" != root ]; then
+    rules=""
+    for ctl in /usr/bin/systemctl /bin/systemctl; do
+        [ -x "$ctl" ] || continue
+        for u in $ALSO; do rules="$rules$RUN_AS ALL=(root) NOPASSWD: $ctl restart $u"$'\n'; done
+    done
+    mkdir -p "$SUDOERS_DIR"
+    printf '# Written by tools/install-autoupdate.sh: the update may restart these, nothing else.\n%s' \
+        "$rules" > "$SUDOERS_FILE.tmp"
+    chmod 440 "$SUDOERS_FILE.tmp"
+    if command -v visudo >/dev/null 2>&1 && ! visudo -cqf "$SUDOERS_FILE.tmp" >/dev/null 2>&1; then
+        rm -f "$SUDOERS_FILE.tmp"
+        echo "the sudo rule for $ALSO did not check out (visudo); nothing written for it." >&2
+        echo "the update will fail to restart them: run with --root instead." >&2
+    else
+        mv "$SUDOERS_FILE.tmp" "$SUDOERS_FILE"
+    fi
+else
+    rm -f "$SUDOERS_FILE"
+fi
+for u in $ALSO; do
+    if ! systemctl cat "$u" >/dev/null 2>&1; then
+        echo "note: no unit $u here yet; the update will fail (and roll back) until there is one."
+    fi
+done
+
 if command -v systemd-analyze >/dev/null 2>&1 && [ "$UNIT_DIR" = /etc/systemd/system ]; then
     systemd-analyze verify "$UNIT_DIR/uberscan-update.service" "$UNIT_DIR/uberscan-update.timer" || true
 fi
@@ -280,6 +349,7 @@ systemctl enable --now uberscan-update.timer
 
 echo
 echo "installed: $ROLE, following $BRANCH, the server on port $PORT, running as $RUN_AS"
+[ -n "$ALSO" ] && echo "restarted with it: $ALSO"
 echo "settings:  $ENV_FILE"
 echo
 echo "trying it once (--dry-run: every check and the fetch, nothing changed)..."
