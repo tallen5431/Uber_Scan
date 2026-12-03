@@ -6126,6 +6126,25 @@ ok_('[pay doubt] ...and the payout on record read again now says CHECK THE PAY t
 _pd.card_left()
 no_('[pay doubt] after a read with no card, the other payout is another offer, not a doubt',
     SP.pay_disagrees(_pd, _pd_read('12.49')))
+# Two answers pay_disagrees changed when it began asking on_record instead of
+# restating the rule (step 1 of the Dec 2026 review), each pinned here so the
+# change is a decision on record and not drift. After the gap the $12.49 is an
+# offer of its own; the $12.99 read again straight after, with no gap since,
+# is the first card back (on_record: 'new', _recent_match), so no doubt over
+# it — before, the same journey at another payout was enough to say CHECK THE
+# PAY over a card coming back.
+_pd.consider(_pd_read('12.49'), {}, now=_pd_at - 1)
+eq('[pay doubt] the premise: after the gap $12.49 is filed under an id of its own',
+   len(set(r['id'] for r in _pd.journal.rows())), 2)
+no_('[pay doubt] the first card read again whole, straight after the second, is that card '
+    'back, not a doubt about the second', SP.pay_disagrees(_pd, _pd_read('12.99')))
+# ...and a payout that cannot be true for the journey ($1249 over 20 minutes,
+# the point lost) is evidence of nothing to on_record, so 'same': no CHECK THE
+# PAY from this, the rate's own doubt (OP.doubt) being what the panel shows.
+ok_('[pay doubt] the premise: $1249 over 20 minutes cannot be true',
+    _OP.doubt(1249.0, 20.0, 1.5) is not None)
+no_('[pay doubt] an impossible payout of the card on record is not a second payout to '
+    'check', SP.pay_disagrees(_pd, _pd_read('1249')))
 shutil.rmtree(_pd_dir, ignore_errors=True)
 
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad

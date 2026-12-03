@@ -4717,6 +4717,120 @@ ok_('[re-read] ...and the labelled read that settles it is spoken, the same payo
     'minutes as the doubt (said %r)' % _voice,
     len(_voice) >= 3 and _voice[-2] == 'check the pay.' and not _voice[-1].startswith('check'))
 
+# --- one journey at two payouts: one offer only while the card never left ----
+#
+# The journal files an unlabelled second payout on the card's own journey
+# under the card's id when nothing was read between (OfferLog sees_gaps), and
+# only the loop can say whether something was: card_left from screen_record (a
+# read with no payout) and from keep (a read of another card that never
+# locked). Every journal and repeats check calls card_left by hand, so these
+# are the ones that go through main(): built without sees_gaps the misread
+# below is a second offer; without either card_left call, a genuine re-offer
+# after a gap is merged into the first card's id, which is the worse mistake
+# (the Dec 2026 review). Invented card, read one frame at a time
+# (--no-parallel) so one read of anything else is a read that never locks.
+_GAP = '${pay}\n© 20 min (1.5 mi) total\nMaple Grill (12 Fable Ct)\nOak Ln, Harrowen'
+# Another card, the same 20 minutes and 1.5 miles, another store and street.
+# One whose minutes differ is not this check: the accumulator calls the read
+# after it a new card (`newCard`) and the journal files that apart without
+# being told. A card the same length is the one only keep's card_left parts
+# from the first (measured: with that call removed, this run wrote one id).
+_GAP_OTHER = ('$9.40\n© 20 min (1.5 mi) total\nBirch Tavern (88 Quill Ave)\n'
+              'Tallett Pkwy, Tellmoor')
+
+
+def _gap_run(between, misread='12.49'):
+    """The card at $12.99 for three reads, then `between` (one read, or none),
+    then two reads at `misread` (a pair that agrees, so it locks), then $12.99
+    again for two. Keyed on the card reads only, so a ⌖ read in between shifts
+    nothing."""
+    seq = (['12.99'] * 3 + ([between] if between is not None else [])
+           + [misread] * 2 + ['12.99'] * 2)
+    k0 = [0]
+
+    def texts(n, k):
+        k0[0] += 1
+        one = seq[min(k0[0], len(seq)) - 1]
+        return _GAP.format(pay=one) if re.match(r'^\d+\.\d\d$', one) else one
+
+    return run(texts, extra_argv=['--no-parallel'], seconds=14.0,
+               until=lambda rows, ann, calls: k0[0] > len(seq))
+
+
+def _gap_ids(r):
+    """Each offer row's (pay, the order its id first appeared in)."""
+    order = []
+    out = []
+    for x in r['rows']:
+        if x.get('kind'):
+            continue
+        if x['id'] not in order:
+            order.append(x['id'])
+        out.append((x.get('pay'), order.index(x['id'])))
+    return out
+
+
+def _gap_doubts(r):
+    return [(v[0][1] or {}).get('pay') for v in r['verdicts']
+            if len(v[0]) > 1 and isinstance(v[0][0], dict) and isinstance(v[0][1], dict)
+            and v[0][0].get('state') == 'doubt' and v[0][0].get('doubt') == 'pay']
+
+
+for _mis in ('12.49', '12.89'):
+    _g = _gap_run(None, misread=_mis)
+    _gi = _gap_ids(_g)
+    eq('[gaps] $12.99, a locked pair at $%s with nothing read between, then $12.99: one id (%r)'
+       % (_mis, _gi), sorted(set(i for _, i in _gi)), [0])
+    ok_('[gaps] ...the panel says CHECK THE PAY over the misread (%r)' % _gap_doubts(_g),
+        float(_mis) in _gap_doubts(_g))
+    ok_('[gaps] ...and over the $12.99 read again, the one id holding both payouts (%r)'
+        % _gap_doubts(_g), 12.99 in _gap_doubts(_g))
+
+# A read with no card in it between (glare that took the payout, a navigation
+# screen): screen_record's card_left. The second payout is a second offer, and
+# the card at $12.99 coming back is given its own id back.
+for _what, _between in (('a read with nothing on it', ''), ('a navigation screen', NAV_TEXT)):
+    _g = _gap_run(_between)
+    _gi = _gap_ids(_g)
+    eq('[gaps] with %s between: two ids, $12.49 its own and $12.99 back under the first (%r)'
+       % (_what, _gi), sorted(set(_gi)), [(12.49, 1), (12.99, 0)])
+    eq('[gaps] ...and no CHECK THE PAY: two offers, neither in doubt (%r)' % _gap_doubts(_g),
+       _gap_doubts(_g), [])
+
+# One unlocked read of another card between: keep's card_left (on_record says
+# 'new' of it, and it never reaches consider()).
+_g = _gap_run(_GAP_OTHER)
+_gi = _gap_ids(_g)
+eq('[gaps] with one unlocked read of another card between: two ids, the other card never '
+   'written (%r)' % _gi, sorted(set(_gi)), [(12.49, 1), (12.99, 0)])
+
+# A ⌖ read of the whole screen in the middle of the card is a read like any
+# other to the gap rule: one that finds no payout (the map, the planner) says
+# the card left — the safe way to be wrong, a card under two ids — and one
+# that reads the card's own payout round it says nothing of the kind, so the
+# misread after it is a stray of the card, outvoted and written nowhere.
+for _what, _whole, _want in (('with no payout', NAV_ADDR, [(12.49, 1), (12.99, 0)]),
+                             ('over the card', _GAP.format(pay='12.99') + '\n' + NAV_ADDR,
+                              [(12.99, 0)])):
+    _hw = tempfile.mkdtemp()
+    _k0 = [0]
+    _seq = ['12.99'] * 3 + ['12.49'] * 2 + ['12.99'] * 2
+
+    def _texts(n, k, hw=_hw, k0=_k0, seq=_seq):
+        k0[0] += 1
+        if k0[0] == 3:
+            open(os.path.join(hw, 'uberscan-dropoff'), 'w').close()
+        return _GAP.format(pay=seq[min(k0[0], len(seq)) - 1])
+
+    _g = run(_texts, extra_argv=['--no-parallel'], seconds=14.0, handoff=_hw,
+             dropoff_window=1.0, whole_text=_whole,
+             until=(lambda k0, n: lambda rows, ann, calls: k0[0] >= n)(_k0, len(_seq) + 1))
+    _gi = _gap_ids(_g)
+    ok_('[gaps] the premise: a whole-screen read was made mid-card (%r)' % _g['wholes'][:8],
+        any(_g['wholes']))
+    eq('[gaps] a whole-screen read %s between the card and the misread: %r'
+       % (_what, _gi), sorted(set(_gi)), _want)
+
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d loop checks passed' % ok)
 sys.exit(1 if bad else 0)
