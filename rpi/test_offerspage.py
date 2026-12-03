@@ -4766,6 +4766,21 @@ const { chromium } = require('playwright');
         open: d.open, text: (d.querySelector('pre') || {}).textContent || '' })),
       sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
     }));
+    // The offer rows of the matched trips: the folded row's paid tag, and
+    // opened, card against what happened (vsActual).
+    out.vs = await page.evaluate(async () => {
+      const one = async (id) => {
+        const row = document.querySelector('details.offer[data-id="' + id + '"]');
+        if (!row) return null;
+        const tag = (row.querySelector('summary .tag.paid') || {}).textContent || null;
+        row.open = true;
+        for (let i = 0; i < 20 && !row.querySelector('dl.vs'); i++) await new Promise((r) => setTimeout(r, 100));
+        return { tag, lines: Array.from(row.querySelectorAll('dl.vs dd')).map((n) => n.textContent),
+                 heads: Array.from(row.querySelectorAll('dl.vs dt')).map((n) => n.textContent) };
+      };
+      return { pizza: await one('e-pizza'), burg1: await one('e-burg1'), burg2: await one('e-burg2'),
+               sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+    });
     // Delete the picture: two presses.
     await page.click('#earningsForget').catch(() => {});
     out.armed = await page.evaluate(() => document.getElementById('earningsForget').textContent);
@@ -4915,6 +4930,23 @@ try:
         'no sideways scroll (%r)' % _blk[:300],
         'Card: $6.50 · 30 min · 8.0 mi' in _blk and 'slower than the card said (+9.6 min; the rig timed 47.0 min)' in _blk
         and 'Card: $7.00' in _blk and '+$18.05 more than the card' in _blk and not _dv.get('sideways'))
+    _vs = _eh.get('vs') or {}
+    _vp, _vb = _vs.get('pizza') or {}, _vs.get('burg1') or {}
+    eq('[earnings vs] the offer row of a matched trip whose tip is processing: tagged so, not coloured as paid less',
+       _vp.get('tag'), 'tip pending')
+    eq('[earnings vs] ...opened, card against what happened first: pay, time (Uber\'s and the rig\'s), distance '
+       '(Uber\'s and the GPS\'s), each with its word',
+       (_vp.get('heads'), _vp.get('lines')),
+       (['Pay', 'Time', 'Distance'],
+        ['card $6.50 → $2.00 by Uber — tip pending',
+         'card 30.0 min → 39.6 min by Uber · 47.0 min by the rig — slower +9.6 min',
+         'card 8.0 mi → 12.3 mi by Uber · 12.1 mi on the GPS — longer +4.3 mi']))
+    ok_('[earnings vs] the order you picked: paid $25.05, green, more than its card, with $/hr (%r)' % (_vb,),
+        _vb.get('tag') == 'paid $25.05' and (_vb.get('heads') or [])[:1] == ['Pay']
+        and 'card $7.00 → $25.05 by Uber — more +$18.05' in (_vb.get('lines') or [''])[0]
+        and 'Per hour' in (_vb.get('heads') or []))
+    eq('[earnings vs] ...the order NOT picked carries no tag and no block', (_vs.get('burg2') or {}).get('tag'), None)
+    ok_('[earnings vs] ...no sideways scroll at 360px', not _vs.get('sideways'))
     ok_('[earnings] ...the day opened says its screenshot was read whole, and the total paid as read to compare with '
         'the app\'s (%r)' % _dv.get('whole'),
         'Screenshot 1: 3 entries seen, 3 read.' in (_dv.get('whole') or '')

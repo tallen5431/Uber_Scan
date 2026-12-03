@@ -363,6 +363,15 @@ eq('[addon] ...paid as carded, not $9.07 over the first card',
    E.compareOf(Object.assign({}, aoEntries[0], { match: aoM })).pay.word, 'as carded');
 ok_('[addon] ...the add-on\'s street counts as the trip\'s door (' + JSON.stringify(E.score(aoEntries[0], aoO[0], 0).parts) + ')',
     E.score(aoEntries[0], aoO[0], 0).parts.dropoff > 0);
+var aoCA = E.cardActual(Object.assign({}, aoEntries[0], { match: aoM }),
+                        Object.assign({}, aoRoot, { money: { delivery: true, minutes: 36 }, drive: { miles: 7.4 } }));
+eq('[vs] card against what happened for that trip: pay as carded at the sum, the add-on named; Uber\'s minutes and '
+   + 'the rig\'s; Uber\'s miles and the GPS\'s; $/hr both ways',
+   [aoCA.rows.map(function (x) { return [x.what, x.card, x.actual, x.word]; }), aoCA.addons.map(function (a) { return a.offer; }),
+    aoCA.rows[1].rig, aoCA.rows[2].gps],
+   [[['pay', 23.07, 23.07, 'as carded'], ['time', 45, 50.88, 'slower'], ['distance', 7, 7.93, 'longer'],
+     ['perHour', 30.76, 27.21, null]], ['ao2'], 36, 7.4]);
+eq('[vs] ...no match, no comparison', E.cardActual(aoEntries[0], null), null);
 var aoLone = E.ordersFrom([aoRoot, Object.assign({}, aoAdd, { links: { addon: true, addonTo: 'not-on-file@1' } })], []);
 eq('[addon] an add-on whose trip is not on file links nothing: both stay candidates as before',
    [aoLone.map(function (c) { return c.offer; }), aoLone[0].cardPay, aoLone[0].addons], [['ao1', 'ao2'], 14, undefined]);
