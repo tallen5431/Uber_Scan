@@ -1765,7 +1765,7 @@ def pay_disagrees(offer_log, parsed):
     the panel went with whichever the last read held. Now the panel says
     CHECK THE PAY over such a read, every figure kept, and the driver, holding
     the card, can see the headline. The journal is not asked to choose either:
-    a payout no label vouches for corrects nothing (OfferLog._corrects), and a
+    a payout no label vouches for corrects nothing (OfferLog.on_record), and a
     journey re-offered a cent different is two offers, as it was. A read whose
     payout IS labelled is shown as read: it is the one that corrects the
     record.
@@ -1775,9 +1775,19 @@ def pay_disagrees(offer_log, parsed):
     pay = parsed.get('pay')
     if not isinstance(pay, (int, float)) or isinstance(pay, bool) or pay <= 0:
         return False
-    if offer_log.pay is None or pay == offer_log.pay:
-        return False
-    return offer_log.same_card(parsed)
+    # The journal's own word for it (OfferLog.on_record), not a copy of it.
+    said = offer_log.on_record(parsed)
+    if said == 'disputed':
+        return True
+    # ...and the payout on record read again, when the one id it is filed
+    # under also holds a second payout no label vouches for (a disputed read
+    # the journal kept under it, OfferLog.pay_in_doubt): two payouts were
+    # read for this offer, so this read is no more the headline than the
+    # other was. Before the journal kept such reads under one id they were a
+    # second offer, and this asked only of the read that differed.
+    return (said == 'same' and pay == offer_log.pay
+            and offer_log.landed_id is not None
+            and offer_log.landed_id == offer_log.id and offer_log.pay_in_doubt())
 
 
 def card_box_episode(scanner, out, parsed, was):
@@ -6425,7 +6435,11 @@ def main():
     if not args.no_journal:
         offer_log = JR.OfferLog(
             JR.Journal(args.journal),
-            keep_places=cfg.get('settings', {}).get('keepPlaces', True) is not False)
+            keep_places=cfg.get('settings', {}).get('keepPlaces', True) is not False,
+            # This loop says when the card left the screen (card_left, from
+            # screen_record and keep), so one journey read at two payouts with
+            # no gap between is one offer, not two. See OfferLog.__init__.
+            sees_gaps=True)
         # Counted, not built. This line says how many offers are on record and
         # it used to ask for every one of them as a Python object to find out —
         # 68MB on a full live file — about twelve weeks at journal.WEEK_BYTES'
@@ -6948,6 +6962,16 @@ def main():
         # on this Pi, so passing it would put this row on a different clock from
         # the offer row it names and make `afterMs` short by a whole read.
         if offer_log is not None and not out.get('clipped'):
+            # A read with no card in it (no payout, or a screen the parser
+            # says is no offer): the card on record left the screen, so the
+            # journal does not file another payout on its journey under it
+            # (OfferLog.card_left). A glare read over the card that lost its
+            # payout counts too, and that is the safe way to be wrong: it
+            # costs a card under two ids, as before; a gap missed could file
+            # two offers as one. A `clipped` read is skipped, as here: a
+            # payout WAS found there, flush with the top of the crop.
+            if shot.get('pay') is None or shot.get('notAnOffer'):
+                offer_log.card_left()
             if shot.get('pay') is None:
                 # ...unless the reader can already say what the screen is. The
                 # app's zone prompt has no payout once its per-order bonus is
@@ -7596,22 +7620,31 @@ def main():
             # journal's identity, not the accumulator's: the same payout as
             # the card that landed, or a payout that cannot be true, is that
             # card again.
-            impossible = OP.doubt(parsed.get('pay'), parsed.get('minutes'),
-                                  parsed.get('miles')) is not None
+            #
             # ...and the card on record read again with a labelled payout of
-            # its own (OfferLog.same_card): a read that corrects it, or one it
-            # counts towards correcting it, is not a card the rig saw and
-            # failed to keep. An unlabelled one is not asked: the journal
-            # files it as an offer of its own, as it always did.
+            # its own: a read that corrects it, or one it counts towards
+            # correcting it, is not a card the rig saw and failed to keep.
+            # Asked of the journal (OfferLog.on_record and keeps), which files
+            # it, rather than restated here: this was the third copy of that
+            # rule, and the copies had drifted (the Dec 2026 review).
             same_card = (offer_log is not None and offer_log.id is not None
                          and offer_log.landed_id == offer_log.id
-                         and (impossible or parsed.get('pay') == offer_log.pay
-                              or (parsed.get('payLabelled')
-                                  and offer_log.same_card(parsed))))
+                         and offer_log.keeps(offer_log.on_record(parsed)))
             if same_card:
                 seen_kept = True
             else:
                 health.saw += 1
+
+        # A read of ANOTHER card that never reached consider() — not locked,
+        # or not ready — is the other half of "the card left": the card on
+        # record read again after it is not read on without a break
+        # (OfferLog.card_left). Another card is whatever the journal would
+        # not file under the card on record ('new'); a misread of the card
+        # itself is 'disputed' and is no gap.
+        if offer_log is not None and parsed.get('pay') is not None \
+                and not (rate['ready'] and out['locked']) \
+                and offer_log.on_record(parsed) == 'new':
+            offer_log.card_left()
 
         if offer_log is not None and rate['ready'] and out['locked']:
             # Asked at the moment the row is written rather than kept on the
@@ -7703,7 +7736,7 @@ def main():
                 # the line under the store's name after the row landed is a
                 # pin the map can now place, and untold it never gets there.
                 # ...and the payout, since a later reading of the same card
-                # can now correct it under the same id (OfferLog._corrects):
+                # can now correct it under the same id (OfferLog.on_record):
                 # $1.09 to $9.09 is a PASS either side of the target only
                 # sometimes, and the button names the pay it will mark.
                 reading = (offer_log.id, parsed.get('pay'), parsed.get('minutes'),

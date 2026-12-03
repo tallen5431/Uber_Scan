@@ -6099,6 +6099,54 @@ try:
 finally:
     shutil.rmtree(_dd, ignore_errors=True)
 
+# --- CHECK THE PAY over every read of a card the journal holds two payouts for --
+# With the scan loop telling the journal when the card left (sees_gaps), an
+# unlabelled second payout on the same journey with no gap between is filed
+# under the card on record, not as an offer of its own. The panel's doubt has
+# to follow it: over the read that differs (on_record 'disputed') as before,
+# and over a read of the payout on record too, once the one id holds both
+# (OfferLog.pay_in_doubt). Invented card, reads 4 s apart.
+import journal as _JRD                                        # noqa: E402
+_pd_dir = tempfile.mkdtemp()
+_pd = _JRD.OfferLog(_JRD.Journal(os.path.join(_pd_dir, 'pd.jsonl')), sees_gaps=True)
+_PD = '${pay}\n\u00a9 20 min (1.5 mi) total\nMaple Grill (12 Fable Ct)\nOak Ln, Harrowen'
+_pd_read = lambda pay: dict(_OP.parse(_PD.format(pay=pay)), episode=1)
+# Stamped just before now: pay_disagrees asks at the clock's own time.
+_pd_at = time.time()
+_pd.consider(_pd_read('12.99'), {}, now=_pd_at - 4)
+ok_('[pay doubt] the misread payout of the card on record says CHECK THE PAY',
+    SP.pay_disagrees(_pd, _pd_read('12.49')))
+no_('[pay doubt] ...the payout on record, nothing else read yet, does not',
+    SP.pay_disagrees(_pd, _pd_read('12.99')))
+_pd.consider(_pd_read('12.49'), {}, now=_pd_at - 2)
+eq('[pay doubt] ...the misread is filed under the card, no row of its own',
+   len(set(r['id'] for r in _pd.journal.rows())), 1)
+ok_('[pay doubt] ...and the payout on record read again now says CHECK THE PAY too: two '
+    'payouts were read for this one offer', SP.pay_disagrees(_pd, _pd_read('12.99')))
+_pd.card_left()
+no_('[pay doubt] after a read with no card, the other payout is another offer, not a doubt',
+    SP.pay_disagrees(_pd, _pd_read('12.49')))
+# Two answers pay_disagrees changed when it began asking on_record instead of
+# restating the rule (step 1 of the Dec 2026 review), each pinned here so the
+# change is a decision on record and not drift. After the gap the $12.49 is an
+# offer of its own; the $12.99 read again straight after, with no gap since,
+# is the first card back (on_record: 'new', _recent_match), so no doubt over
+# it — before, the same journey at another payout was enough to say CHECK THE
+# PAY over a card coming back.
+_pd.consider(_pd_read('12.49'), {}, now=_pd_at - 1)
+eq('[pay doubt] the premise: after the gap $12.49 is filed under an id of its own',
+   len(set(r['id'] for r in _pd.journal.rows())), 2)
+no_('[pay doubt] the first card read again whole, straight after the second, is that card '
+    'back, not a doubt about the second', SP.pay_disagrees(_pd, _pd_read('12.99')))
+# ...and a payout that cannot be true for the journey ($1249 over 20 minutes,
+# the point lost) is evidence of nothing to on_record, so 'same': no CHECK THE
+# PAY from this, the rate's own doubt (OP.doubt) being what the panel shows.
+ok_('[pay doubt] the premise: $1249 over 20 minutes cannot be true',
+    _OP.doubt(1249.0, 20.0, 1.5) is not None)
+no_('[pay doubt] an impossible payout of the card on record is not a second payout to '
+    'check', SP.pay_disagrees(_pd, _pd_read('1249')))
+shutil.rmtree(_pd_dir, ignore_errors=True)
+
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d main-loop checks passed' % ok)
 sys.exit(1 if bad else 0)
