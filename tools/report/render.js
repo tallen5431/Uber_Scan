@@ -83,7 +83,7 @@ function summary(r) {
     });
   }
   if (r.strategy) {
-    out.push('Strategy (descriptive; the Strategy tab):');
+    out.push('Holding out (descriptive; the Holding out tab):');
     r.strategy.lines.forEach(function (l) { out.push('  ' + l); });
   }
   out.push(testLine('Places', all.place));
@@ -365,10 +365,19 @@ function html(r) {
       + 'newest ' + r.source.count + '. Narrow the window with --since, or update the server.</p>\n' : '');
   return '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
     + '<meta name="viewport" content="width=device-width, initial-scale=1">\n'
-    + '<title>Strategy &amp; Places Report</title>\n'
+    // One name for the page wherever it is named (the navigation round, Dec
+    // 2026): "Strategy" was this page's heading and a tab on the offers page
+    // one press away, so neither said which was meant.
+    + '<title>Uber Scan — Places report</title>\n'
     + '<link rel="stylesheet" href="' + LEAFLET_CSS + '"' + pinnedAt(LEAFLET_CSS) + '>\n'
     + '<style>\n' + PAGE_CSS + '\n</style>\n</head>\n<body>\n<main>\n'
-    + '<header class="head"><h1>Strategy &amp; places report</h1>\n'
+    + '<header class="head">'
+    // The way back to the offers page (the navigation round: the report was
+    // the worst dead end, Back the only way out). Only in the build a server
+    // serves (--back, which places_nightly.sh passes): a copy opened off the
+    // disk has no offers page beside it, and a link there would go nowhere.
+    + (r.source && r.source.back ? '<p class="back"><a id="toOffers" href="' + esc(r.source.back) + '">◂ Offers</a></p>' : '')
+    + '<h1>Places report (NucBox)</h1>\n'
     + '<p class="sub">' + esc(span) + ' · ' + r.coverage.offers + ' offers the rig stands behind, '
     + r.outings + ' shift days · made ' + esc(new Date(r.made).toISOString().slice(0, 16).replace('T', ' '))
     + ' UTC on the NucBox · offline report, nothing on the rig reads it'
@@ -492,27 +501,27 @@ function OVERVIEW_SECTION(r, span) {
             + ' (within ' + pct0 + '% of the best)') + (cv.target && cv.target.side ? '; your $' + cv.target.T + ' is '
             + (cv.target.side === 'inside' ? 'inside it' : cv.target.side + ' it') : '')
       : 'not enough record for a curve yet',
-    best ? 'n=' + best.n + ' offers at $' + best.T + '+ seen free · Strategy' : 'Strategy'));
+    best ? 'n=' + best.n + ' offers at $' + best.T + '+ seen free · Holding out' : 'Holding out'));
   tiles.push(tile('#s-curve', '$/hr on shift at that line',
     best ? '$' + best.value.toFixed(2) + (cv.bestNet && cv.cost.perMile !== null
       ? ' <small>gross</small><br>$' + cv.bestNet.value.toFixed(2) + ' <small>net</small>' : '') : '—',
     'every hour on shift, waiting included' + (cv.bestCi ? '; 95% $' + cv.bestCi[0].toFixed(2) + '–$' + cv.bestCi[1].toFixed(2) : '')
       + (typeof cv.everything.gross === 'number' ? '; taking everything ' + fmtPH(cv.everything.gross) : ''),
-    cv.days + ' shift days, ' + (cv.freeHours || 0) + ' h free · Strategy'));
+    cv.days + ' shift days, ' + (cv.freeHours || 0) + ' h free · Holding out'));
   tiles.push(tile('#s-seen', 'Offers per free hour',
     typeof all.perFreeHour === 'number' ? all.perFreeHour.toFixed(1) : '—',
     'seen with no order in the car',
-    'n=' + (c.free || 0) + ' offers in ' + c.freeHours + ' h free of ' + c.shiftHours + ' h on shift · Strategy'));
+    'n=' + (c.free || 0) + ' offers in ' + c.freeHours + ' h free of ' + c.shiftHours + ' h on shift · Holding out'));
   tiles.push(tile('#s-actual', 'Card against actual',
     typeof act.ratio === 'number' ? act.ratio.toFixed(2) + '×' : '—',
     typeof act.ratio === 'number' ? 'minutes really taken ÷ the card\'s; a $25/hr card ≈ ' + fmtPH(25 / act.ratio) + ' actual'
       : 'fewer than ' + s.floors.ratio + ' timed orders: cards taken at their word',
-    'n=' + act.timed + ' timed orders · Strategy'));
+    'n=' + act.timed + ' timed orders · Holding out'));
   tiles.push(tile('#s-seen', 'The typical offer',
     all.ph.p50 !== null ? fmtPH(all.ph.p50).replace('/hr', '<small>/hr</small>') : '—',
     all.ph.p50 !== null ? 'half between $' + all.ph.p25.toFixed(2) + ' and $' + all.ph.p75.toFixed(2) + '; top 10% from '
       + fmtPH(all.ph.p90) + (all.pm.p50 !== null ? '; ' + fmtPM(all.pm.p50) + ' median (read only)' : '') : '',
-    'n=' + all.n + ' offers on ' + all.outings + ' shift days · Strategy'));
+    'n=' + all.n + ' offers on ' + all.outings + ' shift days · Holding out'));
   // The record, and how far to trust it: the Strategy tab's own sentence
   // where it calls the record thin, so the warning is worded once.
   tiles.push(tile('#strategy', trust ? 'How far to trust it' : 'The record',
@@ -529,7 +538,7 @@ function OVERVIEW_SECTION(r, span) {
   var blocksSaid = ranked.length
     ? 'Highest $/hr on shift, each block at its own best line: ' + ranked.slice(0, 3).map(function (b) {
       return esc(b.name) + ' ' + fmtPH(b.best.value) + ' (n=' + b.offers + ')';
-    }).join(', ') + '. Point estimates with no test between them; the held-out check in the Strategy tab says '
+    }).join(', ') + '. Point estimates with no test between them; the held-out check in the Holding out tab says '
       + 'whether a line per block beat one line on this record.'
     : 'No block has a curve of its own yet.';
 
@@ -546,7 +555,7 @@ function OVERVIEW_SECTION(r, span) {
     // phone the sentence is a screen long, and the tiles are what a glance
     // is for.
     + '<div class="tiles">' + tiles.join('') + '</div>'
-    + (lead ? '<p class="lead">' + esc(lead) + (yours ? ' ' + esc(yours) : '') + ' <a href="#strategy">Strategy ›</a></p>' : '')
+    + (lead ? '<p class="lead">' + esc(lead) + (yours ? ' ' + esc(yours) : '') + ' <a href="#strategy">Holding out ›</a></p>' : '')
     + '<div class="pair">'
     + '<div><h3>Holding out for a line <a class="more" href="#s-curve">curve ›</a></h3>'
     + '<div class="plot fluid">' + strategyChart(cv, 'small') + '</div>'
@@ -967,7 +976,7 @@ function STRATEGY_SECTION(r) {
   // $/mi curve folded whole (for reading only); then the two descriptive
   // halves, each with its all-offers row open and its breakdowns folded.
   // Every heading that opens a part has an id, so the Overview links to it.
-  return '<section data-tab="strategy"><h2>Strategy — what $/hr to expect, and what holding out paid</h2>'
+  return '<section data-tab="strategy"><h2>Holding out — what $/hr to expect, and what holding out paid</h2>'
     + '<p class="exp">Descriptive. What your own record shows about the offers seen, what cards turned into, and what '
     + 'holding out for a line would have paid per hour on shift. Nothing here is an accept rule or changes a verdict; '
     + 'the $/mi figures are for reading only (AUDITS.md, Settled: a $/mile rule replayed 24% below $/hr).</p>'
@@ -1058,7 +1067,7 @@ var GROUPS = [
   ['overview', 'Overview', [
     ['overview', 'Overview', 'The few numbers that matter, each linking to its tab.', false]]],
   ['take', 'What to take', [
-    ['strategy', 'Strategy', 'What $/hr to expect, what cards turn into, what holding out for a line paid.', false],
+    ['strategy', 'Holding out', 'What $/hr to expect, what cards turn into, what holding out for a line paid.', false],
     ['targets', 'Targets', 'The offers page\'s Targets lines, word for word, and the richer areas.', false],
     ['apps', 'Uber vs DoorDash', 'Each app\'s offers, $/hr, $/mi and your take, per area.', true],
     ['ppm', '$/mi', 'Pay over the card\'s miles per area — for reading, not a rule.', true]]],
@@ -1207,7 +1216,7 @@ function WHENWHERE_SECTION(r) {
     + 'cell itself; <b>hours waited</b> are inferred as that tab infers them, each card\'s time to the next, at most '
     + r.waited.creditMaxMin + ' minutes and none across a silence over ' + r.nextGapMin + '. <b>Good</b> is the card\'s '
     + '$/hr at or over one fixed cutoff, the top share picked of all ' + w.offers + ' offers in this report\'s range, '
-    + 'the same dollars in every slot and the same as the Strategy tab\'s section 7, over this report\'s '
+    + 'the same dollars in every slot and the same as the Holding out tab\'s section 7, over this report\'s '
     + r.outings + ' days: <b id="wwCut">' + esc(cutSaid(ti)) + '</b>. The interval is the exact 99% '
     + 'Poisson interval on the good offers over the hours, widened by how much more an area\'s days differ than '
     + 'chance alone would (×' + (w.phi ? w.phi.town[ti].toFixed(2) + ' by town, ×' + w.phi.cell[ti].toFixed(2) + ' by cell'
@@ -1411,7 +1420,7 @@ function METHOD(r) {
     + 'card\'s area. Good: the card\'s $/hr at or over a fixed cutoff, the top 10/20/30/50% of all ' + r.whenwhere.offers
     + ' counted offers in the range (' + r.whenwhere.tops.map(function (t, i) {
       return 'top ' + t + '% ≥ ' + money(r.whenwhere.cuts[i]);
-    }).join(', ') + '), worked out once and held fixed across every slot and area, and handed to the Strategy tab\'s '
+    }).join(', ') + '), worked out once and held fixed across every slot and area, and handed to the Holding out tab\'s '
     + 'section 7 so both read one line. Good/hr with its exact (Garwood) '
     + Math.round(r.whenwhere.conf * 100) + '% Poisson interval, the hours taken as exact, widened by phi: Pearson\'s '
     + 'chi-square of each area\'s shift days against its own rate within each weekday and block, pooled, never under '
