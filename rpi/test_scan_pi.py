@@ -6099,6 +6099,35 @@ try:
 finally:
     shutil.rmtree(_dd, ignore_errors=True)
 
+# --- CHECK THE PAY over every read of a card the journal holds two payouts for --
+# With the scan loop telling the journal when the card left (sees_gaps), an
+# unlabelled second payout on the same journey with no gap between is filed
+# under the card on record, not as an offer of its own. The panel's doubt has
+# to follow it: over the read that differs (on_record 'disputed') as before,
+# and over a read of the payout on record too, once the one id holds both
+# (OfferLog.pay_in_doubt). Invented card, reads 4 s apart.
+import journal as _JRD                                        # noqa: E402
+_pd_dir = tempfile.mkdtemp()
+_pd = _JRD.OfferLog(_JRD.Journal(os.path.join(_pd_dir, 'pd.jsonl')), sees_gaps=True)
+_PD = '${pay}\n\u00a9 20 min (1.5 mi) total\nMaple Grill (12 Fable Ct)\nOak Ln, Harrowen'
+_pd_read = lambda pay: dict(_OP.parse(_PD.format(pay=pay)), episode=1)
+# Stamped just before now: pay_disagrees asks at the clock's own time.
+_pd_at = time.time()
+_pd.consider(_pd_read('12.99'), {}, now=_pd_at - 4)
+ok_('[pay doubt] the misread payout of the card on record says CHECK THE PAY',
+    SP.pay_disagrees(_pd, _pd_read('12.49')))
+no_('[pay doubt] ...the payout on record, nothing else read yet, does not',
+    SP.pay_disagrees(_pd, _pd_read('12.99')))
+_pd.consider(_pd_read('12.49'), {}, now=_pd_at - 2)
+eq('[pay doubt] ...the misread is filed under the card, no row of its own',
+   len(set(r['id'] for r in _pd.journal.rows())), 1)
+ok_('[pay doubt] ...and the payout on record read again now says CHECK THE PAY too: two '
+    'payouts were read for this one offer', SP.pay_disagrees(_pd, _pd_read('12.99')))
+_pd.card_left()
+no_('[pay doubt] after a read with no card, the other payout is another offer, not a doubt',
+    SP.pay_disagrees(_pd, _pd_read('12.49')))
+shutil.rmtree(_pd_dir, ignore_errors=True)
+
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d main-loop checks passed' % ok)
 sys.exit(1 if bad else 0)

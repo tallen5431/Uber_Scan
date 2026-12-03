@@ -228,6 +228,33 @@ rows = feed(fresh('re-offer-after.jsonl'), [GOOD, OTHER, RE_OFFER])
 eq('...nor is a re-offer taken for the card come back',
    len({r['id'] for r in rows}), 3)
 
+# ...and through a log the scan loop tells when the card left (sees_gaps,
+# card_left), the re-offer is still two offers wherever anything was seen
+# between: a read with no card, or another card. Only the same journey read on
+# with no gap at all is one card misread (test_journal, "[gaps]").
+def feed_gaps(name, texts, step=4.0):
+    path = os.path.join(work, name)
+    if os.path.exists(path):
+        os.remove(path)
+    log, acc = JR.OfferLog(JR.Journal(path), sees_gaps=True), OfferAccumulator()
+    for i, text in enumerate(texts):
+        if text is None:
+            log.card_left()
+            continue
+        parsed = acc.add(P.parse(text), now=1_700_000_000.0 + i * step)
+        log.consider(parsed, P.rate(parsed, MONEY), now=1_700_000_000.0 + i * step)
+    return [r['id'] for r in log.journal.rows()]
+
+
+ids = feed_gaps('re-offer-gap.jsonl', [GOOD, None, RE_OFFER, None, GOOD])
+eq('a re-offer a cent different after the card left is a different offer, the card back '
+   'its own (%r)' % ids, (len(set(ids)), ids[-1] == ids[0], ids[1] != ids[0]), (2, True, True))
+ids = feed_gaps('re-offer-gap-other.jsonl', [GOOD, OTHER, RE_OFFER])
+eq('...and with another card between, three offers', len(set(ids)), 3)
+ids = feed_gaps('re-offer-no-gap.jsonl', [GOOD, GOOD, RE_OFFER, GOOD])
+eq('...while the same journey a cent different with nothing between is one card misread',
+   len(set(ids)), 1)
+
 # The same payout on a different trip is not the card come back either.
 SAME_PAY_OTHER_TRIP = '$10.30 3 min (0.7 mi) away 11 min (3.1 mi) trip'
 rows = feed(fresh('same-pay-back.jsonl'), [GOOD, OTHER, SAME_PAY_OTHER_TRIP])

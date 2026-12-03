@@ -1981,6 +1981,121 @@ no_('[corrects] ...not another shop',
     _log.same_card(P.parse(_cb('1.09', shop='Birch Market (88 Juniper Way)')),
                    at=1_700_000_000_000 + 500))
 
+# --- one journey, two payouts, and whether the card left between ---------------
+#
+# The owner's journal (tools/twin_ids.py, Dec 2026): 280 cards filed under two
+# ids, 233 of them differing first in the payout, the second id a median 7 s
+# after the first. An unlabelled glared pair that agrees with itself on the
+# wrong digits locks, and "a different payout is a different offer" gave it an
+# id. With a caller that says when the card left (sees_gaps, card_left: the
+# scan loop), a second payout on the same journey with no gap between is a
+# misread of the card on record; with a gap (a read with no card, another
+# card) it is a second offer, as it always was. Invented cards, reads 4 s apart.
+
+
+def gaps(name):
+    return JR.OfferLog(JR.Journal(os.path.join(work, name)), sees_gaps=True)
+
+
+def feed_g(log, texts, step=4, start=1_700_000_000.0):
+    """feed(), where None is a read that saw no card (card_left)."""
+    acc, out, t = OfferAccumulator(), [], start
+    for text in texts:
+        if text is None:
+            log.card_left()
+        else:
+            p = acc.add(P.parse(text), now=t)
+            out.append(log.consider(p, P.rate(p, MONEY), now=t))
+        t += step
+    return [r for r in log.journal.rows() if not r.get('kind')]
+
+
+_g = lambda pay: _BARE.format(pay=pay)
+_gl = lambda pay: _TW.format(pay=pay, label='Guaranteed')
+_g_nomi = lambda pay: '$%s\n© 20 min total\nMaple Grill (12 Fable Ct)\nOak Ln, Harrowen' % pay
+
+
+def _ids(rows):
+    order = []
+    for r in rows:
+        if r['id'] not in order:
+            order.append(r['id'])
+    return [(order.index(r['id']), r['pay']) for r in rows]
+
+
+for _name, _mis in (('more than 25 cents', '12.49'), ('25 cents or less', '12.89')):
+    rows = feed_g(gaps('gap-%s.jsonl' % _mis), [_g('12.99'), _g('12.99'), _g(_mis), _g('12.99')])
+    eq('[gaps] an unlabelled misread of the payout, %s, mid-card with no gap: one offer (%r)'
+       % (_name, _ids(rows)), len(set(r['id'] for r in rows)), 1)
+    eq('[gaps] ...the misread written nowhere, the payout on record kept (%r)' % _ids(rows),
+       sorted(set(r['pay'] for r in rows)), [12.99])
+    rows = feed_g(gaps('gap-left-%s.jsonl' % _mis),
+                  [_g('12.99'), _g('12.99'), None, _g(_mis), _g('12.99')])
+    eq('[gaps] ...the same change with a read that saw no card between: two offers, and the '
+       'first card back keeps its id (%r)' % _ids(rows), _ids(rows), [(0, 12.99), (1, float(_mis)), (0, 12.99)])
+    rows = feed_g(gaps('gap-other-%s.jsonl' % _mis), [_g('12.99'), _g('12.99'), OTHER, _g(_mis)])
+    eq('[gaps] ...and with another card between: three offers (%r)' % _ids(rows),
+       len(set(r['id'] for r in rows)), 3)
+# The wave-1 twin above ($12.99 labelled, "$12.89 Gu ranteed", $12.99), read by
+# a log told the gaps and with none between: the misread is no offer at all.
+rows = feed_g(gaps('gap-twin.jsonl'), [_tw_a, _tw_a, _tw_b, _tw_a])
+eq('[gaps] the glared "Gu ranteed" read with no gap between is not an offer of its own (%r)'
+   % _ids(rows), _ids(rows), [(0, 12.99)])
+# Without a caller that says when the card left, nothing changes: the misread
+# is an offer of its own, as test_repeats' re-offer is.
+rows = feed_g(fresh('gap-blind.jsonl'), [_g('12.99'), _g('12.99'), _g('12.49'), _g('12.99')])
+eq('[gaps] a log that is not told about gaps keeps the misread as an offer, as before (%r)'
+   % _ids(rows), _ids(rows), [(0, 12.99), (1, 12.49), (0, 12.99)])
+# The second reading lost its distance: the places and the minutes say it is
+# the same journey (same_card asks the miles only where no place is named).
+rows = feed_g(gaps('gap-nomiles.jsonl'), [_g('12.99'), _g('12.99'), _g_nomi('12.49'), _g('12.99')])
+eq('[gaps] no miles on the misread, the same places and minutes: one offer (%r)' % _ids(rows),
+   len(set(r['id'] for r in rows)), 1)
+# A payout the card on record held over its label is never outvoted by reads
+# without it, however many.
+rows = feed_g(gaps('gap-labelled.jsonl'), [_gl('12.99'), _g('12.49'), _g('12.49'), _g('12.49')])
+eq('[gaps] a labelled payout on record is not outvoted by unlabelled reads (%r)' % _ids(rows),
+   (len(set(r['id'] for r in rows)), sorted(set(r['pay'] for r in rows))), (1, [12.99]))
+# Between two unlabelled payouts, the one more reads held: a correction under
+# the one id, saying so, and the panel still in doubt over the card.
+_glog = gaps('gap-majority.jsonl')
+rows = feed_g(_glog, [_g('12.99'), _g('12.49'), _g('12.49')])
+eq('[gaps] an unlabelled payout more reads held corrects the one on record, one offer (%r)'
+   % _ids(rows), (_ids(rows), (rows[-1].get('corrected') or {}).get('from')),
+   ([(0, 12.99), (0, 12.49)], 12.99))
+ok_('[gaps] ...and the one id holds two payouts nothing on the card decides between',
+    _glog.pay_in_doubt())
+eq('[gaps] ...so the card on record is in doubt to on_record\'s callers, but not a dispute '
+   'for its own payout', _glog.on_record(P.parse(_g('12.49')), at=1_700_000_009_000), 'same')
+# A same-payout reading the accumulator called a replacement is not the card
+# on record to on_record either: consider() gives it an id of its own, and
+# scan_pi's tally counted it kept, so one that never locked was never missed.
+eq('[gaps] on_record: the same payout with newCard is a new card, as consider() files it',
+   _glog.on_record(dict(P.parse(_g('12.49')), newCard=True), at=1_700_000_009_000), 'new')
+_glog = gaps('gap-plain.jsonl')
+feed_g(_glog, [_g('12.99')] * 3)
+no_('[gaps] a card read at one payout throughout is not in doubt', _glog.pay_in_doubt())
+# The labelled-reoffer shape (the Dec 2026 review): a labelled $12.99 card that
+# expires, a map between, and the trip offered again at $14.49 over the same
+# label. It was a correction of the first; it is a second offer.
+rows = feed_g(gaps('gap-reoffer.jsonl'), [_gl('12.99')] * 3 + [None] + [_gl('14.49')] * 3)
+eq('[gaps] a labelled re-offer after a read with no card is a second offer, not a correction (%r)'
+   % _ids(rows), (len(set(r['id'] for r in rows)), any(r.get('corrected') for r in rows)),
+   (2, False))
+# ...and a stray no longer holds the correction window open: reads that are
+# outvoted read after read stop being the card on record's once
+# CORRECT_WINDOW_MS has passed since the card was last read as itself.
+# Six reads of $12.99, so $14.49 needs seven to overtake: the seventh comes
+# 28 s after the card was last read at $12.99. It used to correct the first,
+# every stray having renewed the window; the sixth, 24 s on, is now an offer.
+rows = feed_g(fresh('gap-stray-window.jsonl'), [_gl('12.99')] * 6 + [_gl('14.49')] * 7)
+eq('[gaps] outvoted labelled reads past the window are a second offer, not a correction (%r)'
+   % _ids(rows), (len(set(r['id'] for r in rows)), any(r.get('corrected') for r in rows)),
+   (2, False))
+rows = feed_g(fresh('gap-stray-inside.jsonl'), [_gl('12.99')] * 3 + [_gl('14.49')] * 4)
+eq('[gaps] ...while inside it the labelled vote still decides, as it did (%r)' % _ids(rows),
+   (len(set(r['id'] for r in rows)), (rows[-1].get('corrected') or {}).get('from')), (1, 12.99))
+
 # --- a restart under the card keeps what the card had ---------------------------
 #
 # resume() adopted the id, the seq and the payout and left landed_id and
