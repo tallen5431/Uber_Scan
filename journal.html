@@ -370,6 +370,14 @@
                       background: var(--panel); border: 1px solid transparent;
                       border-radius: 8px; }
   .rangebtns button[aria-pressed="true"] { color: var(--text); border-color: var(--muted); }
+  .rangecap { margin: 0 0 4px; font-size: 12px; font-weight: 700; color: var(--muted); }
+  /* The empty Trends tab's two ranges (#trRangeGo): the range row's own
+     buttons, pressed for the driver, so they look like them. */
+  .trends .trgo { display: flex; gap: 6px; margin: 4px 0 8px; }
+  .trends .trgo[hidden] { display: none; }
+  .trends .trgo button { flex: 1; min-height: 52px; font: inherit; font-size: 15px; font-weight: 700;
+                         color: var(--text); background: var(--panel-2); border: 1px solid var(--muted);
+                         border-radius: 8px; cursor: pointer; }
   /* The chips under the search box. Same look as the range buttons, but they
      wrap and take their own width: seven at `flex: 1` on a 320px phone would
      be seven slivers. The 52px floor is the same one every control on this
@@ -733,6 +741,7 @@
 
     .rangebtns button, #showHidden, #runsAll, .acts button, #undo, #undoGo,
     .chips button { font-size: 17px; }
+    .rangecap { font-size: 15px; }
     /* Close the shift, at the same driving-seat sizes as the log beneath it:
        its rows name the same cards and are read from the same distance. */
     .review > summary, .review .ask .what, .review .ask button,
@@ -899,6 +908,31 @@
   .tabs button[aria-selected="true"] { color: var(--text); background: var(--panel);
                                        border-color: var(--line); }
   .tabs button:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+  /* On a phone the row ran 429px wide against 370 at 390px and 340 at
+     360px: "Trends" was cut to "Trenc" and All was off the edge, with
+     nothing to say the row moved. Tighter, every tab is on the glass at
+     both widths (rpi/test_offerspage.py [tabs] measures them), each still
+     44px tall and 44px wide at least, so All is not a 27px sliver. The
+     gap goes rather than the padding: only the pressed tab has a border,
+     so nothing touches that could be mistaken for one wider button. A
+     phone whose font draws wider than this one's (or a 320px one) can
+     still run over, so the row says when it does: a fade and a "›" pinned
+     to its right edge while tabs lie beyond it (data-more, set by the tab
+     script from the row's own widths), gone at the end. Drawn only, never
+     pressed: the tabs under it are. */
+  @media (max-width: 400px) {
+    .tabs { gap: 0; }
+    .tabs button { min-width: 44px; padding: 0 3px; font-size: 12px; letter-spacing: 0; }
+  }
+  .tabs[data-more]::after { content: '\203A'; position: sticky; right: 0; flex: none; width: 28px;
+                            margin-left: -28px; display: flex; align-items: center; justify-content: flex-end;
+                            font-size: 20px; color: var(--muted); pointer-events: none;
+                            background: linear-gradient(to right, transparent, var(--bg) 65%); }
+  /* A section's own address (#earningsLead, #gold, #incar ...) and the
+     router's scrollIntoView put the section at the top of the glass, which
+     is where the sticky tab row sits: the first line of what was asked for
+     landed behind it. Kept clear of the row instead. */
+  html { scroll-padding-top: calc(var(--navh) + 8px); }
   /* The day headers in the log stick under the tabs, not behind them. */
   .day { top: var(--navh); }
   #app[data-view] .tab { display: none; }
@@ -1140,6 +1174,11 @@
 
   <!-- A group, named, with the pressed one announced. It was four unlabelled
        buttons whose selected state existed only as a border colour. -->
+  <!-- Said in words over the range row: four buttons in a row straight
+       above seven more read as a second row of tabs, and a press on Today
+       here was taken for the Today tab. Hidden from a screen reader, which
+       already hears the group's own name. -->
+  <p class="rangecap" id="rangesCap" aria-hidden="true">Look back:</p>
   <div class="rangebtns" id="ranges" role="group" aria-label="How far back to look">
     <button type="button" data-days="1" aria-pressed="true">Today</button>
     <button type="button" data-days="7" aria-pressed="false">7 days</button>
@@ -1187,7 +1226,7 @@
   <!-- Today's shift as the end-of-shift report has it (shift.html; the
        owner, 22 Oct): here and on the route view's bar, not on this page's
        bar, which already holds six links at 360px. -->
-  <p class="hint"><a id="toShift" href="shift.html">◷ Today's shift: totals, orders, pinning</a></p>
+  <p class="hint" id="toShiftLine"><a id="toShift" href="shift.html">◷ Today's shift: totals, orders, pinning</a></p>
 
 
   <!-- Percentiles, not an average. $/hour is a ratio with a small noisy
@@ -1229,8 +1268,13 @@
        explains in more depth, opening on the Strategy tab, and on the rig it
        goes to the NucBox's copy: /api/placeslink says where (this server's
        places/, NUCBOX_SITE, or the address the sync last reached). Hidden
-       only where none of those exists, so it is never a dead link. -->
-  <p id="toPlaces" hidden><a href="places/#strategy"><span class="what"><b>Strategy &amp; places report</b>
+       only where none of those exists, so it is never a dead link.
+       Named "Places report (NucBox)", as the report names itself: it was
+       "Strategy & places report", one press from this page's own Strategy
+       tab and opening on the report's, so one word named two places a
+       press apart. Strategy is this page's tab; the report is the report,
+       and where it is built. -->
+  <p id="toPlaces" hidden><a href="places/#strategy"><span class="what"><b>Places report (NucBox)</b>
     <small id="toPlacesSub">What $/hr to expect, what holding out paid, where good offers start</small></span>
     <span class="go" aria-hidden="true">›</span></a></p>
 
@@ -1256,12 +1300,24 @@
       <button type="button" id="reviewBack"></button>
       <button type="button" id="reviewOn"></button>
     </div>
+    <!-- Upload first, on a day with no earnings on file. The questions about
+         trips Uber says were taken (paidUntaken) come only from its earnings
+         screen, and the link to upload it sat under the list, after them: the
+         real order of a night was Today, Money, Today again, and nothing said
+         so. Text and a link, filled by showReview where this server takes
+         earnings (it answered /api/earnings; lite refuses it): it marks
+         nothing and asks nothing. -->
+    <p class="note" id="reviewUpload" hidden>No Uber earnings on file for this day yet. Add its screenshots
+      first: the trips Uber paid for are asked about here once they are read.
+      <a href="#earningsLead">Add Uber&rsquo;s earnings screenshots &rarr; Money</a></p>
     <p class="note" id="reviewLead"></p>
     <div id="reviewList"></div>
     <!-- The shift's other end-of-night step, a press away (the owner, Dec
-         2026: uploading the earnings screenshots must be easy). The Money
-         tab opens on the upload box. -->
-    <p class="note"><a href="#money">Then add Uber&rsquo;s earnings screenshots &rarr; Money</a></p>
+         2026: uploading the earnings screenshots must be easy). It went to
+         #money, the top of the tab, and once anything was matched two
+         summary tables stood over the box; #earningsLead is the box itself,
+         its first line, the day and the picker straight under it. -->
+    <p class="note"><a href="#earningsLead">Then add Uber&rsquo;s earnings screenshots &rarr; Money</a></p>
   </details>
 
   <!-- TARGETS (the owner, 30 Oct: "the best areas to work in and realistic
@@ -1633,8 +1689,8 @@
        so it stays hidden there. -->
   <section class="card" id="toQuiet" hidden>
   <a href="places/#s-quiet" id="toQuietGo"><span><b>Rush vs quiet hours: $/hr line against $/mi line</b><small>your record
-    replayed in busy and quiet hours, held out by shift day, and card minutes against real: in the places report,
-    for reading only</small></span><span aria-hidden="true">›</span></a>
+    replayed in busy and quiet hours, held out by shift day, and card minutes against real: in the Places report
+    (NucBox), for reading only</small></span><span aria-hidden="true">›</span></a>
   </section>
   </div>
 
@@ -1683,6 +1739,16 @@
   <section class="card trends" id="trends">
   <h2>Trends <em id="trSpan">· every offer in the range</em></h2>
   <p class="hint" id="trSays">Open this tab with 7 days, 30 days or All pressed.</p>
+  <!-- Trends opened on Today is empty (a day has no trend), and the line
+       above only said which button to press, up past the tabs. These press
+       the range row's own 7 days and 30 days, so the window moves for every
+       tab exactly as if pressed there; shown only on Today. Nothing switches
+       the range by itself: the range is every tab's, and a tab that moved it
+       unasked would change what Today and Money show without a press. -->
+  <div class="trgo" id="trRangeGo" role="group" aria-label="Look back further" hidden>
+    <button type="button" data-days="7">7 days</button>
+    <button type="button" data-days="30">30 days</button>
+  </div>
   <div id="trBody" hidden>
     <!-- ROUND B (the owner, Nov 2026: "a simplified overview that lets you
          expand into more specific details"). An Overview first — when the
@@ -1717,8 +1783,8 @@
 
       <h4 id="trOvWhereHead">Where</h4>
       <div id="trOvWhere"></div>
-      <p class="hint" id="trOvWhereLink" hidden><a id="trOvPlaces" href="places/#whenwhere">GPS view: the places
-        report's When &amp; where and Offers around you ›</a></p>
+      <p class="hint" id="trOvWhereLink" hidden><a id="trOvPlaces" href="places/#whenwhere">GPS view: When &amp; where
+        and Offers around you in the Places report (NucBox) ›</a></p>
 
       <h4 id="trOvWeekHead">This week</h4>
       <!-- The week in review (the reporting work's third round): one driver
@@ -1925,8 +1991,9 @@
       <a class="linkbtn" id="trCsvDays" href="#" download="trends-daily.csv">⤓ Daily table (CSV)</a>
       <a class="linkbtn" id="trCsvHours" href="#" download="trends-hourly.csv">⤓ Hourly table (CSV)</a>
     </div>
-    <p class="hint" id="trToPlaces">Where you waited, by the car's own GPS fix: the places report's
-      <a id="trToWw" href="places/#whenwhere">When &amp; where</a> (which area at the day and hours you pick) on the NucBox.</p>
+    <p class="hint" id="trToPlaces">Where you waited, by the car's own GPS fix:
+      <a id="trToWw" href="places/#whenwhere">When &amp; where</a> (which area at the day and hours you pick) in the
+      Places report (NucBox).</p>
   </div>
   </section>
   </div>
@@ -1951,8 +2018,14 @@
          page — it asks a public geocoder about the places on the cards, which
          is a thing to do on a monitor and not at a red light — so this list,
          which is the parked list, is where it belongs. A page nothing links to
-         is a page nobody knows is there. -->
-    <a class="linkbtn" href="map.html">⌖ Map</a>
+         is a page nobody knows is there.
+         Named as the page heads itself, "Map check", among four screens
+         called some kind of map; and ⚑, not the ⌖ it had: on the panel ⌖ is
+         the scan of the destination, pressed while driving, and one glyph
+         for two things a press apart is one too many. ⚑ is in DejaVu Sans,
+         the rig's font (⌖ is not, and fell back to whatever had it).
+         Hidden on lite, which shuts map.html (lite/lite.js SHUT_PAGES). -->
+    <a class="linkbtn" id="toMap" href="map.html">⚑ Map check</a>
     <!-- The driving screen's Map view alone and read-only (live.html?route):
          the held order's route and the offer on the panel, for the phone
          while waiting at a restaurant. Marking stays here. -->
@@ -2011,7 +2084,7 @@
    'ppm', 'ppmHead', 'ppmLead', 'err', 'errHead', 'errLead',
    'ppmReal', 'ppmRealHead', 'ppmRealLead', 'refig', 'refigHead', 'refigLead',
    'review', 'reviewSays', 'reviewDays', 'reviewBack', 'reviewOn', 'reviewLead',
-   'reviewList',
+   'reviewList', 'reviewUpload',
    'sheet', 'sheetHead', 'sheetWhere', 'sheetShut', 'sheetMap', 'sheetFoot',
    'sheetNote', 'sheetOut', 'incar', 'incarList',
    'targets', 'targetsRate', 'targetsAreas', 'targetsAreasHead', 'targetsNotes',
@@ -6855,6 +6928,7 @@
           : '';
       });
     el.review.hidden = false;
+    el.reviewUpload.hidden = !uploadFirst(dayRows);
     var asked = lb.took.length + lb.passed.length + lb.open.length;
     if (!asked && !paid.length) {
       el.reviewSays.innerHTML = 'Close the shift <em>· ' + dayName + '</em> — '
@@ -6901,6 +6975,30 @@
       + (paid.length && shown.length
          ? '<p class="group">The cards the panel said ACCEPT or CLOSE CALL to:</p>' : '')
       + shown.map(function (r) { return askRow(r, clock, r.pickup ? esc(r.pickup) : ''); }).join('');
+  }
+
+  /* UPLOAD FIRST (#reviewUpload): true when this server takes Uber's
+     earnings (its last answer to /api/earnings was ok and the box is shown:
+     never on lite, which refuses it, nor on a server too old to answer) and
+     not one earnings row is on file for the day being closed. Uber files a
+     trip under the calendar date it ran, and a driver's day runs past
+     midnight to DAY_STARTS_AT, so the day's dates are its cards' own
+     calendar dates, not only the day it is named for: a night whose
+     after-midnight trips are on file is not told to upload. askEarnings
+     asks for the window and the day before it, so a day in the window is
+     never missing for being outside the answer. Words only; nothing reads
+     it back. */
+  function uploadFirst(rows) {
+    if (!earningsInfo || el.earnings.hidden) return false;
+    var dates = {};
+    (rows || []).forEach(function (r) {
+      if (typeof r.at !== 'number' || !isFinite(r.at)) return;
+      var d = new Date(r.at);
+      dates[d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-'
+        + String(d.getDate()).padStart(2, '0')] = true;
+    });
+    if (!Object.keys(dates).length) return false;
+    return !earningsList.some(function (e) { return e && dates[e.date]; });
   }
 
   // One card's question. Each figure is one unbreakable piece (`&nbsp;`
@@ -8006,10 +8104,33 @@
       tabs[to].click();
     });
     window.addEventListener('hashchange', fromHash);
+    // A link to the address already in the bar fires no hashchange: the
+    // review's "add Uber's earnings screenshots" pressed a second time, after
+    // scrolling off the box it opened, did nothing at all. Such a press is
+    // routed here as well; the browser's own jump still happens, and
+    // fromHash only adds the tab and the scroll it needs.
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest ? e.target.closest('a[href^="#"]') : null;
+      if (a && a.getAttribute('href') === location.hash && a.getAttribute('href').length > 1) fromHash();
+    });
+    // The row's edge cue (.tabs[data-more] in the stylesheet): set while a
+    // tab lies past the right edge, from the row's own widths, so it is
+    // right for whatever font the phone draws with and for lite's row with
+    // Trends gone.
+    function edge() {
+      var more = nav.scrollLeft + nav.clientWidth < nav.scrollWidth - 1;
+      if (more) nav.setAttribute('data-more', ''); else nav.removeAttribute('data-more');
+    }
+    nav.addEventListener('scroll', edge, { passive: true });
+    window.addEventListener('resize', edge);
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(edge).observe(nav, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    }
     if (!fromHash()) {
       var s = stored();
       show(VIEWS.indexOf(s) !== -1 ? s : 'today');
     }
+    edge();
   })();
 
   // When to drive, one place (#toTrends; Trends round three). /api/lite is
@@ -8038,6 +8159,13 @@
         // never loads that script, and keeps the list itself.
         var oc = document.getElementById('offersCsvLine');
         if (oc) oc.hidden = true;
+        // ...and the links to the two pages lite shuts (lite/lite.js
+        // SHUT_PAGES: map.html and shift.html), which only led to its
+        // refusal. The line goes with Today's shift, not just the link.
+        ['toMap', 'toShiftLine'].forEach(function (id) {
+          var n = document.getElementById(id);
+          if (n) n.hidden = true;
+        });
         return;
       }
       document.getElementById('blocksCard').hidden = true;
@@ -8282,9 +8410,11 @@
         asked = null; got = null; seq += 1;
         $('trBody').hidden = true;
         $('trSpan').textContent = '· every offer in the range';
-        says('Trends read a longer stretch than today: press 7 days, 30 days or All above.');
+        says('Trends read a longer stretch than today: press 7 days or 30 days here, or All above.');
+        $('trRangeGo').hidden = false;
         return;
       }
+      $('trRangeGo').hidden = true;
       var key = 'days=' + d;
       if (asked === key) { if (got) draw(); return; }
       asked = key;
@@ -10502,6 +10632,14 @@
     // The tab shown, the range pressed, the window resized.
     new MutationObserver(function () { refresh(); }).observe(app, { attributes: true, attributeFilter: ['data-view'] });
     document.getElementById('ranges').addEventListener('click', function () { setTimeout(refresh, 0); });
+    // The empty tab's two ranges press the row's own button, whose handler
+    // loads the window and (above) redraws this tab: one way to move the
+    // range, not a second copy of it.
+    $('trRangeGo').addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('button[data-days]') : null;
+      var to = b && document.querySelector('#ranges button[data-days="' + b.getAttribute('data-days') + '"]');
+      if (to) to.click();
+    });
     var lastW = 0, resizing = null;
     window.addEventListener('resize', function () {
       clearTimeout(resizing);
