@@ -970,7 +970,45 @@
                  dropoffs: [r.dropoff && r.dropoff.text, card.dropoff].filter(function (x) {
                    return typeof x === 'string' && x;
                  }),
-                 how: r.how || null, source: 'record' });
+                 how: r.how || null, source: 'record',
+                 addonTo: r.links && typeof r.links.addonTo === 'string' ? r.links.addonTo : null });
+    });
+    // AN UBER ADD-ON IS PAID INSIDE ITS TRIP (the owner's 2 Dec evening: a
+    // $14.00 order, then a $9.07 add-on card taken onto it while it was in
+    // the car, and Uber's earnings printed ONE trip of $23.07 — to the cent
+    // the two cards). Matched alone, the first order read $9.07 over its card
+    // and the add-on as never paid. The rig already knows the link: the Took
+    // on an add-on card names the trip it joined (`links.addonTo`, the root's
+    // order id), so no guess from the GPS or the times is made here. The root
+    // carries the add-ons' pay, minutes and miles (an add-on's card states
+    // what it ADDS to the trip, advice.js addOnCard), is scored and compared
+    // on the sum, and names them in `addons`; the add-on itself is no
+    // candidate of its own, since Uber prints no trip of its own for it. A
+    // link to an order not on file links nothing: the add-on stays a
+    // candidate as before.
+    var byOrder = Object.create(null);
+    out.forEach(function (c) { if (c.order) byOrder[c.order] = c; });
+    out.forEach(function (c) {
+      var root = c.addonTo ? byOrder[c.addonTo] : null;
+      if (!root || root === c || root.addonOf || root.app !== c.app) return;
+      c.addonOf = root.offer;
+      if (!root.addons) {
+        root.addons = [];
+        root.ownPay = root.pay;
+      }
+      root.addons.push({ offer: c.offer, order: c.order, pay: c.pay, cardPay: cardPayOf(c) });
+      var plus = function (a, b) { return a === null || a === undefined || b === null || b === undefined ? null : a + b; };
+      root.cardPay = plus(cardPayOf(root), cardPayOf(c));
+      root.pay = plus(root.pay, c.pay);
+      root.cardMinutes = plus(root.cardMinutes, c.cardMinutes);
+      root.cardMiles = plus(root.cardMiles, c.cardMiles);
+      // Its pickup is the trip's too: Uber may name either store.
+      c.names.forEach(function (n) { if (root.names.indexOf(n) < 0) root.names.push(n); });
+      c.doors.forEach(function (d) { if (root.doors.indexOf(d) < 0) root.doors.push(d); });
+      // ...and its door is the trip's last: Uber's trip details name the
+      // first order's store and the ADD-ON's street (the 2 Dec trip, "Newk's
+      // Eatery" to the add-on's George Busbee Pkwy, nothing else saying two).
+      (c.dropoffs || []).forEach(function (d) { if (root.dropoffs.indexOf(d) < 0) root.dropoffs.push(d); });
     });
     (runs || []).forEach(function (u) {
       if (!u || typeof u.id !== 'string' || num(u.tookAt) === null) return;
@@ -1009,7 +1047,8 @@
                  minutes: null, miles: null, names: pickup ? [pickup] : [], doors: pickup ? [pickup] : [],
                  dropoff: typeof o.dropoff === 'string' && o.dropoff ? o.dropoff : null, how: null, source: 'offer' });
     });
-    return out;
+    // Covered above (so its offer is not a candidate either), and left out.
+    return out.filter(function (c) { return !c.addonOf; });
   }
 
   /* THE SCORE. Points for each thing the two agree on, out of 125:
@@ -1244,7 +1283,11 @@
              rigMiles: typeof c.miles === 'number' ? c.miles : null,
              score: s ? s.total : null, startBy: s ? s.startBy : null,
              margin: margin === null || margin === undefined ? null : Math.round(margin * 10) / 10,
-             offsetS: Math.round((offsetMs || 0) / 1000) };
+             offsetS: Math.round((offsetMs || 0) / 1000),
+             // ...and, on a trip that carried an Uber add-on, which, at what
+             // card pay: cardPay above is the sum (ordersFrom).
+             addons: c.addons ? c.addons.map(function (a) { return { offer: a.offer, order: a.order, cardPay: a.cardPay }; })
+               : undefined };
   }
 
   /* One day's entries against that day's orders. `entries` carry their match

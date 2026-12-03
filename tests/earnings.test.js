@@ -338,6 +338,34 @@ eq('[match] F6: a re-read card\'s match carries the corrected pay to compare at;
     evC.length, evC[0].pay === evO[0].pay],
    [evO[0].pay + 7.82, true, evEntries.map(function (e) { return [evM[e.key].status, evM[e.key].offer || null, evM[e.key].score]; }),
     evO.length, true]);
+// AN UBER ADD-ON PAID INSIDE ITS TRIP (the owner's 2 Dec evening, invented
+// names): a $14.00 order, an add-on card of $9.07 taken onto it while it was
+// in the car (its record's links.addonTo the first order's id), and Uber's
+// earnings ONE trip of $23.07 from the first store to the ADD-ON's street.
+var D02 = '2026-12-02';
+function t02(h, m, s) { return new Date(2026, 11, 2, h, m, s || 0).getTime(); }
+var aoRoot = record({ offer: 'ao1', offered: t02(17, 36), took: t02(17, 36, 41), ended: t02(18, 12), how: 'drop', pay: 14,
+                      store: 'Pretend Pasta', drop: '5 Mock Trl, Faketown', cardMinutes: 23, cardMiles: 3.3 });
+var aoAdd = record({ offer: 'ao2', offered: t02(17, 47, 12), took: t02(17, 47, 21), ended: t02(18, 17), how: 'drop',
+                     pay: 9.07, store: 'Owl Pretend Pizza', drop: '40 Sample Pkwy NW, Faketown', cardMinutes: 22, cardMiles: 3.7 });
+aoAdd.links = { addon: true, addonTo: aoRoot.id };
+var aoEntries = keyed([Object.assign({ app: 'uber', date: D02, type: 'Delivery' },
+  { startedAt: '17:26', minutes: 50, seconds: 53, miles: 7.93, amount: 23.07, tip: 14.15,
+    pickup: { name: 'Pretend Pasta', detail: 'Faketown' }, dropoff: { street: 'Sample Pkwy NW', town: 'Faketown' } })]);
+var aoO = E.ordersFrom([aoRoot, aoAdd], [], [{ id: 'ao2', at: t02(17, 47, 12), pay: 9.07 }]);
+var aoM = E.matchDay(aoEntries, aoO)[aoEntries[0].key];
+eq('[addon] one trip paid for an order and its add-on: matched to the first order, compared at the two cards\' sum, '
+   + 'the add-on named, and no candidate of its own (nor its offer row)',
+   [aoM.status, aoM.offer, aoM.cardPay, (aoM.addons || []).map(function (a) { return [a.offer, a.cardPay]; }),
+    aoO.map(function (c) { return c.offer; }), aoM.cardMinutes, Math.round(aoM.cardMiles * 10) / 10],
+   ['matched', 'ao1', 23.07, [['ao2', 9.07]], ['ao1'], 45, 7]);
+eq('[addon] ...paid as carded, not $9.07 over the first card',
+   E.compareOf(Object.assign({}, aoEntries[0], { match: aoM })).pay.word, 'as carded');
+ok_('[addon] ...the add-on\'s street counts as the trip\'s door (' + JSON.stringify(E.score(aoEntries[0], aoO[0], 0).parts) + ')',
+    E.score(aoEntries[0], aoO[0], 0).parts.dropoff > 0);
+var aoLone = E.ordersFrom([aoRoot, Object.assign({}, aoAdd, { links: { addon: true, addonTo: 'not-on-file@1' } })], []);
+eq('[addon] an add-on whose trip is not on file links nothing: both stay candidates as before',
+   [aoLone.map(function (c) { return c.offer; }), aoLone[0].cardPay, aoLone[0].addons], [['ao1', 'ao2'], 14, undefined]);
 var p1 = E.score(evEntries[0], evO[0], 0);
 ok_('[match] the batch accepted on the phone 18 min before the rig\'s Took: part of the start (' + p1.parts.start
     + '), the finish in full (' + p1.parts.finish + ')',
