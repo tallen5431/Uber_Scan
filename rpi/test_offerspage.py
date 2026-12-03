@@ -2294,6 +2294,10 @@ const TEXT = (sel) => {
       await page.waitForTimeout(500);
       out[name].incarScroll.top = await page.evaluate(
         () => Math.round(document.getElementById('incar').getBoundingClientRect().top));
+      // ...where the sticky tab row ends: the section's top is just under
+      // it, not behind it.
+      out[name].incarScroll.navBottom = await page.evaluate(
+        () => Math.round(document.getElementById('tabs').getBoundingClientRect().bottom));
       const lines = () => page.evaluate(() => [].slice.call(
         document.querySelectorAll('#incar li .what')).map(
         (w) => w.textContent.replace(/\s+/g, ' ').trim()));
@@ -3231,9 +3235,9 @@ try:
         '$4.00 → 306 Elm Ct · ● armed by street'])
     _isc = ic.get('incarScroll') or {}
     ok_('[in car list] opened at #incar with the page scrolled down, the section is scrolled '
-        'to the top of the glass once it shows (%r)' % (_isc,),
+        'to the top of the glass once it shows, just under the sticky tab row, not behind it (%r)' % (_isc,),
         (_isc.get('before') or 0) > 200 and _isc.get('top') is not None
-        and 0 <= _isc['top'] <= 20)
+        and _isc.get('navBottom') is not None and _isc['navBottom'] <= _isc['top'] <= _isc['navBottom'] + 20)
     eq('[in car list] ...Drop on one of them sends its holdId, as the panel\'s chooser does',
        ic.get('incarFourDrop'), ['{"holdIds":["r2@2"]}'])
     eq('[in car list] ...and a Drop the server refuses says so and can be pressed again',
@@ -4637,9 +4641,9 @@ try:
     no_('[report link] the browser driver ran (%r)' % _lout.get('__crashed'),
         _lout.get('__crashed') or _lout.get('skip'))
     _lh, _ls, _ln = _lout.get('here') or {}, _lout.get('sync') or {}, _lout.get('none') or {}
-    eq('[report link] on the NucBox the offers page shows the link, named for both halves, to its own '
-       'places/ at the Strategy tab',
-       (_lh.get('shown'), _lh.get('href'), (_lh.get('text') or '').startswith('Strategy & places report')),
+    eq('[report link] on the NucBox the offers page shows the link, named "Places report (NucBox)" so that '
+       '"Strategy" is only this page\'s tab, to its own places/ at the report\'s Strategy tab',
+       (_lh.get('shown'), _lh.get('href'), (_lh.get('text') or '').startswith('Places report (NucBox)')),
        (True, 'places/#strategy', True))
     eq('[report link] on the rig it shows too, to the NucBox\'s copy, and says it is the NucBox\'s',
        (_ls.get('shown'), _ls.get('href'), 'On the NucBox' in (_ls.get('text') or '')),
@@ -5259,6 +5263,7 @@ const { chromium } = require('playwright');
     return {
       says: flat(document.getElementById('reviewSays')),
       groups: Array.from(document.querySelectorAll('#reviewList .group')).map(flat),
+      upload: (function () { const u = document.getElementById('reviewUpload'); return u ? !u.hidden : null; })(),
       rows: Array.from(document.querySelectorAll('#reviewList .ask')).map((r) => ({
         id: r.getAttribute('data-id'), paid: r.classList.contains('paid'),
         under: flat(r.querySelector('.what em')),
@@ -5364,6 +5369,7 @@ try:
        [r['under'] for r in (_p0.get('rows') or [])[:2]], ['Uber paid $14.50', 'Uber paid $11.25'])
     eq('[paid review] ...with neither answer pressed: nothing was marked on Uber\'s word',
        [(r['took'], r['passed']) for r in _p0.get('rows') or []], [('false', 'false')] * 3)
+    eq('[paid review] a day whose earnings are on file is not told to upload them first', _p0.get('upload'), False)
     ok_('[paid review] ...counted on the line (%r)' % _p0.get('says'),
         '2 Uber paid for, not answered' in (_p0.get('says') or ''))
     _pg = (_p0.get('groups') or [''])[0]
@@ -5493,8 +5499,107 @@ const { chromium } = require('playwright');
   await page.click('#goldMini').catch(() => {});
   await page.waitForTimeout(500);
   out.goldLink = await state(page);
+  // Close the shift on a server that takes earnings and has none for the
+  // day: the line that says to upload first, its link to the box itself.
+  await page.goto(base + '/journal.html#today', { waitUntil: 'domcontentloaded' });
+  await page.click('#ranges button[data-days="0"]');
+  await page.waitForSelector('#review:not([hidden])', { timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(1500);
+  const inView = (id) => page.evaluate((i) => {
+    const e = document.getElementById(i); if (!e) return null;
+    const r = e.getBoundingClientRect(), nav = document.getElementById('tabs').getBoundingClientRect();
+    return r.height > 0 && r.top >= nav.bottom - 2 && r.top < window.innerHeight; }, id);
+  const upload = () => page.evaluate(() => {
+    const p = document.getElementById('reviewUpload');
+    const flat = (n) => n ? (n.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    const before = (x, y) => !!(x && y && (x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING));
+    return p ? { shown: !p.hidden, text: flat(p), href: p.querySelector('a') && p.querySelector('a').getAttribute('href'),
+                 first: before(p, document.getElementById('reviewList')) && before(p, document.getElementById('reviewLead')),
+                 marked: document.querySelectorAll('#reviewList [aria-pressed="true"]').length,
+                 tail: [].map.call(document.querySelectorAll('#review > p.note a'), (a) => a.getAttribute('href')) } : null;
+  });
+  // The newest evening has its phone-accepted trip's earnings row on file;
+  // the one before it has none.
+  out.uploadNewest = await upload();
+  await page.evaluate(() => { const d = document.getElementById('review'); if (d) d.open = true; });
+  await page.click('#reviewBack', { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(800);
+  out.upload = await upload();
+  await page.evaluate(() => { const d = document.getElementById('review'); if (d) d.open = true; });
+  await page.click('#reviewUpload a', { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(600);
+  out.uploadLand = Object.assign(await state(page), { lead: await inView('earningsLead') });
+  // The same link on All, pressed, scrolled away from, pressed again: the
+  // second press has the address already in the bar and no hashchange.
+  await page.click('#tabs button[data-view="all"]');
+  await page.waitForTimeout(300);
+  await page.evaluate(() => { const d = document.getElementById('review'); if (d) d.open = true; });
+  await page.click('#review > p.note:last-of-type a', { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(600);
+  out.againFirst = Object.assign(await state(page), { lead: await inView('earningsLead') });
+  await page.evaluate(() => document.getElementById('review').scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(300);
+  out.againAway = await inView('earningsLead');
+  await page.click('#review > p.note:last-of-type a', { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(600);
+  out.againSecond = Object.assign(await state(page), { lead: await inView('earningsLead') });
+  // The range row's caption, and the bar's link to the map page.
+  out.cap = await page.evaluate(() => {
+    const c = document.getElementById('rangesCap'), r = document.getElementById('ranges');
+    const m = document.querySelector('.bottombar a[href="map.html"]');
+    return { cap: c ? (c.textContent || '').trim() : null,
+             capFirst: !!(c && (c.compareDocumentPosition(r) & Node.DOCUMENT_POSITION_FOLLOWING)),
+             capShown: !!c && c.getClientRects().length > 0,
+             map: m ? (m.textContent || '').trim() : null, mapShown: !!m && m.getClientRects().length > 0 };
+  });
   out.errs = errs;
   await ctx.close();
+  // The tab row on the phones: every tab on the glass at 390 and 360, each a
+  // finger wide; at 320 it cannot be, and the row says it scrolls.
+  for (const w of [390, 360, 320]) {
+    const cw = await browser.newContext({ viewport: { width: w, height: 760 } });
+    const pw = await cw.newPage();
+    await pw.goto(base + '/journal.html#today', { waitUntil: 'domcontentloaded' });
+    await pw.waitForTimeout(800);
+    const row = () => pw.evaluate(() => {
+      const nav = document.getElementById('tabs'), nr = nav.getBoundingClientRect();
+      const bs = [].filter.call(nav.querySelectorAll('button'), (b) => !b.hidden).map((b) => b.getBoundingClientRect());
+      return { allOn: bs.every((r) => r.left >= nr.left - 0.5 && r.right <= nr.right + 0.5),
+               narrowest: Math.round(Math.min.apply(null, bs.map((r) => r.width))),
+               shortest: Math.round(Math.min.apply(null, bs.map((r) => r.height))),
+               over: nav.scrollWidth - nav.clientWidth, more: nav.hasAttribute('data-more'),
+               cue: getComputedStyle(nav, '::after').content,
+               sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+    });
+    out['row ' + w] = await row();
+    await pw.evaluate(() => { const n = document.getElementById('tabs'); n.scrollLeft = n.scrollWidth; });
+    await pw.waitForTimeout(200);
+    out['row ' + w + ' end'] = await row();
+    await cw.close();
+  }
+  // Trends opened on Today: empty, with 7 days and 30 days to press there,
+  // and nothing pressed for the driver.
+  const ct = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const pt = await ct.newPage();
+  const errsT = [];
+  pt.on('pageerror', (e) => errsT.push(String(e)));
+  await pt.goto(base + '/journal.html#trends', { waitUntil: 'domcontentloaded' });
+  await pt.waitForTimeout(1200);
+  const tr = () => pt.evaluate(() => {
+    const g = document.getElementById('trRangeGo');
+    return { view: document.getElementById('app').getAttribute('data-view'),
+             range: document.querySelector('#ranges button[aria-pressed="true"]').getAttribute('data-days'),
+             go: g ? [].map.call(g.querySelectorAll('button'), (b) => (b.textContent || '').trim()) : null,
+             goShown: !!g && !g.hidden && g.getClientRects().length > 0,
+             says: (document.getElementById('trSays').textContent || '').trim(),
+             body: !document.getElementById('trBody').hidden };
+  });
+  out.trEmpty = await tr();
+  await pt.click('#trRangeGo button[data-days="7"]', { timeout: 3000 }).catch(() => {});
+  await pt.waitForTimeout(2500);
+  out.trSeven = await tr();
+  out.trErrs = errsT;
+  await ct.close();
   // A browser that refuses localStorage.
   const ctx2 = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const p2 = await ctx2.newPage();
@@ -5628,6 +5733,52 @@ try:
             % _t['panel']['shortest'], _t['panel']['shortest'] >= 44 and not _t['panel']['sideways']
             and not any(_t['panel ' + v] for v in ('offers', 'money', 'strategy', 'runs', 'today')))
         eq('[tabs] ...and stay at the top of the glass when the page scrolls', _t['panelScrolled']['navTop'], 0)
+        # The navigation round (Dec 2026): links that land where they say,
+        # and a row that fits the phone it is read on.
+        _up = _t.get('upload') or {}
+        eq('[upload first] the newest evening, its one earnings row on file, is not told to upload first',
+           (_t.get('uploadNewest') or {}).get('shown'), False)
+        eq('[upload first] the evening before, with no Uber earnings on file, on a server that takes them: '
+           'Close the shift says to add the screenshots first, at its top, with a link to the upload box itself; it marks nothing',
+           (_up.get('shown'), _up.get('href'), _up.get('first'), _up.get('marked'),
+            'No Uber earnings on file for this day yet' in (_up.get('text') or '')),
+           (True, '#earningsLead', True, 0, True))
+        eq('[upload first] ...and the shift\'s closing link goes to the box too, not to the top of Money',
+           _up.get('tail'), ['#earningsLead', '#earningsLead'])
+        eq('[upload first] pressed, it opens Money with the box on the glass under the tabs',
+           (_t['uploadLand']['view'], _t['uploadLand']['hash'], _t['uploadLand']['lead']),
+           ('money', '#earningsLead', True))
+        eq('[upload first] on All the closing link lands on the box; scrolled away and pressed again, with the '
+           'address already in the bar, it lands again',
+           (_t['againFirst']['view'], _t['againFirst']['lead'], _t['againAway'], _t['againSecond']['lead']),
+           ('all', True, False, True))
+        _cap = _t.get('cap') or {}
+        eq('[ranges] the range row is captioned "Look back:", above it, so it does not read as a second row of tabs',
+           (_cap.get('cap'), _cap.get('capFirst'), _cap.get('capShown')), ('Look back:', True, True))
+        eq('[bar] the map page\'s link is "Map check", as the page heads itself, with a flag and not the panel\'s '
+           'scan glyph', (_cap.get('map'), _cap.get('mapShown')), ('\u2691 Map check', True))
+        for _w in (390, 360):
+            _rw = _t.get('row %d' % _w) or {}
+            eq('[tab row] at %dpx every tab is on the glass, none narrower or shorter than 44px (%r), no cue, '
+               'no sideways scroll' % (_w, (_rw.get('narrowest'), _rw.get('shortest'))),
+               (_rw.get('allOn'), _rw.get('over', 99) <= 0, (_rw.get('narrowest') or 0) >= 44,
+                (_rw.get('shortest') or 0) >= 44, _rw.get('more'), _rw.get('sideways')),
+               (True, True, True, True, False, False))
+        _r3, _r3e = _t.get('row 320') or {}, _t.get('row 320 end') or {}
+        eq('[tab row] at 320px, where they cannot all fit, a "\u203a" at the right edge says the row scrolls, and is '
+           'gone once it is scrolled to the end; the page itself never scrolls sideways',
+           (_r3.get('over', 0) > 0, _r3.get('more'), _r3.get('cue'), _r3e.get('more'), _r3.get('sideways'),
+            (_r3.get('shortest') or 0) >= 44),
+           (True, True, '"\u203a"', False, False, True))
+        _te, _ts = _t.get('trEmpty') or {}, _t.get('trSeven') or {}
+        eq('[trends empty] Trends opened on Today is empty and offers 7 days and 30 days there, nothing pressed '
+           'for the driver',
+           (_te.get('view'), _te.get('range'), _te.get('go'), _te.get('goShown'), _te.get('body')),
+           ('trends', '1', ['7 days', '30 days'], True, False))
+        eq('[trends empty] ...7 days pressed there presses the range row\'s own 7 days: the tab stays, the '
+           'buttons go, the trends are drawn',
+           (_ts.get('view'), _ts.get('range'), _ts.get('goShown'), _t.get('trErrs')),
+           ('trends', '7', False, []))
         ok_('[tabs] on a phone (390px) too: pressable, no sideways scroll',
             _t['first']['shortest'] >= 44 and not any(_t[v]['sideways'] for v in ('offers', 'money', 'strategy',
                                                                                    'runs', 'all', 'today')))

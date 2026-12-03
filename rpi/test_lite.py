@@ -1247,7 +1247,18 @@ const { chromium } = require('playwright');
                 // The Money tab's earnings box, and the rides-against-deliveries
                 // block inside it: lite refuses /api/earnings, so both stay shut.
                 money: await page.evaluate(() => ['earnings', 'paidRange', 'ridesPaid'].map((i) => {
-                  const e = document.getElementById(i); return e ? !e.hidden : null; })) };
+                  const e = document.getElementById(i); return e ? !e.hidden : null; })),
+                // The links to the two pages lite shuts (SHUT_PAGES): the
+                // bar's map check and Today's shift line; and Close the
+                // shift's "upload first", which needs the earnings box.
+                shut: await page.evaluate(() => {
+                  const m = document.querySelector('.bottombar a[href="map.html"]');
+                  const s = document.getElementById('toShift');
+                  const u = document.getElementById('reviewUpload');
+                  return { map: m ? getComputedStyle(m).display !== 'none' : null,
+                           shift: s ? !s.closest('[hidden]') : null,
+                           upload: u ? !u.hidden : null };
+                }) };
   if (out.link) {
     await page.click('#toTrendsGo');
     await page.waitForTimeout(400);
@@ -1295,6 +1306,10 @@ else:
        [_l.get('blocks'), _l.get('week'), _l.get('link'), _l.get('bars', 0) > 0, _l.get('errors')],
        [True, True, False, True, []])
     eq('[lite] ...and the Trends tab is gone from the page', _l.get('trendsTab'), False)
+    eq('[lite] the offers page links to neither page lite shuts (map.html, shift.html) and never says to upload '
+       'earnings it refuses; the full program keeps both links',
+       [_l.get('shut'), (_f.get('shut') or {}).get('map'), (_f.get('shut') or {}).get('shift')],
+       [{'map': False, 'shift': False, 'upload': False}, True, True])
     eq('[lite] the Money tab\'s earnings box stays shut, and with it what the app paid and rides against deliveries; '
        'the full program shows the box (empty: no earnings here)', [_l.get('money'), _f.get('money')],
        [[False, False, False], [True, False, False]])
