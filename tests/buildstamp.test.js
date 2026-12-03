@@ -229,6 +229,7 @@ async function browser(port) {
   if (!b) { console.log('(the panel reload checks skipped: no chromium)'); return; }
 
   var served = 'A';   // the build the next /api/status answers with
+  var dropUntil = 0;  // /api/status refused until then: a server still booting
   var PAGES = { live: 'live.html', lite: 'lite/lite.html' };
 
   // One tab per page, each in a context of its own (its own sessionStorage),
@@ -240,6 +241,7 @@ async function browser(port) {
       var ctx = await b.newContext({ viewport: { width: 800, height: 480 }, serviceWorkers: 'block' });
       await ctx.route(/^https?:\/\/(?!127\.0\.0\.1)/, function (rt) { rt.abort(); });
       await ctx.route('**/api/status', async function (rt) {
+        if (Date.now() < dropUntil) { await rt.abort().catch(function () {}); return; }
         try {
           var res = await rt.fetch();
           var j = await res.json();
@@ -326,6 +328,26 @@ async function browser(port) {
     await restart(NO_CARD);
     await sleep(5000);
     for (k of Object.keys(T)) check('[' + k + '] ...nor in the seconds after it went', T[k].loads === 1, T[k].loads);
+    for (k of Object.keys(T)) await T[k].ctx.close();
+
+    // 3. The status lost on the reconnect (a server still booting on a busy
+    // machine, the full gate of 3 Dec 2026): asked again, so the new build
+    // is still learned and taken once. Every status refused for the first
+    // seconds after the stream can come back.
+    served = 'A';
+    base = await restart(NO_CARD);
+    T = await tabs(base);
+    await sleep(2500);
+    served = 'C';
+    await stop();
+    dropUntil = Date.now() + 9000;
+    await start(port, NO_CARD);
+    for (k of Object.keys(T)) {
+      t = T[k];
+      check('[' + k + '] a status lost on the reconnect is asked again: the new build loads once',
+            await waitFor(function () { return t.loads === 2; }, WAIT_MS + 9000), t.loads);
+    }
+    dropUntil = 0;
     for (k of Object.keys(T)) await T[k].ctx.close();
   } finally {
     await b.close();

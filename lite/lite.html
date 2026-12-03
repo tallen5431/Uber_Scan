@@ -547,11 +547,26 @@
     render();
   }
 
-  function seed() {
+  // A status lost on a reconnect is asked again, while the stream is up:
+  // the build and the scanner block are learned ONLY here, and a server just
+  // restarted on a busy machine can drop or outwait this one request (the
+  // buildstamp suite in the full gate, 3 Dec 2026: lite never told of a new
+  // build, "camera ok · no card"). A timer only after a failure, so lean.
+  var SEED_RETRY_MS = [2000, 4000, 8000, 15000];
+  function seed(tries) {
+    tries = tries || 0;
     var x = new XMLHttpRequest();
+    var again = function () {
+      if (socketUp && tries < SEED_RETRY_MS.length) {
+        setTimeout(function () { seed(tries + 1); }, SEED_RETRY_MS[tries]);
+      }
+    };
     x.open('GET', '/api/status');
     x.timeout = 4000;
+    x.onerror = again;
+    x.ontimeout = again;
     x.onload = function () {
+      if (x.status !== 200) { again(); return; }
       try {
         var s = JSON.parse(x.responseText);
         // Whether a scanner runs at all, and its error: the stream only
@@ -560,7 +575,7 @@
         // ...and the build (buildIdle above): a restart is a reconnect, and
         // a reconnect is this.
         if (builds) builds.seen(s.build);
-      } catch (e) { /* the stream says the rest */ }
+      } catch (e) { again(); /* the stream says the rest */ }
       render();
     };
     x.send();

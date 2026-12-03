@@ -6534,9 +6534,18 @@
    * already made. Dropped when the stream moved the record meanwhile
    * (recordSeq): that message is newer than this answer. */
   var recordSeq = 0;
-  function reseedRecord() {
+  // Asked again after a failure, while the stream is up: the build is told
+  // only here after a restart, and one status lost to a server still booting
+  // left the panel on the old code until the next restart (lite.html's seed,
+  // the same measurement). A timer only after a failure.
+  var RESEED_RETRY_MS = [2000, 4000, 8000, 15000];
+  function reseedRecord(tries) {
+    tries = tries || 0;
     var seq = recordSeq;
-    fetch('/api/status').then(function (r) { return r.json(); }).then(function (s) {
+    fetch('/api/status').then(function (r) {
+      if (!r.ok) throw new Error('status ' + r.status);
+      return r.json();
+    }).then(function (s) {
       // The build first: a restart is a reconnect, and this is where it is
       // told (buildReload), whatever the record says.
       buildSeen(s);
@@ -6557,7 +6566,11 @@
       // ...and the status row, as the stream's new card does: the card that
       // came and went in the outage is a row on disk the counts lack.
       if (newCard) shiftSoon();
-    }).catch(function () {});
+    }).catch(function () {
+      if (socketUp && tries < RESEED_RETRY_MS.length) {
+        setTimeout(function () { reseedRecord(tries + 1); }, RESEED_RETRY_MS[tries]);
+      }
+    });
   }
 
   function connect() {
