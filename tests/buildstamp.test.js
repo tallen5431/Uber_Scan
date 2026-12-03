@@ -297,6 +297,12 @@ async function browser(port) {
       check('[' + k + '] a rollback loads once too',
             await waitFor(function () { return t.loads === 3; }, WAIT_MS), t.loads);
     }
+    // The reloaded pages read their own build before the next one is served:
+    // a load counted at navigation and B served at once let a slow page's
+    // first status answer B, so it began on B and had nothing to say (the
+    // full gate, 3 Dec 2026, three times under load; never alone).
+    for (k of Object.keys(T)) await T[k].page.waitForLoadState('load').catch(function () {});
+    await sleep(4000);
     served = 'B';
     await restart(NO_CARD);
     for (k of Object.keys(T)) {
