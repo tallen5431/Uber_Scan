@@ -1507,6 +1507,47 @@
     return out;
   }
 
+  /* CARD AGAINST WHAT HAPPENED, one order at a glance (the owner, Dec
+   * 2026: "a simple comparison between what was read and what was verified
+   * by actual earnings, time, distance, money earned"). `e` an earnings
+   * entry carrying its match, `rec` the order's record where there is one.
+   * Rows of {what, card, actual, from, word, diff}, each figure where both
+   * sides have it: the pay (Uber's), the time (Uber's minutes, and the rig's
+   * Took-to-door where it timed a delivery), the distance (Uber's, and the
+   * GPS odometer's), and $/hr. compareOf's words and tolerances, so this says
+   * what the Money tab says. `addons` where the trip carried an Uber add-on
+   * (its card pay is inside `card`). Descriptive only. */
+  function cardActual(e, rec) {
+    var c = compareOf(e);
+    if (!c) return null;
+    var m = e.match || {};
+    var out = { rows: [], canceled: !!c.canceled, addons: Array.isArray(m.addons) ? m.addons : [] };
+    if (c.canceled) return out;
+    var money = rec && rec.money || {}, drive = rec && rec.drive || {};
+    var rigMin = money.delivery === true && typeof money.minutes === 'number' ? r2(money.minutes) : null;
+    var gpsMi = typeof drive.miles === 'number' ? r2(drive.miles) : null;
+    if (c.pay) {
+      out.rows.push({ what: 'pay', card: c.pay.card, actual: c.pay.paid, from: 'uber',
+                      word: c.pay.pending ? 'tip pending' : c.pay.guessed ? 'amount guessed' : c.pay.word,
+                      diff: c.pay.diff === undefined ? null : c.pay.diff, flag: !!c.pay.flag });
+    }
+    var cm = num(m.cardMinutes);
+    if (c.time || (cm !== null && rigMin !== null)) {
+      out.rows.push({ what: 'time', card: cm, actual: c.time ? c.time.uber : null, from: 'uber',
+                      rig: rigMin, word: c.time ? c.time.word : null, diff: c.time ? c.time.diff : null });
+    }
+    var ci = num(m.cardMiles);
+    if (c.miles || (ci !== null && gpsMi !== null)) {
+      out.rows.push({ what: 'distance', card: ci, actual: c.miles ? c.miles.uber : null, from: 'uber',
+                      gps: gpsMi, word: c.miles ? c.miles.word : null, diff: c.miles ? c.miles.diff : null });
+    }
+    if (c.perHour && c.perHour.actual !== null) {
+      out.rows.push({ what: 'perHour', card: c.perHour.card, actual: c.perHour.actual, from: 'uber',
+                      diff: r2(c.perHour.actual - c.perHour.card), word: null });
+    }
+    return out;
+  }
+
   /* A day's card against actual, for /api/earnings and the offers page:
    * over its matched, completed trips with a card's pay and a settled
    * figure — the card's pay and what was paid in all, how many faster, on
@@ -2075,7 +2116,7 @@
 
   return {
     acceptanceScreen: acceptanceScreen,
-    compareOf: compareOf, daySummary: daySummary, rangeSummary: rangeSummary, driverDayOf: driverDayOf,
+    compareOf: compareOf, cardActual: cardActual, daySummary: daySummary, rangeSummary: rangeSummary, driverDayOf: driverDayOf,
     tripKind: tripKind, ridesVsDeliveries: ridesVsDeliveries, kindWords: kindWords, KIND_MIN: KIND_MIN,
     TIP_LIFT: TIP_LIFT, MILES_MIN: MILES_MIN,
     weekOfDay: weekOfDay, EVEN_CENTS: EVEN_CENTS, CHECK_SHARE: CHECK_SHARE, CHECK_MIN: CHECK_MIN, CHECK_ABS: CHECK_ABS,

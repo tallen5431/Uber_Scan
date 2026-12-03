@@ -543,6 +543,11 @@
   .rv .rvsec { grid-column: 1 / -1; font-weight: 700; margin-top: 6px; }
   /* Uber's ride product (offerRow): a name, not a warning. */
   .offer .tag.ride { color: var(--muted); }
+  /* What Uber's earnings say this order paid (paidTag): green paid as carded
+     or more, amber less, muted inside an add-on's trip. */
+  .offer .tag.paid { color: var(--go); }
+  .offer .tag.paid.less { color: var(--warn); }
+  .offer .tag.paid.within { color: var(--muted); }
 
   /* A pairing row carries more in its summary than an offer row does — a range,
      two payouts, a span, a verdict chip and where both jobs end — so its places
@@ -2494,6 +2499,9 @@
          ? '<span class="tag ride" title="' + (r.productFrom === 'text'
              ? 'read again from this older row\'s kept card text' : 'as the card printed it') + '">'
            + esc(r.product) + '</span>' : '')
+      // ...what the app's earnings say it paid, where a screenshot was
+      // matched to it (paidTag).
+      + paidTag(r)
       + (aside && !r.hidden
          ? '<span class="tag">' + (r.whole === false ? 'partial' : 'odd') + '</span>' : '')
       // Only ever in the positive case. There is no chip for "you were free",
@@ -2557,6 +2565,9 @@
     if (r.typed) flags.push('typed on the keypad, not read by the camera');
 
     return (aside ? '<p class="why">' + whyAside(r) + '</p>' : '')
+      // What was read against what happened, first: the question the opened
+      // row is most often asked (vsActual).
+      + vsActual(r, recs)
       // One list per heading. `<h3>` inside a `<dl>` is not valid, and a screen
       // reader walking the list loses the headings that say what each group of
       // rows is — which on this panel is the difference between "what the card
@@ -4740,6 +4751,89 @@
     return Object.keys(x).filter(function (k) { return typeof x[k] === 'number'; }).map(function (k) {
       return ' + ' + k + ' ' + money(x[k], 2);
     }).join('');
+  }
+
+  /* THE OFFER'S PAID TRIP, by its card: the earnings entry matched to this
+     offer, or the one whose trip this offer rode inside as an Uber add-on
+     (match.addons, earnings.js ordersFrom). {e, within} or null. */
+  function paidForOffer(id) {
+    if (!id) return null;
+    for (var i = 0; i < earningsList.length; i++) {
+      var m = earningsList[i].match || {};
+      if (m.status !== 'matched' && m.status !== 'picked') continue;
+      if (m.offer === id) return { e: earningsList[i], within: null };
+      if (Array.isArray(m.addons) && m.addons.some(function (a) { return a && a.offer === id; })) {
+        return { e: earningsList[i], within: m.offer };
+      }
+    }
+    return null;
+  }
+
+  // On the folded row: "PAID $23.07", green as carded or more, amber less;
+  // "PAID IN ITS TRIP" on an add-on. Nothing where no trip was matched.
+  function paidTag(r) {
+    var p = paidForOffer(r && r.id);
+    if (!p || typeof p.e.amount !== 'number') return '';
+    if (p.within) {
+      return '<span class="tag paid within" title="paid inside the trip it was added to">paid in its trip</span>';
+    }
+    if (p.e.status === 'canceled') return '<span class="tag paid less">canceled</span>';
+    // A tip still processing is no verdict on the pay yet: said, not coloured.
+    if (p.e.tip === 'processing' || p.e.tipStatus === 'pending') {
+      return '<span class="tag paid within" title="Uber\'s earnings: ' + money(p.e.amount, 2)
+        + ' so far, the tip still processing">tip pending</span>';
+    }
+    var card = (p.e.match || {}).cardPay;
+    var less = typeof card === 'number' && !p.e.amountGuessed && p.e.amount < card - 0.005;
+    return '<span class="tag paid' + (less ? ' less' : '') + '" title="what Uber\'s earnings say it paid">paid '
+      + money(p.e.amount, 2) + '</span>';
+  }
+
+  /* CARD AGAINST WHAT HAPPENED, at the top of an opened row (the owner, Dec
+     2026: "a simple comparison between what was read and what was verified
+     by actual earnings, time, distance, money earned"). One line each:
+     the card's figure → Uber's (and the rig's own clock and odometer where
+     it timed the delivery), and compareOf's word. earnings.js cardActual;
+     descriptive, nothing here reaches the verdict. */
+  function vsActual(r, recs) {
+    var p = paidForOffer(r && r.id);
+    if (!p) return '';
+    var head = '<h3>Card against what happened <em>· Uber\'s earnings</em></h3><dl class="facts vs">';
+    if (p.within) {
+      return head + row('Paid', esc('inside the trip of the order it was added to: Uber paid '
+        + money(p.e.amount, 2) + ' for both, compared there'), 'prose') + '</dl>';
+    }
+    var E = window.Earnings;
+    var rec = (recs || []).filter(function (x) { return x && x.offer === r.id; })[0] || null;
+    var ca = E && typeof E.cardActual === 'function' ? E.cardActual(p.e, rec) : null;
+    if (!ca) return head + row('Paid', paidLine(rec || { offer: r.id }) || esc(money(p.e.amount, 2)), 'prose') + '</dl>';
+    if (ca.canceled) return head + row('Paid', esc('canceled, paid ' + money(p.e.amount, 2)), 'prose') + '</dl>';
+    // Tenths rounded half up, past binary's 39.55 = 39.54999...: the figure
+    // and the gap beside it must agree (30.0 → 39.6, slower +9.6).
+    var tenth = function (v) { return num(Math.round(v * 10 + 1e-6) / 10, 1); };
+    var fig = { pay: function (v) { return money(v, 2); }, time: function (v) { return tenth(v) + ' min'; },
+                distance: function (v) { return tenth(v) + ' mi'; }, perHour: function (v) { return money(v, 2) + '/hr'; } };
+    var label = { pay: 'Pay', time: 'Time', distance: 'Distance', perHour: 'Per hour' };
+    var lines = ca.rows.map(function (x) {
+      var f = fig[x.what];
+      var text = (x.card === null ? 'no card figure' : 'card ' + f(x.card))
+        + (x.actual !== null && x.actual !== undefined ? ' → ' + f(x.actual) + ' by Uber' : '');
+      if (x.rig !== undefined && x.rig !== null) text += ' · ' + f(x.rig) + ' by the rig';
+      if (x.gps !== undefined && x.gps !== null) text += ' · ' + f(x.gps) + ' on the GPS';
+      var word = x.word ? x.word : '';
+      if (x.diff !== null && x.diff !== undefined && x.word && x.word !== 'as carded' && x.word !== 'on time'
+          && x.word !== 'as said') {
+        word += ' ' + (x.diff > 0 ? '+' : '−') + f(Math.abs(x.diff));
+      } else if (x.what === 'perHour' && x.diff !== null) {
+        word = (x.diff >= 0 ? '+' : '−') + f(Math.abs(x.diff));
+      }
+      if (x.what === 'pay' && ca.addons.length) {
+        text += ' (the card is this order and its add-on' + (ca.addons.length === 1 ? '' : 's') + ', '
+          + ca.addons.map(function (a) { return money(a.cardPay, 2); }).join(' + ') + ' of it)';
+      }
+      return row(label[x.what], esc(text + (word ? ' — ' + word : '')), 'prose');
+    });
+    return head + (lines.join('') || row('Paid', esc(money(p.e.amount, 2)), 'prose')) + '</dl>';
   }
 
   /* "Card $7.00 → Paid $25.05 (base $5.51 + tip $19.54)", or "(base $2.00,
