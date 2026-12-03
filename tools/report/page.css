@@ -48,6 +48,9 @@ background:var(--surface);color:var(--ink);cursor:pointer}
  * here down, overriding what is above where the two meet. */
 /* Wider on a laptop: the tables are wide and 1000px left half a 1280 screen empty. */
 main{max-width:1120px}.head h1{margin-bottom:2px}
+/* The way back to the offers page, in the served build only: a finger's
+   height, so it is a target on a phone and not an 11px hint. */
+.back{margin:0}.back a{display:inline-block;min-height:44px;padding:11px 16px 11px 0;font-size:16px;font-weight:600}
 /* The nav: the one part that stays put. Groups on one row, the chosen
    group's tabs under it, sideways-scrolling on a phone and wrapping on a
    laptop. Above Leaflet's panes and controls (400-1000), under the tooltip. */

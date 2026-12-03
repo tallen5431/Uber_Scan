@@ -52,6 +52,10 @@
 #                     A lock older than this with its run still holding it is a
 #                     wedged run, and the next night says so and exits non-zero
 #   PLACES_CHECKS     1 (default): run the diagnostics (2b); 0: not
+#   PLACES_BACK       1 (default): the report's header links back to the offers
+#                     page of the server that serves it (--back /journal.html);
+#                     0: no link, for a report that is copied off and opened as
+#                     a file, where the link would go nowhere
 #   PLACES_JOURNAL    the journal twin_ids reads: the copy's file, the one the
 #                     NucBox's server was given as JOURNAL (default: the
 #                     checkout's rpi/journal.jsonl, the server's own default)
@@ -72,7 +76,7 @@ if [ -f "$ENV_FILE" ]; then
         key="${line%%=*}"
         val="${line#*=}"
         case "$key" in
-            RIG_HOST|RIG_GPSLOG|RIG_SSH_KEY|RIG_URL|PLACES_SERVER|PLACES_RELAY|PLACES_NOMINATIM|PLACES_GPS|PLACES_OUT|PLACES_LOG|PLACES_SINCE|PLACES_KEEP|RSYNC_TIMEOUT|SSH_TIMEOUT|PLACES_NODE|PLACES_TIMEOUT|PLACES_CHECKS|PLACES_JOURNAL|PLACES_PYTHON|CHECKS_TIMEOUT) ;;
+            RIG_HOST|RIG_GPSLOG|RIG_SSH_KEY|RIG_URL|PLACES_SERVER|PLACES_RELAY|PLACES_NOMINATIM|PLACES_GPS|PLACES_OUT|PLACES_LOG|PLACES_SINCE|PLACES_KEEP|RSYNC_TIMEOUT|SSH_TIMEOUT|PLACES_NODE|PLACES_TIMEOUT|PLACES_CHECKS|PLACES_BACK|PLACES_JOURNAL|PLACES_PYTHON|CHECKS_TIMEOUT) ;;
             *) continue ;;
         esac
         val="${val%\"}"; val="${val#\"}"; val="${val%\'}"; val="${val#\'}"
@@ -102,6 +106,7 @@ PLACES_NODE="${PLACES_NODE:-node}"
 PLACES_TIMEOUT="${PLACES_TIMEOUT:-10800}"
 case "$PLACES_TIMEOUT" in ''|*[!0-9]*) PLACES_TIMEOUT=10800 ;; esac
 PLACES_CHECKS="${PLACES_CHECKS:-1}"
+PLACES_BACK="${PLACES_BACK:-1}"
 PLACES_JOURNAL="${PLACES_JOURNAL:-$(dirname "$HERE")/rpi/journal.jsonl}"
 PLACES_PYTHON="${PLACES_PYTHON:-python3}"
 CHECKS_TIMEOUT="${CHECKS_TIMEOUT:-900}"
@@ -164,6 +169,9 @@ ARGS=("$HERE/places_report.js" "$PLACES_SERVER" --out "$NEW" --gps "$PLACES_GPS"
 [ -n "$PLACES_SINCE" ] && ARGS+=(--since "$PLACES_SINCE")
 [ -n "$PLACES_RELAY" ] && ARGS+=(--relay "$PLACES_RELAY")
 [ "$PLACES_CHECKS" = 1 ] && ARGS+=(--checks checks.html)
+# PLACES_OUT is what the server serves at /places/ (server.js servePlaces), so
+# the offers page is /journal.html on that same server: the report's way back.
+[ "$PLACES_BACK" = 1 ] && ARGS+=(--back /journal.html)
 # The rig's store waits, when RIG_URL is set and the rig answers (a rig off or
 # away is the ordinary case: the report is built without them).
 if [ -n "$RIG_URL" ]; then

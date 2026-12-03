@@ -1362,11 +1362,11 @@ function nbx() {
   /* --- the Targets tab (30 Oct 2026): advice.js targets, then the richer areas --- */
 
   var pageW = P.html(repW);
-  ok('the Targets tab is in What to take, after Strategy and ahead of Best offers (the Overview opens by default now)',
+  ok('the Targets tab is in What to take, after Holding out and ahead of Best offers (the Overview opens by default now)',
      pageW.indexOf('data-tab="targets"') >= 0
      && pageW.indexOf('<section data-tab="targets">') < pageW.indexOf('<section data-tab="best">')
      && pageW.indexOf('<button type="button" data-tab="targets">') < pageW.indexOf('<button type="button" data-tab="best">')
-     && /data-group="take"><button type="button" data-tab="strategy">Strategy<\/button><button type="button" data-tab="targets">/.test(pageW));
+     && /data-group="take"><button type="button" data-tab="strategy">Holding out<\/button><button type="button" data-tab="targets">/.test(pageW));
   var tgt = A.targets(wRows, wTaken, { target: 25, key: function (o) { return MV.townFor(o, A.area); },
                                       shuffles: 2000, townFloor: P.MIN_N,
                                       isTimed: function (t) { return P.realOf(t) !== null; },
@@ -1402,7 +1402,8 @@ function nbx() {
      pageW.indexOf('<section data-tab="overview">') < pageW.indexOf('<section data-tab="strategy">')
      && pageW.indexOf('<section data-tab="strategy">') < pageW.indexOf('<section data-tab="targets">')
      && pageW.indexOf('<section data-tab="strategy">') < pageW.indexOf('<section data-tab="best">')
-     && pageW.indexOf('<button type="button" data-tab="strategy">Strategy</button>')
+     && pageW.indexOf('<button type="button" data-tab="strategy">Holding out</button>') >= 0
+     && pageW.indexOf('<button type="button" data-tab="strategy">Holding out</button>')
         < pageW.indexOf('<button type="button" data-tab="targets">'));
   var sOrders = P.strategyOrders(wTaken, [], null);
   // The report hands strategy.js its rulers, worked out once (the reporting
@@ -1422,7 +1423,7 @@ function nbx() {
      /The curve on \$\/mi — for reading only/.test(pageW) && /a \$\/mile rule replayed 24% below \$\/hr/.test(pageW));
   ok('...and it says it is descriptive and changes no verdict',
      /<section data-tab="strategy"><h2>[^<]*<\/h2><p class="exp">Descriptive\.[^<]*changes a verdict/.test(pageW));
-  ok('the report\'s stdout carries the same lines', P.summary(repW).indexOf('Strategy (descriptive; the Strategy tab):\n  '
+  ok('the report\'s stdout carries the same lines', P.summary(repW).indexOf('Holding out (descriptive; the Holding out tab):\n  '
      + repW.strategy.lines[0]) >= 0);
   var sCsv = P.strategyCsv(repW).split('\n');
   eq('strategy_curve.csv: a line per threshold, $/hr then $/mi (for reading only)',
@@ -2002,8 +2003,13 @@ function nbx() {
     ok('...and the run is logged', /done: /.test(log1));
     // A key of its own for cron (RIG_SSH_KEY), passed to ssh and to rsync's ssh alike.
     fs.writeFileSync(calls, '');
-    await run({ RIG_SSH_KEY: '/keys/id_nightly' });
+    var servedPage = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
+    ok('...and the page it serves links back to the offers page (--back /journal.html)',
+       /<header class="head"><p class="back"><a id="toOffers" href="\/journal\.html">◂ Offers<\/a>/.test(servedPage));
+    await run({ RIG_SSH_KEY: '/keys/id_nightly', PLACES_BACK: '0' });
     var keyed = fs.readFileSync(calls, 'utf8');
+    ok('...PLACES_BACK=0: a build with no link, for a copy to be opened as a file',
+       fs.readFileSync(path.join(out, 'index.html'), 'utf8').indexOf('id="toOffers"') < 0);
     ok('...RIG_SSH_KEY is the key ssh and rsync use, and the only one',
        /^ssh -o BatchMode=yes -o ConnectTimeout=10 -i \/keys\/id_nightly -o IdentitiesOnly=yes driver@rig\.invalid true$/m.test(keyed)
        && /^rsync .* -e ssh -o BatchMode=yes -o ConnectTimeout=10 -i \/keys\/id_nightly -o IdentitiesOnly=yes driver@rig/m.test(keyed));
@@ -2537,6 +2543,38 @@ function nbx() {
      && ['../x.html', 'http://h/x.html', 'x.txt', 'a"b.html'].every(function (bad) {
        try { P.parseArgs(['--checks', bad]); return false; } catch (e) { return /--checks/.test(e.message); }
      }));
+  // The way back (the navigation round, Dec 2026): the report was a dead end,
+  // the browser's Back the only way out. A "◂ Offers" link at the top of the
+  // header, in the served build only (--back, which places_nightly.sh passes);
+  // a report opened off the disk has no offers page beside it.
+  var backRep = Object.assign({}, repSW, { source: { back: '/journal.html' } });
+  var backPage = P.html(backRep), plainPage = P.html(repSW);
+  ok('--back: the header opens with a "◂ Offers" link to the offers page, above the heading',
+     /<header class="head"><p class="back"><a id="toOffers" href="\/journal\.html">◂ Offers<\/a><\/p><h1>/.test(backPage));
+  ok('...and a report built without it (the copy opened as a file) has no link that would go nowhere',
+     plainPage.indexOf('id="toOffers"') < 0 && plainPage.indexOf('journal.html') < 0 && plainPage.indexOf('◂ Offers') < 0);
+  ok('...a finger\'s height on a phone, not a hint', /\.back a\{display:inline-block;min-height:44px;/.test(backPage));
+  eq('--back takes a path on the serving server or an http(s) address, and is off by default',
+     [P.parseArgs(['--back', '/journal.html']).back, P.parseArgs(['--back', 'https://h.invalid/journal.html']).back,
+      P.parseArgs([]).back], ['/journal.html', 'https://h.invalid/journal.html', null]);
+  ok('...and refuses what is not one, or could end the attribute',
+     ['journal.html', '//h.invalid/x', 'javascript:alert(1)', '/a"b', '/a b', "/a'b", '/a<b'].every(function (bad) {
+       try { P.parseArgs(['--back', bad]); return false; } catch (e) { return /--back/.test(e.message); }
+     }));
+  // One name (the same round): the report's title and heading say what it is,
+  // and "Strategy" is the offers page's tab alone; the report's tab of that
+  // name is "Holding out", its id unchanged, so every old link still lands.
+  ok('the page is "Places report (NucBox)" in its heading and "Uber Scan — Places report" in its title, in both builds',
+     [backPage, plainPage].every(function (pg) {
+       return pg.indexOf('<title>Uber Scan — Places report</title>') >= 0 && pg.indexOf('<h1>Places report (NucBox)</h1>') >= 0;
+     }));
+  var shown = plainPage.replace(/<script[\s\S]*?<\/script>/g, '');
+  eq('...and "Strategy" is not a word the reader sees anywhere on it', shown.match(/Strategy/g), null);
+  ok('...the tab is "Holding out", and #strategy, #s-curve and #s-blocks still land on it',
+     /<button type="button" data-tab="strategy">Holding out<\/button>/.test(plainPage)
+     && /<section data-tab="strategy"><h2>Holding out — /.test(plainPage)
+     && /<section data-tab="strategy">[\s\S]*id="s-curve"[\s\S]*id="s-blocks"[\s\S]*?<\/section>/.test(plainPage)
+     && /href="#strategy">Holding out ›<\/a>/.test(plainPage));
 
   /* --- offers around you: dots where the car was, home left out (19 Nov 2026) ---
    *
