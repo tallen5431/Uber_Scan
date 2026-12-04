@@ -1051,6 +1051,58 @@
      where the card is instead. */
   #viewWrap { position: relative; }
   #viewWrap.drawing > img { touch-action: none; cursor: crosshair; }
+  /* Full screen: a double-tap on the picture puts the phone over the whole
+     panel (the owner, Dec 2026: "so I can clearly see my phone without
+     handling it"), letterboxed, with the verdict in a strip along the top
+     (#fullBar) so nothing is decided without it. Measured, the phone goes
+     from 120x209 to 183x320 on the 3.5" hat and from 279x487 to 344x600 at
+     1024x600, and the Scene from 388x291 to 640x480 at 800x480 — but a
+     portrait phone at 800x480 already had the panel's height beside the
+     card, and gains only 268x468 to 275x480; the magnifier is what makes
+     the card larger there. A class and `position: fixed` rather than the browser's
+     Fullscreen API: the kiosk is already full screen, and the API wants a
+     fresh gesture every time and draws its own chrome on a phone.
+
+     `#app` in front, for the weight: `body.phoneview #viewWrap` sets the
+     pane's grid cell and `body.phoneview #viewWrap > img` its height first,
+     and either would beat a rule written with one id. `manipulation`, so a
+     phone browser does not take the double-tap for its own page zoom; the
+     drawing's `none` above is the heavier rule and still wins there. */
+  #view { touch-action: manipulation; }
+  #app #viewWrap.full {
+    position: fixed; inset: 0; z-index: 3000; margin: 0; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    background: #000; overflow: hidden;
+  }
+  #app #viewWrap.full > #view {
+    width: 100%; height: 100%; max-width: none; max-height: none;
+    object-fit: contain; transform: none; transition: none;
+    border: 0; border-radius: 0; background: #000;
+  }
+  #app #viewWrap.full > :not(#view):not(#fullBar) { display: none; }
+  /* The verdict as the card draws it, copied and never worked out here: its
+     word and its rate, in its colour, with the dot for a glance. Between
+     offers it is not drawn at all — nothing in it would be an offer. */
+  #fullBar { display: none; }
+  #app #viewWrap.full > #fullBar:not([hidden]) {
+    display: flex; position: absolute; left: 0; right: 0; top: 0;
+    align-items: center; justify-content: center; gap: .45em;
+    padding: 3px 8px; background: rgba(0, 0, 0, .78);
+    font-size: 20px; font-weight: 800; line-height: 1.2; white-space: nowrap;
+    overflow: hidden; text-overflow: ellipsis; color: var(--text);
+    pointer-events: none;
+  }
+  #fullBar .fdot { flex: none; width: .7em; height: .7em; border-radius: 50%; }
+  #fullBar.go   .fdot { background: var(--go); }
+  #fullBar.warn .fdot { background: var(--warn); }
+  #fullBar.no   .fdot { background: var(--no); }
+  #fullBar.doubt .fdot { background: var(--doubt); }
+  #fullBar.go { color: var(--go); }
+  #fullBar.warn { color: var(--warn); }
+  #fullBar.no { color: var(--no); }
+  #fullBar.doubt { color: var(--doubt); }
+  #fullBar.stale { opacity: .55; }
+  @media (max-height: 380px) { #app #viewWrap.full > #fullBar:not([hidden]) { font-size: 16px; } }
   #drawn {
     position: absolute;
     border: 2px solid #17c964;          /* the outline the scanner draws, same green */
@@ -2150,6 +2202,9 @@
     <!-- Where the driver says the card is, when the scanner cannot find it. -->
     <div id="drawnScreen" hidden></div>
     <div id="drawn" hidden></div>
+    <!-- The verdict over the picture while it is full screen: a copy of the
+         card's word and rate, drawn by fullStrip. -->
+    <div id="fullBar" hidden aria-hidden="true"><span class="fdot"></span><span id="fullWord"></span><span id="fullRate"></span></div>
     <figcaption id="viewNote">camera view · inset is what the reader sees</figcaption>
     <div id="drawHint" hidden>drag a box around the whole phone screen</div>
     <div id="drawTools">
@@ -7166,6 +7221,9 @@
     // it and leave the driver looking at a button that says ⛶ Phone over an
     // empty half of screen.
     if (viewMode === 'map') return;
+    // Full screen over a pane that is not drawn would be a black panel with
+    // the verdict strip on it, and the card under it out of reach.
+    leaveFull();
     viewWrap.classList.add('gone');
     plainNote('no camera view yet — the scanner writes one every few seconds');
   }
@@ -7407,6 +7465,8 @@
     viewModeBtn.setAttribute('aria-pressed', viewMode === 'screen' ? 'true' : 'false');
     viewModeBtn.textContent = LABEL[viewMode];
     if (onMap) {
+      // Full screen is a picture, and Map has none.
+      leaveFull();
       // `gone` hands the whole panel to the verdict, which is right when there
       // is no picture and wrong when the pane has a map in it.
       viewWrap.classList.remove('gone');
@@ -10833,7 +10893,8 @@
       if (streaming) startStream();
       else refreshView();
     }
-    if (on) unzoom();
+    // ...and out of full screen, where the drawing's buttons are not.
+    if (on) { unzoom(); leaveFull(); }
     viewWrap.classList.toggle('drawing', on);
     // The view is borrowed for the length of the drawing, so it may not be
     // given back mid-drag.
@@ -10906,16 +10967,128 @@
   function unzoom() {
     view.classList.remove('zoomTop', 'zoomBottom');
     if (zoomTimer) { clearTimeout(zoomTimer); zoomTimer = null; }
+    // ...and a tap still waiting to find out whether it was the first of
+    // two: a new card or a drawing that starts inside TAP_MS is not to be
+    // met by a zoom landing a moment after it.
+    if (tapTimer) { clearTimeout(tapTimer); tapTimer = null; }
   }
+
+  /* Full screen: two taps on the picture inside TAP_MS put it over the whole
+     panel (`full` in the stylesheet), the verdict in a strip along its top.
+     Back on any tap, on its own after FULL_MS, when ▣ Set box starts
+     drawing, when ⛶ goes to Map, and when the picture itself goes. The
+     phone and the scene both: it is the one picture element either way, and
+     a mount being aimed is a picture worth seeing large too — only Map,
+     which has no picture, is refused.
+
+     A double-tap rather than a control, because the bar holds six and a
+     seventh sheds one (AUDITS.md, Settled), and the picture is the one
+     thing on the panel a tap already belongs to.
+
+     The single tap's zoom waits TAP_MS to learn it was single. The other
+     way — zoom at once, undo it on the second tap — put the 2x half on the
+     glass for a third of a second and then the whole phone over the panel,
+     two jumps for one gesture, at the moment the driver is trying to read
+     the card. A third of a second late on a magnifier costs nothing a
+     driver can see; a tap on a picture that is ALREADY zoomed goes back at
+     once, as before, since there is nothing for a second tap to change
+     there but to go full screen after it. */
+  var TAP_MS = 350;
+  var FULL_MS = 60000;
+  var tapAt = 0;
+  var tapTimer = null;
+  var fullTimer = null;
+  var fullWatch = null;
+  var fullHinted = false;
+  var fullBar = document.getElementById('fullBar');
+  var fullWord = document.getElementById('fullWord');
+  var fullRate = document.getElementById('fullRate');
+  function isFull() { return viewWrap.classList.contains('full'); }
+  // The card's own word, rate and colour, read off what render drew — the
+  // same test fitLabel uses for "this is a verdict" — so the strip can never
+  // say something the card does not.
+  function fullStrip() {
+    var m = /(^| )(go|warn|no|doubt)( |$)/.exec(el.verdict.className);
+    setHidden(fullBar, !m);
+    if (!m) return;
+    setClass(fullBar, m[2] + (el.verdict.classList.contains('stale') ? ' stale' : ''));
+    setText(fullWord, el.verdictLabel.textContent);
+    setText(fullRate, el.perHour.textContent + el.rateUnit.textContent);
+  }
+  function enterFull() {
+    if (isFull() || viewWrap.classList.contains('gone')
+        || viewWrap.classList.contains('drawing') || viewMode === 'map') return;
+    unzoom();
+    viewWrap.classList.add('full');
+    fullStrip();
+    // Watched only while it is up, so the panel pays nothing for it the
+    // rest of the shift (a Pi Zero runs this page too).
+    if (window.MutationObserver) {
+      fullWatch = fullWatch || new MutationObserver(fullStrip);
+      fullWatch.observe(el.verdict, { attributes: true, attributeFilter: ['class'],
+                                      childList: true, characterData: true, subtree: true });
+    }
+    fullTimer = setTimeout(leaveFull, FULL_MS);
+  }
+  function leaveFull() {
+    if (!isFull()) return;
+    clearTimeout(fullTimer);
+    fullTimer = null;
+    if (fullWatch) fullWatch.disconnect();
+    viewWrap.classList.remove('full');
+    setHidden(fullBar, true);
+  }
+  // Undiscoverable otherwise, so said once, the first time the picture is
+  // magnified, on the line ▣ Set box uses over the pane's top, and gone in
+  // the same six seconds. Not over that line's own news.
+  function fullHint() {
+    if (fullHinted) return;
+    fullHinted = true;
+    try {
+      if (localStorage.getItem('uberscan.fullHint')) return;
+      localStorage.setItem('uberscan.fullHint', '1');
+    } catch (e) { /* private mode: once a page load */ }
+    if (!drawHint.hidden) return;
+    drawHint.textContent = 'double-tap the picture for full screen';
+    drawHint.hidden = false;
+    clearTimeout(hintBack);
+    hintBack = setTimeout(function () { drawHint.hidden = true; }, 6000);
+  }
+  // In front of the picture's own taps (capture), so the tap that leaves is
+  // not also read as the first tap of a zoom.
+  viewWrap.addEventListener('click', function (e) {
+    if (!isFull()) return;
+    e.stopPropagation();
+    tapAt = 0;
+    leaveFull();
+  }, true);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') leaveFull();
+  });
+
   view.addEventListener('click', function (e) {
     if (viewWrap.classList.contains('drawing') || viewMode === 'map') return;
+    var now = Date.now();
+    if (now - tapAt < TAP_MS) {
+      tapAt = 0;
+      enterFull();
+      return;
+    }
+    tapAt = now;
     if (view.classList.contains('zoomTop') || view.classList.contains('zoomBottom')) {
       unzoom();
       return;
     }
     var r = view.getBoundingClientRect();
-    view.classList.add(e.clientY < r.top + r.height / 2 ? 'zoomTop' : 'zoomBottom');
-    zoomTimer = setTimeout(unzoom, ZOOM_MS);
+    var half = e.clientY < r.top + r.height / 2 ? 'zoomTop' : 'zoomBottom';
+    if (tapTimer) clearTimeout(tapTimer);
+    tapTimer = setTimeout(function () {
+      tapTimer = null;
+      if (viewWrap.classList.contains('drawing') || viewMode === 'map' || isFull()) return;
+      view.classList.add(half);
+      zoomTimer = setTimeout(unzoom, ZOOM_MS);
+      fullHint();
+    }, TAP_MS);
   });
 
   view.addEventListener('pointerdown', function (e) {
