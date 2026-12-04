@@ -885,8 +885,10 @@ const framed = (page) => page.waitForFunction(
   // In the steady state the row is the dot, the ticks and what they came
   // to, the median, 📷 and "…": "scanner reading" is the green dot's to say.
   // "…" opens the whole of it over the card's foot; a second press, a press
-  // on the sheet, or MORE_MS on the page's own clock puts it away. When the
-  // scanner goes quiet the words come back on the row beside the red dot.
+  // outside it, or MORE_MS on the page's own clock puts it away — but a
+  // press on the sheet holds it, past MORE_MS, until a press outside or a
+  // new card. Under its lines, the ways off the panel. When the scanner goes
+  // quiet the words come back on the row beside the red dot.
   {
     const src = await (await fetch(base + '/live.html')).text();
     const moreMs = Number((/var MORE_MS = (\d+);/.exec(src) || [])[1]);
@@ -935,7 +937,11 @@ const framed = (page) => page.waitForFunction(
         more: shown(more) && !!more.closest('.connbar') && !more.closest('.bottombar'),
         expanded: more.getAttribute('aria-expanded'),
         sheet: shown(sheet),
-        lines: [].slice.call(sheet.children).map((d) => d.textContent.trim()),
+        lines: [].slice.call(sheet.querySelectorAll(':scope > div')).map((d) => d.textContent.trim()),
+        ways: [].slice.call(sheet.querySelectorAll('.m-ways a')).filter(shown)
+          .map((a) => [a.textContent.trim(), a.getAttribute('href')]),
+        waysLast: !!sheet.lastElementChild && sheet.lastElementChild.id === 'moreWays',
+        offers: document.getElementById('toOffers').getAttribute('href'),
         link: (sheet.querySelector('a') || {}).getAttribute
           ? sheet.querySelector('a').getAttribute('href') : null,
         bar: [].slice.call(document.querySelector('.bottombar').children)
@@ -951,9 +957,15 @@ const framed = (page) => page.waitForFunction(
     st.closed = await row();
     await page.click('#more', { timeout: 5000 }).catch(() => {});
     await page.clock.runFor(100);
-    await page.click('#moreSheet', { timeout: 5000 }).catch(() => {});
+    await page.click('#moreSheet', { timeout: 5000, position: { x: 4, y: 4 } }).catch(() => {});
     await page.clock.runFor(100);
     st.sheetPressed = await row();
+    await page.evaluate(() => window.__es.push({ alive: true, at: Date.now() }));
+    await page.clock.runFor(moreMs + 1000);
+    st.heldPast = await row();
+    await page.click('#shift', { timeout: 5000 }).catch(() => {});
+    await page.clock.runFor(100);
+    st.outside = await row();
     await page.click('#more', { timeout: 5000 }).catch(() => {});
     await page.evaluate(() => window.__es.push({ alive: true, at: Date.now() }));
     await page.clock.runFor(moreMs - 1000);
@@ -971,7 +983,55 @@ const framed = (page) => page.waitForFunction(
     await page.clock.runFor(100);
     st.connPressed = Object.assign(await row(), { url: page.url(),
       connExpanded: await page.evaluate(() => document.getElementById('conn').getAttribute('aria-expanded')) });
+    // ...held open by a press inside, and a new card arrives: it goes, so the
+    // card is never read under it.
+    await page.click('#moreSheet', { timeout: 5000, position: { x: 4, y: 4 } }).catch(() => {});
+    await page.clock.runFor(100);
+    st.heldForCard = await row();
+    await page.evaluate(() => window.__es.push(
+      { offer: { id: 'o-more', pay: 8.04, minutes: 23, perHour: 14.71 }, at: Date.now() }));
+    await page.clock.runFor(200);
+    st.newCard = await row();
+    // ...and an order in the car, between offers: ▤ Offers opens Today, and
+    // the sheet says In car; put down, both as they were.
+    await page.evaluate(() => window.__es.push(
+      { ready: false, state: 'empty', track: null, places: [], text: '' }));
+    await page.evaluate(() => window.__es.push({ holding: { pay: 28.08, minutes: 40,
+      holdId: 'h-more@1', dropoff: null, card: null, endPinned: false, endWhy: null,
+      arrived: false } }));
+    await page.clock.runFor(1200);
+    await page.click('#more', { timeout: 5000 }).catch(() => {});
+    await page.clock.runFor(100);
+    st.held = await row();
+    await page.click('#more', { timeout: 5000 }).catch(() => {});
+    await page.evaluate(() => window.__es.push({ holding: null }));
+    await page.clock.runFor(1200);
+    await page.click('#more', { timeout: 5000 }).catch(() => {});
+    await page.clock.runFor(100);
+    st.down = await row();
     out.statusRow = st;
+    await page.close();
+    await ctx.close();
+  }
+  // ...and the same sheet on a lite rig: the ways to the pages lite shuts
+  // (/api/lite's `shut`) are not on it, and the rest are.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 800, height: 480 }, deviceScaleFactor: 1 });
+    const page = await ctx.newPage();
+    await page.route('**/api/lite*', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ lite: true, shut: ['map.html', 'shift.html'] }) }));
+    await page.addInitScript(STUB.replace('REPLAY_BODY', 'null'));
+    await phoneFrame(page);
+    await page.goto(base + '/live.html', { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await page.waitForFunction('window.__es !== undefined', null, { timeout: 10000 }).catch(() => {});
+    await page.evaluate(() => { if (window.__es.onopen) window.__es.onopen(); });
+    await page.evaluate(() => window.__es.push({ alive: true, at: Date.now() }));
+    await page.waitForTimeout(400);
+    await page.click('#more', { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(150);
+    out.statusRowLite = await page.evaluate(() => [].slice.call(
+      document.querySelectorAll('#moreWays a')).map((a) => a.getAttribute('href')));
     await page.close();
     await ctx.close();
   }
@@ -8190,8 +8250,8 @@ const framed = (page) => page.waitForFunction(
     });
     const clicked = () => page.evaluate(() => window.__statusClicks);
     out.statusPress = {
-      beat: await across('#moreSheet a', () => push({ alive: true, at: Date.now() }), clicked),
-      tick: await across('#moreSheet a', () => page.waitForTimeout(1100), clicked),
+      beat: await across('#moreSheet .m-conn a', () => push({ alive: true, at: Date.now() }), clicked),
+      tick: await across('#moreSheet .m-conn a', () => page.waitForTimeout(1100), clicked),
     };
     await page.close();
     await ctx.close();
@@ -10764,7 +10824,15 @@ try:
     eq('...a second press puts it away', ((_sr.get('closed') or {}).get('sheet'),
                                           (_sr.get('closed') or {}).get('expanded')),
        (False, 'false'))
-    eq('...and so does a press on the sheet', (_sr.get('sheetPressed') or {}).get('sheet'), False)
+    _w = [['Targets', 'index.html#targets'], ["Today's shift", 'shift.html'],
+          ['Snaps', 'snaps.html'], ['Map check', 'map.html']]
+    eq('...and under its lines the ways off the panel, last on the sheet, In car not '
+       'among them with nothing held', ((_o.get('ways')), _o.get('waysLast'), _o.get('offers')),
+       (_w, True, 'journal.html'))
+    eq('...a press on the sheet holds it open, past MORE_MS',
+       ((_sr.get('sheetPressed') or {}).get('sheet'), (_sr.get('heldPast') or {}).get('sheet')),
+       (True, True))
+    eq('...until a press outside it', (_sr.get('outside') or {}).get('sheet'), False)
     eq('...left open, it stays until MORE_MS (%sms)' % _sr.get('moreMs'),
        (_sr.get('before') or {}).get('sheet'), True)
     eq('...and then goes', (_sr.get('after') or {}).get('sheet'), False)
@@ -10780,6 +10848,17 @@ try:
        (_cp.get('sheet'), _cp.get('connExpanded'), (_cp.get('url') or '').endswith('/live.html'),
         _cp.get('link'), (_cp.get('lines') or [''])[0] == _q.get('connText')),
        (True, 'true', True, '/api/status', True))
+    eq('held open by a press, the sheet goes when a new card arrives',
+       ((_sr.get('heldForCard') or {}).get('sheet'), (_sr.get('newCard') or {}).get('sheet')),
+       (True, False))
+    _hd, _dn = _sr.get('held') or {}, _sr.get('down') or {}
+    eq('with an order held, ▤ Offers opens the Today tab and the sheet carries In car',
+       (_hd.get('offers'), (_hd.get('ways') or [])[-1:]),
+       ('journal.html#today', [['In car', 'journal.html#incar']]))
+    eq('...and with it put down, both are as they were',
+       (_dn.get('offers'), _dn.get('ways')), ('journal.html', _w))
+    eq('on a lite rig the sheet has no way to a page lite shuts',
+       got.get('statusRowLite'), ['index.html#targets', 'snaps.html', 'journal.html#incar'])
 
     # --- the notices as chips, the sentence one tap away ---------------------
     #

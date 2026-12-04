@@ -711,6 +711,18 @@
   .moresheet[hidden] { display: none; }
   .moresheet a { color: inherit; }
   .moresheet .m-health, .moresheet .m-conn { color: var(--muted); }
+  /* The ways off the panel (#moreWays): pressed parked, but by a thumb on the
+     glass as often as by the mouse, so each is 44px tall, the floor
+     rpi/test_layout.py holds every page's links to, and the row wraps — on
+     the 3.5" hat four do not fit one row of the verdict's column, and two
+     rows of whole words read better than five cut ones. */
+  .moresheet .m-ways { display: flex; flex-wrap: wrap; gap: 4px 6px; margin-top: 6px; }
+  .moresheet .m-ways a {
+    display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px;
+    border-radius: 8px; box-shadow: inset 0 0 0 1px var(--line);
+    text-decoration: none; white-space: nowrap;
+  }
+  .moresheet .m-ways[hidden], .moresheet .m-ways a[hidden] { display: none; }
   #snap .word { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
                 overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   /* What the press kept, said on the control itself. It can be a sentence —
@@ -1518,6 +1530,16 @@
       margin-bottom: calc(var(--undo-h) + var(--undo-gap));
     }
   }
+  /* ...except on the 3.5" hat between offers, with the ways off the panel on
+     it (#moreWays): there it takes the picture's column as well. In the
+     verdict's 232px the four wrapped to two rows of 44px, and under the
+     NucBox's sentence the sheet ran 40-odd px off the top of the glass;
+     across the panel they are one row and the sentence three lines. Nothing
+     is on the picture to read between offers, and with a card up the ways
+     stand down and the sheet keeps to the verdict's column as before. */
+  @media (orientation: landscape) and (max-height: 380px) {
+    #app > .moresheet:has(> .m-ways:not([hidden])) { grid-column: 1 / -1; }
+  }
   /* Upright, both are fixed to the glass: the same offset as a lift. */
   @media (orientation: portrait) {
     body:has(#undo:not([hidden])) .moresheet {
@@ -2001,7 +2023,7 @@
   /* The route view (ROUTE_VIEW in the script, /live.html?route): the map and
      the verdict over it on a phone held upright, no picture, no controls but
      the way to the offers page. The map takes what the verdict leaves. */
-  body.routeview .bottombar > :not([href="journal.html"]):not([href="shift.html"]),
+  body.routeview .bottombar > :not(#toOffers):not([href="shift.html"]),
   body.routeview #snap, body.routeview #undo, body.routeview #chooser { display: none !important; }
   body.routeview #view { display: none !important; }
   @media (orientation: portrait) {
@@ -2221,8 +2243,17 @@
        picture, and the status link beside it is the same kind of target. -->
   <div class="connbar"><span class="dot" id="dot"></span><button type="button" id="conn" aria-controls="moreSheet" aria-expanded="false" title="Everything the status row has to say, with the status link">connecting…</button><span id="health" hidden></span><span id="shift" hidden></span><button type="button" id="snap" title="Snap: keep a picture of the rig's own screen, on the rig, to share. They are listed on the offers page under 📷 Snaps."><svg class="cam" viewBox="0 0 20 16" aria-hidden="true" focusable="false"><path d="M2.5 4.5h3.2l1.6-2h5.4l1.6 2h3.2v9h-15z"/><circle cx="10" cy="9" r="3"/></svg><span class="word"> Snap</span></button><button type="button" id="more" aria-expanded="false" aria-controls="moreSheet" aria-label="Everything the status row has to say" title="Everything the status row has to say">…</button></div>
   <!-- ...and what "…" opens: the status row in full, over the foot of the
-       verdict pane. See fillMore. -->
-  <div class="moresheet" id="moreSheet" hidden></div>
+       verdict pane. See fillMore.
+
+       Under it, the pages a parked driver goes to, one press each: the
+       keypad's Targets sheet at its own address, tonight's shift, the snaps
+       shelf, the map check, and the In car list while an order is held
+       (showHeldWays), between offers. They were each on a bar that sheds a link as it fills,
+       or a page and a tab away, and the bar holds six and gets no seventh
+       (the navigation round, Dec 2026). Links, made once in the markup: the
+       lines above them are drawn again on every message, and a link made new
+       each time was gone between a press and its release (moreConn). -->
+  <div class="moresheet" id="moreSheet" hidden><nav class="m-ways" id="moreWays" aria-label="Pages for when you are parked"><a href="index.html#targets">Targets</a><a href="shift.html">Today's shift</a><a href="snaps.html">Snaps</a><a href="map.html">Map check</a><a href="journal.html#incar" id="wayInCar" hidden>In car</a></nav></div>
 
   <!-- The chooser and the Undo, over the verdict pane: see .chooser. -->
   <div class="chooser" id="chooser" role="dialog" aria-label="Choose" hidden></div>
@@ -2288,7 +2319,7 @@
 
          What stands down in its place is the keypad link, in the fullest state
          only. ▣ Set box never does. See styles.css for the arithmetic. -->
-    <a class="linkbtn" href="journal.html">▤ Offers</a>
+    <a class="linkbtn" id="toOffers" href="journal.html">▤ Offers</a>
     <button type="button" class="linkbtn" id="setBox">▣ Set box</button>
     <!-- Two things this picture gets used for, and they want opposite
          pictures. Aiming the mount wants the whole scene with the outline on
@@ -2381,18 +2412,28 @@
   // never the car glass — and only a plain `lite: true` withholds the button:
   // a server too old to know /api/lite, or one that does not answer, is the
   // full rig it always was, and the button is what it always was.
+  //
+  // One ask, kept: the "…" sheet asks the same question for its ways off the
+  // panel (#moreWays), and the route view's phone was held to asking once.
+  var liteSaid = null;
+  function askLite() {
+    if (!liteSaid) {
+      liteSaid = askNow('/api/lite', { cache: 'no-store' }).then(function (r) {
+        return r.ok ? r.json() : null;
+      });
+    }
+    return liteSaid;
+  }
   if (ROUTE_VIEW) {
     var makeToShift = function () {
       var toShift = document.createElement('a');
       toShift.className = 'linkbtn';
       toShift.href = 'shift.html';
       toShift.textContent = '◷ Shift';
-      var toOffers = document.querySelector('.bottombar > [href="journal.html"]');
+      var toOffers = document.getElementById('toOffers');
       if (toOffers) toOffers.parentNode.insertBefore(toShift, toOffers.nextSibling);
     };
-    askNow('/api/lite', { cache: 'no-store' }).then(function (r) {
-      return r.ok ? r.json() : null;
-    }).then(function (ans) {
+    askLite().then(function (ans) {
       if (!(ans && ans.lite === true)) makeToShift();
     }, makeToShift);
   }
@@ -5442,6 +5483,9 @@
   var moreBack = null;
   var moreBtn = document.getElementById('more');
   var moreSheet = document.getElementById('moreSheet');
+  var moreWays = document.getElementById('moreWays');
+  var toOffers = document.getElementById('toOffers');
+  var wayInCar = document.getElementById('wayInCar');
 
   // The connection's line, with its link to /api/status, made once and kept
   // first on the sheet: fillMore runs on every message and every tick, and a
@@ -5473,17 +5517,31 @@
       .concat(readSaid ? [['this offer: ' + readSaid, 'm-read']] : [])
       .concat(shiftFull ? [[shiftFull, 'm-shift']] : []);
     if (!drawnAs(moreSheet, JSON.stringify(lines))) return;
-    while (moreConn.nextSibling) moreSheet.removeChild(moreConn.nextSibling);
+    // ...between the connection's line and the ways off the panel, which
+    // are the markup's and stay last (#moreWays).
+    while (moreConn.nextSibling && moreConn.nextSibling !== moreWays) {
+      moreSheet.removeChild(moreConn.nextSibling);
+    }
     lines.forEach(function (l) {
       var d = document.createElement('div');
       d.className = l[1];
       d.textContent = l[0];
-      moreSheet.appendChild(d);
+      moreSheet.insertBefore(d, moreWays);
     });
   }
 
+  /* How long it stays. Opened and left, MORE_MS, as it always was: it is over
+     the foot of the card, and a sheet forgotten at a light covers the next
+     verdict. Pressed inside — the driver is reading it, or choosing where to
+     go from it, parked — it stays until a press outside it, or until a new
+     card arrives (putMoreAway, from freshRecord), so the next offer is never
+     under it. Not "open while the car is stopped": a red light is stopped,
+     and that is the sheet over the card again (the navigation round, Dec
+     2026). */
+  var moreHeld = false;
   function showMore(on) {
     clearTimeout(moreBack);
+    moreHeld = false;
     moreSheet.hidden = !on;
     moreBtn.setAttribute('aria-expanded', on ? 'true' : 'false');
     el.conn.setAttribute('aria-expanded', on ? 'true' : 'false');
@@ -5492,16 +5550,66 @@
       moreBack = setTimeout(function () { showMore(false); }, MORE_MS);
     }
   }
+  function putMoreAway() {
+    if (moreSheet && !moreSheet.hidden) showMore(false);
+  }
   moreBtn.addEventListener('click', function () { showMore(moreSheet.hidden); });
   // ...and the connection's own words do the same: they were the link to
   // /api/status, which stranded the kiosk on a page of JSON (#conn in the
   // stylesheet). The link is the sheet's first line now.
   el.conn.addEventListener('click', function () { showMore(moreSheet.hidden); });
-  // A press on the sheet itself puts it away, except on the status link.
-  moreSheet.addEventListener('click', function (e) {
-    if (e.target && e.target.tagName === 'A') return;
-    showMore(false);
+  // A press on the sheet keeps it: the clock stops. It used to put it away,
+  // which was right for a sheet of words and wrong for one with the ways off
+  // the panel on it, where a press beside a link shut it under the thumb.
+  moreSheet.addEventListener('click', function () {
+    if (moreSheet.hidden) return;
+    moreHeld = true;
+    clearTimeout(moreBack);
   });
+  // ...and a press anywhere else puts it away, the press still doing what it
+  // does: on the way down, so a form that takes the tap for itself (the
+  // driving form's peek) cannot keep it from the sheet. "…" and the
+  // connection's words toggle it themselves.
+  document.addEventListener('click', function (e) {
+    if (moreSheet.hidden || !e.target || !e.target.closest) return;
+    if (e.target.closest('#moreSheet, #more, #conn')) return;
+    showMore(false);
+  }, true);
+
+  // The ways that depend on the order in the car (showHeldWays, from render,
+  // which runs on every message and every tick). While one is held, ▤ Offers
+  // opens the Today tab — the In car list and Close the shift — and not the
+  // tab last used, which mid-shift was Trends or Strategy, a scroll and a tab
+  // from the order the driver came for; and the sheet carries In car. The
+  // same button with another address, not a control more: the bar holds six
+  // (the navigation round, Dec 2026). Nothing held, both are as they were.
+  //
+  // ...and the row of them stands down while an offer is up. They are for a
+  // parked driver between offers, and with a card on the glass the sheet
+  // over its foot is there for the card's own read line: on the 3.5" hat the
+  // verdict's column is 232px, the four take two rows of 44px there, and
+  // with the read line, a heat sentence or the Undo under it the sheet ran
+  // off the top of the glass (rpi/test_layout.py, the navigation round).
+  var heldWaysShown = null;
+  function showHeldWays() {
+    var held = !!holdingNow, offer = offerUp();
+    var key = held + ' ' + offer;
+    if (key === heldWaysShown || !toOffers) return;
+    heldWaysShown = key;
+    toOffers.setAttribute('href', held ? 'journal.html#today' : 'journal.html');
+    if (wayInCar) wayInCar.hidden = !held;
+    if (moreWays) moreWays.hidden = offer;
+  }
+  // ...and the pages lite shuts off the sheet: /api/lite names them (`shut`,
+  // lite/lite.js), and a link to a 404 is a way to nowhere. Asked once; a
+  // server too old to know /api/lite, or one that does not answer, is the
+  // full rig it always was and keeps every way.
+  askLite().then(function (ans) {
+    if (!(ans && ans.lite === true && Array.isArray(ans.shut)) || !moreWays) return;
+    [].slice.call(moreWays.querySelectorAll('a')).forEach(function (a) {
+      if (ans.shut.indexOf(a.getAttribute('href').split('#')[0]) >= 0) a.parentNode.removeChild(a);
+    });
+  }, function () {});
 
   // 1 Jan 2025, the same floor server.js applies. Below this a clock is not a
   // clock: the Pi has no RTC, boots in 1970 and jumps when NTP arrives.
@@ -5615,6 +5723,7 @@
     // The card's form before anything is drawn in it: the notices are
     // counted differently while it is driving (showNotes).
     showDriving();
+    showHeldWays();
     // Took first: whether the card it names is still up is decided by this
     // same reading, and its age changes with nothing arriving. See tookAge.
     showTook();
@@ -6526,6 +6635,9 @@
     // ...and the magnifier back to the whole phone: a new card is
     // read whole (unzoom, by the picture's code).
     if (typeof unzoom === 'function') unzoom();
+    // ...and the "…" sheet put away, held open by a press or not: the new
+    // card is not read under it (showMore).
+    if (typeof putMoreAway === 'function') putMoreAway();
     tookState = false;
     tookFailed = false;
     // ...and its age starts here: server.js stamps offerAt at the same

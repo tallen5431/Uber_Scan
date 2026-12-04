@@ -632,7 +632,7 @@
     document.getElementById(id).hidden = false;
   }
 
-  document.getElementById('openSettings').addEventListener('click', function () {
+  function openTargets() {
     document.getElementById('setTarget').value = settings.target;
     document.getElementById('setBand').value = settings.band;
     document.getElementById('setCost').value = settings.costPerMile;
@@ -640,6 +640,20 @@
     document.getElementById('setHaptics').checked = settings.haptics;
     openSheet('settingsSheet');
     askRig();
+  }
+  document.getElementById('openSettings').addEventListener('click', openTargets);
+
+  // The sheet has an address, index.html#targets, so the panel's "…" sheet,
+  // the offers page's "Where to draw the line" and lite's "settings" can lead
+  // straight to it. Before it, each of them landed on the keypad, and the
+  // settings were ⚙︎ Targets one more press away on a page a parked driver
+  // had come to for nothing else (the navigation round, Dec 2026). One sheet,
+  // reached from three places: nothing is copied. Opened at boot (below,
+  // once askRig's line exists) and on a hash change, for a link pressed on
+  // this page itself.
+  function targetsAsked() { return location.hash === '#targets'; }
+  window.addEventListener('hashchange', function () {
+    if (targetsAsked()) openTargets();
   });
 
   document.getElementById('openHistory').addEventListener('click', function () {
@@ -651,13 +665,27 @@
   for (var c = 0; c < closers.length; c++) {
     closers[c].addEventListener('click', function (e) {
       document.getElementById(e.target.dataset.close).hidden = true;
+      // ...and Done takes the address down with the sheet, so a reload, or
+      // the same link pressed again, opens it again rather than doing nothing
+      // with the hash already said.
+      if (e.target.dataset.close === 'settingsSheet') forgetTargets();
     });
+  }
+
+  function forgetTargets() {
+    if (!targetsAsked()) return;
+    // window.history: `history` in here is the keypad's own list of offers.
+    try { window.history.replaceState(null, '', location.pathname + location.search); }
+    catch (e) { /* the sheet is shut either way */ }
   }
 
   var sheets = document.querySelectorAll('.sheet');
   for (var s = 0; s < sheets.length; s++) {
     sheets[s].addEventListener('click', function (e) {
-      if (e.target.classList.contains('sheet')) e.target.hidden = true;
+      if (e.target.classList.contains('sheet')) {
+        e.target.hidden = true;
+        if (e.target.id === 'settingsSheet') forgetTargets();
+      }
     });
   }
 
@@ -814,8 +842,10 @@
   // Anything logged while the rig was out of reach goes now, if it is back.
   flushUnsent();
 
-  // What the rig costs a mile at, if a rig is serving this page.
-  askRig();
+  // What the rig costs a mile at, if a rig is serving this page — asked by
+  // the Targets sheet itself when the page was opened at its address.
+  if (targetsAsked()) openTargets();
+  else askRig();
 
   // Show the way to the rig's own screen, but only on the rig. Asked once; a
   // failure to answer leaves the link hidden, which is right for the phone

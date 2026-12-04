@@ -3414,9 +3414,24 @@ const SNAP_MEASURE = (fixture) => {
           moreCostsNothing: withIt === without,
           sheet: !sheet.hidden && shR.height > 0,
           sheetOut: sheet.hidden ? '' : glyphsOut(sheet, shR),
+          // The ways off the panel on it (#moreWays): each one's height, its
+          // words' size, and whether it is whole inside the sheet.
+          ways: sheet.hidden ? [] : [].slice.call(sheet.querySelectorAll('.m-ways a'))
+            .filter((a) => a.getBoundingClientRect().width > 0).map((a) => {
+              const r = a.getBoundingClientRect();
+              return { text: a.textContent, h: Math.round(r.height * 10) / 10,
+                       px: parseFloat(getComputedStyle(a).fontSize),
+                       whole: a.scrollWidth <= a.clientWidth + 1,
+                       inSheet: r.left >= shR.left - 0.5 && r.right <= shR.right + 0.5
+                                && r.top >= shR.top - 0.5 && r.bottom <= shR.bottom + 0.5 };
+            }),
           sheetInPane: sheet.hidden || (shR.left >= live.left - 1 && shR.right <= live.right + 1
                                         && shR.top >= -0.5
                                         && shR.bottom <= row.getBoundingClientRect().top + 0.5),
+          // ...or, between offers on the 3.5" hat, across the picture too.
+          sheetAboveRow: sheet.hidden || (shR.left >= -0.5 && shR.right <= window.innerWidth + 0.5
+                                          && shR.top >= -0.5
+                                          && shR.bottom <= row.getBoundingClientRect().top + 0.5),
           layout: layout(),
           over: d.scrollWidth > d.clientWidth + 1 || d.scrollHeight > d.clientHeight + 1,
         };
@@ -3426,6 +3441,19 @@ const SNAP_MEASURE = (fixture) => {
       await page.waitForTimeout(150);
       rowAt.open = await page.evaluate(ROW_MEASURE);
       await page.click('#more', { timeout: 5000 }).catch(() => {});
+      // ...and between offers, where its ways off the panel are drawn: the
+      // card goes, the sheet is opened and measured, and the card comes back
+      // for what follows.
+      await page.evaluate(() => window.__es.push(
+        { ready: false, state: 'empty', track: null, places: [], text: '' }));
+      await page.waitForTimeout(150);
+      await page.click('#more', { timeout: 5000 }).catch(() => {});
+      await page.waitForTimeout(150);
+      rowAt.parked = await page.evaluate(ROW_MEASURE);
+      await page.click('#more', { timeout: 5000 }).catch(() => {});
+      await page.evaluate((a) => { window.__es.push(a[0]); window.__es.push(a[1]); },
+                          [CHIPS.card, CHIPS.offer]);
+      await page.waitForTimeout(200);
       out[panel[0] + ' ' + view + ' row'] = rowAt;
       // ...and the heat guard's chip on the same row (live.html heatNote),
       // beat by beat, beside the widest real shift line staged above. See
@@ -4340,7 +4368,9 @@ const SNAP_MEASURE = (fixture) => {
     } : null;
     const u = document.getElementById('undo'), s = document.getElementById('moreSheet');
     const undo = one(u), sheet = one(s);
-    if (sheet) sheet.lines = [].slice.call(s.children).map((c) => hits(s, rect(c)));
+    // (Its lines: the ways off the panel stand down with a card up.)
+    if (sheet) sheet.lines = [].slice.call(s.children).filter((c) => c.getClientRects().length)
+      .map((c) => hits(s, rect(c)));
     const apart = !!(undo && sheet) && (undo.box.bottom <= sheet.box.top + 0.5
                                          || sheet.box.bottom <= undo.box.top + 0.5);
     const d = document.documentElement;
@@ -5153,6 +5183,29 @@ try:
             ok_('...over the verdict\'s column, above the row, at %s' % where,
                 _o.get('sheetInPane'))
             eq('...every letter of it inside it at %s' % where, _o.get('sheetOut'), '')
+            # ...and the ways off the panel on it: none with a card up (the
+            # sheet is the card's read line then); between offers all four,
+            # each whole inside the sheet, 44px tall and 12px words or more,
+            # wrapping rather than shrinking where one row will not take them
+            # (the hat), the sheet still over the column and on the glass.
+            eq('...with no ways off the panel while a card is up at %s' % where,
+               _o.get('ways'), [])
+            _p = rm.get('parked') or {}
+            # (Over the verdict's column, except on the hat, where it takes
+            # the picture's as well: two rows of ways ran it off the glass.)
+            ok_('...between offers, the sheet on the glass above the row%s at %s'
+                % ('' if h <= 380 else ', over the verdict\'s column', where),
+                _p.get('sheet') and _p.get('sheetAboveRow')
+                and (h <= 380 or _p.get('sheetInPane')))
+            eq('...every letter of it inside it at %s' % where, _p.get('sheetOut'), '')
+            _ws = _p.get('ways') or []
+            eq('...with the four ways off the panel on it at %s' % where,
+               [x.get('text') for x in _ws], ['Targets', "Today's shift", 'Snaps', 'Map check'])
+            eq('...each whole inside the sheet, 44px tall or more, in 12px words or more at '
+               '%s (%r)' % (where, [(x.get('text'), x.get('h'), x.get('px')) for x in _ws]),
+               [x.get('text') for x in _ws if not (x.get('inSheet') and x.get('whole')
+                                                    and (x.get('h') or 0) >= 44
+                                                    and (x.get('px') or 0) >= 12)], [])
             eq('...and the row and the bar where they were at %s' % where,
                _o.get('layout'), _r.get('layout'))
             no_('...nothing past the glass at %s' % where, _o.get('over'))
