@@ -1284,6 +1284,21 @@ const { chromium } = require('playwright');
                   return { map: m ? getComputedStyle(m).display !== 'none' : null,
                            shift: s ? !s.closest('[hidden]') : null,
                            upload: u ? !u.hidden : null };
+                }),
+                // Today's End of the night strip: its ③ is a link to
+                // shift.html, and its ① to the earnings lite refuses, so on
+                // lite the strip and its ③ both go; the full program shows
+                // both, the newest evening having a card to ask about.
+                night: await page.evaluate(() => {
+                  const n = document.getElementById('endNight'), t = document.getElementById('endTotals');
+                  return { strip: n ? !n.hidden : null, totals: t ? !t.hidden : null,
+                           href: t && t.querySelector('a') ? t.querySelector('a').getAttribute('href') : null };
+                }),
+                // "change" beside Where to draw the line, to the keypad's
+                // Targets sheet: lite keeps the keypad, so it keeps the link.
+                change: await page.evaluate(() => {
+                  const a = document.getElementById('adviceChange');
+                  return a ? [a.getAttribute('href'), !a.closest('[hidden]'), a.getClientRects().length > 0] : null;
                 }) };
   if (out.link) {
     await page.click('#toTrendsGo');
@@ -1303,9 +1318,13 @@ with open(_sj, 'w') as _fh:
     for _d in range(21):
         for _k in range(8):
             _at = _now - (_d + 1) * 86400000 + _k * 300000
-            _fh.write(json.dumps({'v': 1, 'id': 'st%d-%d' % (_d, _k), 'seq': 1, 'at': _at, 'pay': 9 + _k,
-                                  'minutes': 25, 'billedMinutes': 25, 'miles': 6, 'perHour': 18 + _k,
-                                  'target': 25, 'band': 15, 'state': 'no', 'whole': True, 'app': 'uber'}) + '\n')
+            # One ACCEPT on the newest evening, so Close the shift has a card
+            # to ask about there and the End of the night strip a reason to be.
+            _yes = _d == 0 and _k == 7
+            _fh.write(json.dumps({'v': 1, 'id': 'st%d-%d' % (_d, _k), 'seq': 1, 'at': _at, 'pay': 30 if _yes else 9 + _k,
+                                  'minutes': 25, 'billedMinutes': 25, 'miles': 6, 'perHour': 72 if _yes else 18 + _k,
+                                  'target': 25, 'band': 15, 'state': 'go' if _yes else 'no', 'whole': True,
+                                  'app': 'uber'}) + '\n')
 _sd = os.path.join(_sw, 'strategy.js')
 open(_sd, 'w').write(STRATEGY)
 _seen = {}
@@ -1341,6 +1360,13 @@ else:
        [[False, False, False], [True, False, False]])
     eq('[lite] ...and so is the Offers tab\'s every-offer CSV, made by trends.js, which lite never loads; the full '
        'program keeps it', [_l.get('offersCsv'), _f.get('offersCsv')], [False, True])
+    eq('[lite] Today\'s End of the night strip is gone, and its ③ to the shift page lite shuts with it; the full '
+       'program shows the strip with its ③ to shift.html',
+       [_l.get('night'), _f.get('night')],
+       [{'strip': False, 'totals': False, 'href': 'shift.html'}, {'strip': True, 'totals': True, 'href': 'shift.html'}])
+    eq('[lite] "change" beside Where to draw the line goes to the keypad\'s Targets sheet, which lite keeps, and is '
+       'shown on both', [_l.get('change'), _f.get('change')],
+       [['index.html#targets', True, True], ['index.html#targets', True, True]])
     eq('[full] the Strategy tab shows "When to drive → Trends" in their place',
        [_f.get('blocks'), _f.get('week'), _f.get('link'), _f.get('trendsTab'), _f.get('errors')],
        [False, False, True, True, []])
