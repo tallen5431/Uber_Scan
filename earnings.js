@@ -117,6 +117,7 @@
    * asked first). The glyph may be the "$" or what "$" is read as: "S"
    * before a digit, "£", "€", "§". */
   var CUR = '(?:\\$|S(?=\\d)|[£€§])';
+  var ICON_NOISE = /^\s*[^\s$\d]{1,4}\s*$/;
   var HEAD_ICON = new RegExp('^(?:\\S{1,3}\\s+)?' + CUR + '\\s?(\\d{1,4}[.,]\\d{2})\\b(.*)$');
   // ...and THE AMOUNT'S DIGITS FILED A ROW ABOVE ITS "$" (the same drawing,
   // at the phone's width: "22.10" alone, then "a $ . . 10:31 PM", or as a
@@ -495,7 +496,13 @@
     var li = lines[i];
     var m = AMOUNT.exec(li);
     if (m) return { amount: money(m[1]), rest: m[2], guessed: false };
-    var tripNext = i + 1 < lines.length && isTripLine(lines[i + 1]);
+    // ...or one line of the icon's own noise between them (the owner's 3 Dec
+    // long screenshot: a Courier trip's package icon read as "6 $35.59 T
+    // Increased", then "oOo", then "Courier -55 min 36 sec - 38.22 mi"; the
+    // trip was left unread). Noise is a short token with no "$" or figure; a
+    // map is drawn UNDER a trip's line, never between its header and it.
+    var tripNext = i + 1 < lines.length && (isTripLine(lines[i + 1])
+      || (ICON_NOISE.test(lines[i + 1]) && i + 2 < lines.length && isTripLine(lines[i + 2])));
     m = HEAD_ICON.exec(li);
     if (m && tripNext) return { amount: money(m[1]), rest: m[2], guessed: false };
     // Everything else needs the trip's clock on its line.
@@ -610,6 +617,24 @@
                        + ' whose amount could not be read was left unread');
         return;
       }
+      // A TRIP WHOSE TIME COULD NOT BE READ (the owner's 3 Dec screenshot:
+      // "$10.50 oD PM", its "9:12 PM" lost): kept, not skipped, between the
+      // times of the trips beside it (Uber lists them newest first), with
+      // `timeUnread` — never a time made up. Its pay counts in the day; its
+      // order is ASKED, never matched by itself (matchDay), from those whose
+      // start falls in that window (startOf). A canceled one stays skipped:
+      // nothing of it would be compared, and a $0.00 has nothing to count.
+      if (!e.startedAt && !e.twoClocks && e.status !== 'canceled') {
+        delete e.trip;
+        delete e.twoClocks;
+        e.timeUnread = true;
+        tally.read += 1;
+        tally.untimed = (tally.untimed || 0) + 1;
+        out.notes.push('a ' + dollars(e.amount) + ' trip\'s time could not be read: kept, and which order it was '
+                       + 'is asked of you');
+        out.entries.push(e);
+        return;
+      }
       if (!e.startedAt) {
         var why = e.twoClocks ? 'two times in its block' : 'no time';
         var what = dollars(e.amount) + (e.status === 'canceled' ? ' canceled' : '');
@@ -625,6 +650,18 @@
       out.entries.push(e);
     });
     tally.seen += tally.cut;
+    // An untimed trip's window: the newer trip above it on the screen and the
+    // older one below, on its own day.
+    out.entries.forEach(function (e, i) {
+      if (!e.timeUnread) return;
+      var j;
+      for (j = i - 1; j >= 0; j--) {
+        if (out.entries[j].startedAt && out.entries[j].date === e.date) { e.before = out.entries[j].startedAt; break; }
+      }
+      for (j = i + 1; j < out.entries.length; j++) {
+        if (out.entries[j].startedAt && out.entries[j].date === e.date) { e.after = out.entries[j].startedAt; break; }
+      }
+    });
     out.tally = tally;
     return out;
   }
@@ -647,6 +684,8 @@
       }).join('; ') + ')');
     }
     if (t.cut) parts.push(t.cut + ' cut off at the top (read it from the screenshot above)');
+    if (t.untimed) parts.push(t.untimed + (t.untimed === 1 ? ' with its time unread' : ' with their times unread')
+                              + ' (kept; pick its order)');
     return parts.join(', ');
   }
 
@@ -808,6 +847,7 @@
    * share one. */
   var SAME_NAME = 0.6;
   function sameEntry(a, b) {
+    if (a && b && !!a.timeUnread !== !!b.timeUnread) return sameUntimed(a.timeUnread ? a : b, a.timeUnread ? b : a);
     if (!a || !b || a.app !== b.app || a.date !== b.date || clockField(a) !== clockField(b)) return false;
     // A canceled trip and a completed one of the same minute are two trips.
     if ((a.status === 'canceled') !== (b.status === 'canceled')) return false;
@@ -817,6 +857,20 @@
     if (a.tip === 'processing' && b.amount >= a.amount) return true;
     if (b.tip === 'processing' && a.amount >= b.amount) return true;
     return false;
+  }
+
+  // An untimed trip and a timed one: the same day, status and amount (or a
+  // tip pending for no more), the same pickup where both name one, and the
+  // timed one's start inside the untimed one's window. Then the next upload
+  // that reads its time fills it in (mergeEntry), never a second trip.
+  function sameUntimed(u, t) {
+    if (u.app !== t.app || u.date !== t.date || (u.status === 'canceled') !== (t.status === 'canceled')) return false;
+    var c = clockField(t);
+    if (!c || (u.after && c < u.after) || (u.before && c > u.before)) return false;
+    var un = u.pickup && u.pickup.name, tn = t.pickup && t.pickup.name;
+    if (un && tn && similar(un, tn) < SAME_NAME) return false;
+    return u.amount === t.amount || (u.tip === 'processing' && t.amount >= u.amount)
+      || (t.tip === 'processing' && u.amount >= t.amount);
   }
 
   function tipStatus(e) {
@@ -851,6 +905,14 @@
       out.tip = fresh.tip;
       out.history = (Array.isArray(old.history) ? old.history : [])
         .concat([{ at: at, amount: fresh.amount, tip: fresh.tip }]).slice(-HISTORY_MAX);
+      changed = true;
+    }
+    // ...and a time read at last over one that could not be (sameUntimed).
+    if (old.timeUnread && typeof fresh.startedAt === 'string') {
+      out.startedAt = fresh.startedAt;
+      delete out.timeUnread;
+      delete out.after;
+      delete out.before;
       changed = true;
     }
     ['type', 'minutes', 'seconds', 'miles', 'pickup', 'dropoff', 'extras', 'canceledBy', 'chips', 'ride',
@@ -1168,7 +1230,7 @@
   // The rig's start nearest the band, with its gap in minutes: {at, gap, by}.
   function startOf(e, c, offsetMs) {
     var s = startMs(e);
-    if (s === null) return null;
+    if (s === null) return e && e.timeUnread ? windowOf(e, c, offsetMs) : null;
     var best = null;
     [['offered', c.offeredAt], ['took', c.tookAt]].forEach(function (x) {
       if (x[1] === null || x[1] === undefined) return;
@@ -1177,6 +1239,27 @@
       if (!best || pts > best.pts || (pts === best.pts && Math.abs(gap) < Math.abs(best.gap))) {
         best = { at: x[1], gap: gap, by: x[0], pts: pts };
       }
+    });
+    return best;
+  }
+
+  /* An untimed trip (parseUber's `timeUnread`) against an order: inside the
+   * window its neighbours' times make (the older one's start to the newer
+   * one's, the rig's late band beyond it; the day's turn where there is no
+   * neighbour) it earns half the start's points, a window being no time;
+   * outside, no candidate. Its match is only ever asked (matchDay). */
+  var WINDOW_PTS = 0.5;
+  function windowOf(e, c, offsetMs) {
+    var lo = e.after ? startMs({ date: e.date, startedAt: e.after }) : startMs({ date: e.date, startedAt: '04:00' });
+    var hi = e.before ? startMs({ date: e.date, startedAt: e.before })
+      : startMs({ date: e.date, startedAt: '03:59' });
+    if (lo === null || hi === null) return null;
+    var best = null;
+    [['offered', c.offeredAt], ['took', c.tookAt]].forEach(function (x) {
+      if (x[1] === null || x[1] === undefined) return;
+      var t = x[1] - (offsetMs || 0);
+      if (t < lo || t > hi + START_LATE_FULL * 60000) return;
+      if (!best) best = { at: x[1], gap: 0, by: x[0], pts: WINDOW_PTS, window: true };
     });
     return best;
   }
@@ -1362,6 +1445,7 @@
       return ((b.list[0] && b.list[0].s.total) || 0) - ((a.list[0] && a.list[0].s.total) || 0);
     });
     pending.forEach(function (x) {
+      if (x.e.timeUnread) return;         // asked, never matched by itself
       var left = x.list.filter(function (y) { return !used[candKey(y.c)]; });
       var b = left[0];
       if (!b) return;

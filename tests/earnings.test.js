@@ -372,6 +372,44 @@ eq('[vs] card against what happened for that trip: pay as carded at the sum, the
    [[['pay', 23.07, 23.07, 'as carded'], ['time', 45, 50.88, 'slower'], ['distance', 7, 7.93, 'longer'],
      ['perHour', 30.76, 27.21, null]], ['ao2'], 36, 7.4]);
 eq('[vs] ...no match, no comparison', E.cardActual(aoEntries[0], null), null);
+// THE 3 DEC LONG SCREENSHOT, invented names and map labels, its shapes kept:
+// one tall picture of a whole day, a trip whose time tesseract lost ("oD
+// PM"), and a Courier trip whose icon read as "6" with its "↑ Increased" tag
+// and a line of the icon's noise before its trip line.
+var LONG3 = ['Fri, Dec 4', '$0.00', '10 Trip Quest - You exceeded the 4:00 AM', 'maximum number of declines.', '',
+  'Thu, Dec 3', '$10.50 oD PM', 'Delivery - 28 min 37 sec -10.49 mi', '« $6.10 Tip', 'Mapletown', '',
+  '? Pretend Deli (Faketown 3, GA)', '© Trees of Sample Pkwy NW, Faketown, GA, USA', '',
+  '$9.08', 'Delivery -17 min 49 sec - 2.90 mi', '', '«$4.53 Tip', '', '8:32 PM', '', 'Notaville', '',
+  '» Make-Believe Ice Cream (226 Mock Ferry Rd NE', 'Concourse Example NE, Notaville, GA, USA', '',
+  '@ Send thanks for tip', '', '6 $35.59 T Increased', 'oOo', 'Courier -55 min 36 sec - 38.22 mi', '', '3:56 PM', '',
+  '« $11.00 Tip', '', '» Sample International Blvd NW, Faketown, GA, USA', 'North Example Road, Inventon, GA, USA', '',
+  'End of activities during Dec 3, 2026'].join('\n');
+var l3 = E.parse(LONG3, { year: 2026 });
+eq('[long 3 Dec] every trip read: the one whose time was lost kept as time unread, after the trip below it, '
+   + 'and the Courier trip behind its icon\'s noise, its tag kept',
+   [l3.entries.map(function (e) { return [e.startedAt || null, e.amount, e.type, e.minutes, !!e.timeUnread, e.after || null]; }),
+    l3.tally.read, l3.tally.untimed, l3.tally.skipped.length, (l3.entries[2].chips || [])],
+   [[[null, 10.5, 'Delivery', 28, true, '20:32'], ['20:32', 9.08, 'Delivery', 17, false, null],
+     ['15:56', 35.59, 'Courier', 55, false, null]], 3, 1, 0, ['increased']]);
+ok_('[long 3 Dec] ...the quest is no trip, and the tally says the time unread (' + E.tallyWords(l3.tally) + ')',
+    l3.others.length === 1 && l3.others[0].amount === 0 && /1 with its time unread/.test(E.tallyWords(l3.tally)));
+var u3 = Object.assign({ app: 'uber', date: '2026-12-03' }, l3.entries[0]);
+u3.key = E.keyOf(u3);
+var t3 = function (h, m) { return new Date(2026, 11, 3, h, m).getTime(); };
+var u3in = record({ offer: 'u3in', offered: t3(21, 12), took: t3(21, 12, 30), ended: t3(21, 44), pay: 10.5,
+                    store: 'Pretend Deli', cardMinutes: 26, cardMiles: 10 });
+var u3out = record({ offer: 'u3out', offered: t3(19, 40), took: t3(19, 41), ended: t3(20, 5), pay: 10.5,
+                     store: 'Pretend Deli', cardMinutes: 26, cardMiles: 10 });
+var u3m = E.matchDay([u3], E.ordersFrom([u3in, u3out], []))[u3.key];
+eq('[long 3 Dec] the untimed trip is never matched by itself: asked, offered only the order inside its window',
+   [u3m.status, (u3m.candidates || []).map(function (c) { return c.offer; })], ['needs', ['u3in']]);
+var u3t = Object.assign({}, u3, { startedAt: '21:12' });
+delete u3t.timeUnread; delete u3t.after;
+var u3merged = E.mergeEntry(u3, u3t, 1);
+eq('[long 3 Dec] ...a later upload that reads its time is the same trip, and fills the time in',
+   [E.sameEntry(u3, u3t), E.sameEntry(u3t, u3), u3merged.entry.startedAt, !!u3merged.entry.timeUnread, u3merged.changed,
+    E.sameEntry(u3, Object.assign({}, u3t, { startedAt: '19:00' }))],
+   [true, true, '21:12', false, true, false]);
 var aoLone = E.ordersFrom([aoRoot, Object.assign({}, aoAdd, { links: { addon: true, addonTo: 'not-on-file@1' } })], []);
 eq('[addon] an add-on whose trip is not on file links nothing: both stay candidates as before',
    [aoLone.map(function (c) { return c.offer; }), aoLone[0].cardPay, aoLone[0].addons], [['ao1', 'ao2'], 14, undefined]);

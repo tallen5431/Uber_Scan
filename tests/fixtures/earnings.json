@@ -86,10 +86,10 @@
    "expect": {"app": "uber", "day": "2026-11-07", "entries": [{"startedAt": "00:30"}]}
   },
   {
-   "name": "a trip with no time on it is skipped and said",
+   "name": "a trip with no time on it is kept as time unread, and said (a canceled one is still skipped)",
    "now": 1794146400000,
    "text": "Sat, Nov 7\n$9.00\nDelivery - 25 min 0 sec - 5.00 mi\nPretend Pizza (Faketown)\nPlaceholder Ct, Faketown, GA, USA\n",
-   "expect": {"app": "uber", "entries": [], "notes": ["a $9.00 trip with no time on it was skipped"]}
+   "expect": {"app": "uber", "entries": [{"amount": 9, "timeUnread": true}], "notes": ["a $9.00 trip's time could not be read: kept, and which order it was is asked of you"]}
   },
   {
    "name": "the status bar's time is no trip's time",

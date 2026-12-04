@@ -4987,7 +4987,7 @@
      three lines. "Faster than the card said", never what to take. */
   function cmpBlock(e) {
     var m = e.match || {};
-    var hm = clockOfHm(e.startedAt || e.finishedAt) + (e.finish ? ' → ' + clockOfHm(e.finish) : '');
+    var hm = (e.timeUnread ? 'time unread' : clockOfHm(e.startedAt || e.finishedAt)) + (e.finish ? ' → ' + clockOfHm(e.finish) : '');
     var card = typeof m.cardPay === 'number' ? m.cardPay : null;
     var cm = typeof m.cardMinutes === 'number' ? m.cardMinutes : null;
     var ci = typeof m.cardMiles === 'number' ? m.cardMiles : null;
@@ -5131,7 +5131,12 @@
     var bits = [money(e.amount, 2) + ' (' + tipWords(e) + ')'];
     if (e.pickup && e.pickup.name) bits.push(e.pickup.name + (e.pickup.detail ? ' (' + e.pickup.detail + ')' : ''));
     if (typeof e.minutes === 'number') bits.push(e.minutes + ' min' + (typeof e.miles === 'number' ? ', ' + e.miles + ' mi' : ''));
-    return '<b>' + esc(dayLabel(e.date) + ' ' + clockOfHm(e.startedAt || e.finishedAt)) + '</b>' + esc(bits.join(' · '))
+    // A trip whose time could not be read (earnings.js timeUnread) says so,
+    // with the window its neighbours give, never a made-up clock.
+    var when = e.timeUnread
+      ? 'time unread' + (e.after ? ', after ' + clockOfHm(e.after) : '') + (e.before ? ', before ' + clockOfHm(e.before) : '')
+      : clockOfHm(e.startedAt || e.finishedAt);
+    return '<b>' + esc(dayLabel(e.date) + ' ' + when) + '</b>' + esc(bits.join(' · '))
       + readBits(e);
   }
 
