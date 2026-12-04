@@ -48,10 +48,13 @@ if not TC.available():
 
 def tree():
     """Every file under the repository with its size and mtime, but the
-    caches Python writes beside what it imports."""
+    caches Python writes beside what it imports, and .claude: the coding
+    tools' own worktrees live there, other checkouts being edited while this
+    runs (the full gate of 4 Dec 2026 failed on four files changed in them),
+    and the bench writes nothing there either way."""
     out = {}
     for d, dirs, files in os.walk(ROOT):
-        dirs[:] = [x for x in dirs if x not in ('.git', '__pycache__', 'node_modules')]
+        dirs[:] = [x for x in dirs if x not in ('.git', '__pycache__', 'node_modules', '.claude')]
         for f in files:
             p = os.path.join(d, f)
             st = os.stat(p)
