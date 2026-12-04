@@ -597,6 +597,34 @@ const [base] = process.argv.slice(2);
   await page.click('[data-close="settingsSheet"]');
   await page.unroute('**/api/settings');
 
+  // --- the Targets sheet at its own address --------------------------------
+  // index.html#targets opens it, filled from what is kept, so the panel's "…"
+  // sheet, the offers page and lite can lead straight to it; Done takes the
+  // address down with it; and the plain keypad still opens on the keys.
+  {
+    const sheetNow = () => page.evaluate(() => ({
+      open: !document.getElementById('settingsSheet').hidden,
+      target: document.getElementById('setTarget').value,
+      hash: location.hash,
+    }));
+    await page.evaluate(k => localStorage.setItem(k, JSON.stringify({
+      target: 33, band: 15, costPerMile: 0.35, pad: 0, haptics: true })), SETTINGS);
+    // From another page, so this is a load and not a hash change.
+    await page.goto('about:blank');
+    await page.goto(base + '/index.html#targets', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(250);
+    out.targetsLink = { opened: await sheetNow() };
+    await page.click('[data-close="settingsSheet"]');
+    await page.waitForTimeout(60);
+    out.targetsLink.done = await sheetNow();
+    await page.evaluate(() => { location.hash = '#targets'; });
+    await page.waitForTimeout(120);
+    out.targetsLink.hashed = await sheetNow();
+    await page.goto(base + '/index.html', { waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(250);
+    out.targetsLink.plain = await sheetNow();
+  }
+
   // --- storage that will not answer ----------------------------------------
   // A browser told to block site data. The page has to open and add up an
   // offer either way; only remembering it is optional.
@@ -973,6 +1001,20 @@ ok_('a server that refuses the keypad\'s rows (403) is said as a refusal, not as
     'refused this page\'s rows (sync token is set)' in (ta.get('toast') or '')
     and 'did not answer' not in (ta.get('toast') or ''))
 eq('...and the entry stays queued', ta.get('queued'), 1)
+
+# --- the Targets sheet at its own address ------------------------------------
+# The panel's "…" sheet, the offers page's "Where to draw the line" and lite's
+# "settings" lead to index.html#targets; before it each landed on the keys,
+# with ⚙︎ Targets one more press away (the navigation round, Dec 2026).
+_tl = got.get('targetsLink') or {}
+eq('index.html#targets opens the Targets sheet, filled from what is kept',
+   ((_tl.get('opened') or {}).get('open'), (_tl.get('opened') or {}).get('target')),
+   (True, '33'))
+eq('...Done shuts it and takes the address down with it',
+   ((_tl.get('done') or {}).get('open'), (_tl.get('done') or {}).get('hash')), (False, ''))
+eq('...the address said on the open page opens it again', (_tl.get('hashed') or {}).get('open'),
+   True)
+eq('...and the keypad without it opens on the keys', (_tl.get('plain') or {}).get('open'), False)
 
 # A rate that rounds across the width, or onto zero: ui.js asked whether a
 # rate was wide before rounding it, so 99.96 came out "$100.0", a place wider

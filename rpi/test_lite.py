@@ -952,12 +952,33 @@ ok_('the offers page asks /api/lite which program runs', "fetch('/api/lite'" in 
 _lv = open(os.path.join(ROOT, 'live.html'), encoding='utf-8').read()
 _rv = _lv[_lv.index('if (ROUTE_VIEW) {'):]
 _rv = _rv[:_rv.index('\n  }\n') + 4]
+# ...through askLite, the one ask the page keeps for /api/lite (the "…"
+# sheet's ways off the panel ask it too).
+_al = _lv[_lv.index('function askLite()'):]
+_al = _al[:_al.index('\n  }\n')]
 ok_('the route view asks /api/lite before it makes ◷ Shift',
-    "askNow('/api/lite'" in _rv and "'shift.html'" in _rv
+    "askNow('/api/lite'" in _al and _lv.count("askNow('/api/lite'") == 1
+    and "askLite()" in _rv and "'shift.html'" in _rv
     and 'ans.lite === true' in _rv
-    and _rv.index('makeToShift()') > _rv.index("askNow('/api/lite'"))
+    and _rv.index('makeToShift()') > _rv.index("askLite()"))
 ok_('...and makes it nowhere else in the page',
     _lv.count("toShift.href = 'shift.html'") == 1)
+# ...and the panel's "…" sheet, whose ways off the panel include shift.html
+# and map.html: off the sheet when /api/lite names them shut, by the list
+# itself rather than a copy of it (rpi/test_dashboard.py drives it).
+_mw = _lv[_lv.index('id="moreWays"'):]
+_mw = _mw[:_mw.index('</nav>')]
+ok_('the "…" sheet has its ways off the panel, the shut pages among them',
+    all(('href="%s"' % h) in _mw for h in ('index.html#targets', 'shift.html', 'snaps.html',
+                                         'map.html', 'journal.html#incar')))
+_ws = _lv[_lv.index("// ...and the pages lite shuts off the sheet"):]
+_ws = _ws[:_ws.index('}, function () {});')]
+ok_('...and takes off the ones /api/lite says lite shuts, by its `shut` list',
+    "askLite()" in _ws and 'ans.lite === true' in _ws and 'ans.shut' in _ws)
+# lite's own card: its "settings" opens the keypad's Targets sheet, not the keys.
+_lc = open(os.path.join(ROOT, 'lite', 'lite.html'), encoding='utf-8').read()
+ok_('lite\'s "settings" link opens the Targets sheet at its address',
+    '<a href="/index.html#targets">settings</a>' in _lc)
 _seam = _jp[_jp.index("fetch('/api/lite'"):]
 _seam = _seam[:_seam.index('.catch(')]
 ok_('...hides the time charts only on a plain "lite: false", after keeping them for lite',
