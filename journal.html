@@ -242,7 +242,10 @@
      (its own box scrolls, never the page). The bar's three shades are the
      page's line and muted greys and the doubt lilac, not the verdict
      colours: paid more is not "good" here, it is a record. */
-  #paidRange { border-bottom: 1px solid var(--line); padding: 2px 0 8px; margin: 0 0 6px; }
+  /* Under the upload now, so it has a rule above it too: the summary of
+     what was matched starts where the box that feeds it ends. */
+  #paidRange { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+               padding: 2px 0 8px; margin: 10px 0 6px; }
   #paidRange[hidden] { display: none; }
   #paidRange h3 { margin: 6px 0 2px; font-size: 14px; }
   #paidRange .big { font-size: 15px; color: var(--text); margin: 4px 0; overflow-wrap: anywhere; }
@@ -886,6 +889,34 @@
     .gold details > summary, .goldtools button, .goldtools label.btn, .goldmini .what { font-size: 16px; }
     .goldtiles { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); }
   }
+  /* End of the night (#endNight): the three steps of closing a night in the
+     order they have to happen, one row each, a 44px press, stacked so that
+     nothing has to share 360px with anything else. Links only: what each row
+     says is a count Close the shift already prints, or whether a day has
+     earnings rows. */
+  .endnight { margin: 4px 0 8px; }
+  .endnight[hidden], .endnight li[hidden] { display: none; }
+  .endnight .endcap { margin: 0 0 4px; font-size: 13px; font-weight: 700; color: var(--muted); }
+  .endnight ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+  .endnight a { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 4px 12px;
+                box-sizing: border-box; border: 1px solid var(--line); border-radius: 10px;
+                background: var(--panel); color: var(--text); text-decoration: none;
+                font-size: 14px; font-variant-numeric: tabular-nums; }
+  .endnight .n { flex: none; font-size: 17px; line-height: 1; color: var(--muted); }
+  .endnight .what { flex: 1 1 auto; min-width: 0; font-weight: 700; overflow-wrap: anywhere; }
+  .endnight .state { flex: none; max-width: 50%; font-size: 13px; color: var(--muted); text-align: right; }
+  .endnight .state.done { color: var(--text); }
+  /* "change" beside "Where to draw the line": to the keypad's Targets sheet,
+     where the target and band it measures are set. A finger's 44px, drawn
+     small so it reads as a way there and not as a second heading. */
+  .advice h2 a.change { display: inline-flex; align-items: center; min-height: 44px; min-width: 44px;
+                        padding: 0 8px; vertical-align: middle; font-size: 14px; font-weight: 400;
+                        color: var(--muted); }
+  @media (orientation: landscape) {
+    .endnight .endcap, .endnight .state { font-size: 15px; }
+    .endnight a { font-size: 16px; }
+    .advice h2 a.change { font-size: 15px; }
+  }
 
   /* --- the tabs (the owner, 15 Nov 2026) --------------------------------
    *
@@ -1287,6 +1318,31 @@
       <span class="goldbar" aria-hidden="true"><i id="goldMiniFill"></i><u id="goldMiniGoal"></u></span></span>
     <span class="go" aria-hidden="true">&rsaquo;</span></a>
 
+  <!-- END OF THE NIGHT (the navigation round, Dec 2026). Closing a night is
+       three steps on three tabs and a page, and the order matters: the cards
+       Uber paid for are asked under Close the shift only once its earnings
+       screen is read, and the shift page's totals read the ticks Close the
+       shift sets. Nothing on Today said so; the owner's real order was Today,
+       Money, Today again. So the steps are named here, numbered, each a link:
+       the earnings box (#earningsLead), Close the shift (#review, opened by
+       the router) and the shift page. Filled by showReview for the day it is
+       closing: ① says "done" once that day has Uber earnings rows, ② how many
+       of its cards still wait. It marks nothing and changes no figure.
+       Hidden when the day has no card to ask about, and where this server
+       takes no earnings (lite refuses them, and shuts shift.html too): what
+       would be left is Close the shift alone, which is its own line below. -->
+  <div class="endnight" id="endNight" hidden>
+    <p class="endcap">End of the night</p>
+    <ol>
+      <li id="endEarn"><a href="#earningsLead"><span class="n">&#9312;</span><span class="what">Add
+        Uber&rsquo;s earnings</span><span class="state" id="endEarnSays"></span></a></li>
+      <li id="endClose"><a href="#review"><span class="n">&#9313;</span><span class="what">Close
+        the shift</span><span class="state" id="endCloseSays"></span></a></li>
+      <li id="endTotals"><a href="shift.html"><span class="n">&#9314;</span><span class="what">Tonight&rsquo;s
+        totals</span><span class="state">shift page</span></a></li>
+    </ol>
+  </div>
+
   <!-- Close the shift: one day's ACCEPT and CLOSE CALL cards that nobody has
        answered for — the newest day, or any other day in the window, a press
        away — each with Took and Passed. Every figure on this page about the
@@ -1436,21 +1492,12 @@
        answers /api/earnings: an older one does not, and the box stays hidden. -->
   <section id="earnings" hidden>
     <h2 id="earningsHead">What the app paid <em>· its earnings screen</em></h2>
-    <!-- Paid against the card across the whole range pressed (the owner,
-         Nov 2026: "how can I know it is correctly parsed and matched", and
-         what offers really paid): coverage first, then the figures, a week
-         per row, and each match too far from its card to believe as "check
-         this match". earnings.js rangeSummary over the trips and records
-         this page already has. Shown only with a matched trip in the range;
-         descriptive, nothing here reaches the verdict, the target or the rig. -->
-    <div id="paidRange" hidden></div>
-    <!-- Rides against deliveries: what the card said and what was paid (the
-         owner, Nov 2026: "I am curious if driving passengers pays more than
-         the card suggests. All are almost under 1 $/mi but tipping can change
-         that quite a lot."). earnings.js ridesVsDeliveries over the same
-         trips and records as the box above, drawn with it and hidden with it:
-         no matched trip in the range, no block. Reading only. -->
-    <div id="ridesPaid" hidden></div>
+    <!-- The upload first (the navigation round, Dec 2026): the lead, the day,
+         the picker and its notes, and only then the summaries of what was
+         matched. The two summaries stood above the box once anything was on
+         file, so the step a night ends with was under two tables it feeds;
+         #earningsLead, the address every "add the screenshots" link goes
+         to, is now the line straight under the section's heading. -->
     <p class="note" id="earningsLead">Screenshots of Uber&rsquo;s Earnings Activity for a day.
       Each trip on them is matched to its order here, and the order&rsquo;s record says what
       it paid against the card. Upload again once tips have settled: a tip that was
@@ -1468,6 +1515,21 @@
       picker (they may overlap; a trip seen twice is filed once).</p>
     <p class="note" id="earningsSays" aria-live="polite" hidden></p>
     <p class="note" id="earningsInstall" hidden></p>
+    <!-- Paid against the card across the whole range pressed (the owner,
+         Nov 2026: "how can I know it is correctly parsed and matched", and
+         what offers really paid): coverage first, then the figures, a week
+         per row, and each match too far from its card to believe as "check
+         this match". earnings.js rangeSummary over the trips and records
+         this page already has. Shown only with a matched trip in the range;
+         descriptive, nothing here reaches the verdict, the target or the rig. -->
+    <div id="paidRange" hidden></div>
+    <!-- Rides against deliveries: what the card said and what was paid (the
+         owner, Nov 2026: "I am curious if driving passengers pays more than
+         the card suggests. All are almost under 1 $/mi but tipping can change
+         that quite a lot."). earnings.js ridesVsDeliveries over the same
+         trips and records as the box above, drawn with it and hidden with it:
+         no matched trip in the range, no block. Reading only. -->
+    <div id="ridesPaid" hidden></div>
     <div id="earningsNeeds"></div>
     <div id="earningsNone"></div>
     <!-- Every day with earnings on file, what was matched and not, and for
@@ -1559,7 +1621,14 @@
        screen fills with PASS, and that looks like discipline. -->
 
   <section class="advice" id="advice" hidden>
-    <h2>Where to draw the line</h2>
+    <!-- "change" goes to where the line is set (the navigation round, Dec
+         2026): the keypad's Targets sheet, index.html#targets, the one home
+         of the target $/hr and the band. This section measures the line
+         and never moves it; the link moves nothing either, it only saves
+         the hunt through the panel's bar for the sheet. Lite keeps the
+         keypad and its sheet (lite/lite.js serves index.html), so it keeps
+         the link. -->
+    <h2>Where to draw the line <a class="change" id="adviceChange" href="index.html#targets">change</a></h2>
     <p id="adviceLead"></p>
     <!-- What holding that line is LIKE, which the sentence above cannot say.
          A line is a decision about waiting, and the three things under here are
@@ -2084,7 +2153,7 @@
    'ppm', 'ppmHead', 'ppmLead', 'err', 'errHead', 'errLead',
    'ppmReal', 'ppmRealHead', 'ppmRealLead', 'refig', 'refigHead', 'refigLead',
    'review', 'reviewSays', 'reviewDays', 'reviewBack', 'reviewOn', 'reviewLead',
-   'reviewList', 'reviewUpload',
+   'reviewList', 'reviewUpload', 'endNight', 'endEarn', 'endEarnSays', 'endCloseSays', 'endTotals',
    'sheet', 'sheetHead', 'sheetWhere', 'sheetShut', 'sheetMap', 'sheetFoot',
    'sheetNote', 'sheetOut', 'incar', 'incarList',
    'targets', 'targetsRate', 'targetsAreas', 'targetsAreasHead', 'targetsNotes',
@@ -6873,6 +6942,7 @@
     if (!view || !view.newest) {
       el.review.hidden = true;
       el.reviewList.innerHTML = '';
+      el.endNight.hidden = true;
       return;
     }
     var byDay = view.byDay;
@@ -6935,6 +7005,7 @@
     el.review.hidden = false;
     el.reviewUpload.hidden = !uploadFirst(dayRows);
     var asked = lb.took.length + lb.passed.length + lb.open.length;
+    showEndNight(dayRows, asked + paid.length, lb.open.length + paidOpen);
     if (!asked && !paid.length) {
       el.reviewSays.innerHTML = 'Close the shift <em>· ' + dayName + '</em> — '
         + 'the panel cleared nothing that day, so there is nothing to ask' + more + '.';
@@ -6994,7 +7065,13 @@
      never missing for being outside the answer. Words only; nothing reads
      it back. */
   function uploadFirst(rows) {
-    if (!earningsInfo || el.earnings.hidden) return false;
+    return earningsOnFile(rows) === false;
+  }
+  // The question under it, for the End of the night strip as well: null
+  // where this server takes no earnings (or the day has no stamped card),
+  // else whether the day has any earnings row on file.
+  function earningsOnFile(rows) {
+    if (!earningsInfo || el.earnings.hidden) return null;
     var dates = {};
     (rows || []).forEach(function (r) {
       if (typeof r.at !== 'number' || !isFinite(r.at)) return;
@@ -7002,8 +7079,27 @@
       dates[d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-'
         + String(d.getDate()).padStart(2, '0')] = true;
     });
-    if (!Object.keys(dates).length) return false;
-    return !earningsList.some(function (e) { return e && dates[e.date]; });
+    if (!Object.keys(dates).length) return null;
+    return earningsList.some(function (e) { return e && dates[e.date]; });
+  }
+
+  /* END OF THE NIGHT (#endNight), for the day showReview is closing: `cards`
+     is how many it lists, `waiting` how many of them are still unanswered
+     (its "still unlabelled" and "Uber paid for, not answered", the counts
+     its own line prints). Words and links only. Hidden with no card to ask
+     about, and where the server takes no earnings: lite, which refuses them
+     and shuts shift.html, would be left with step ② alone, which is the line
+     right under it. ③ goes on lite by the /api/lite branch at the foot, with
+     the page's other links to the pages lite shuts. */
+  function showEndNight(rows, cards, waiting) {
+    var have = earningsOnFile(rows);
+    el.endNight.hidden = !cards || have === null;
+    if (el.endNight.hidden) return;
+    el.endEarnSays.textContent = have ? 'done' : 'none on file yet';
+    el.endEarnSays.className = 'state' + (have ? ' done' : '');
+    el.endCloseSays.textContent = waiting
+      ? waiting + (waiting === 1 ? ' card waits' : ' cards wait') : 'all answered';
+    el.endCloseSays.className = 'state' + (waiting ? '' : ' done');
   }
 
   // One card's question. Each figure is one unbreakable piece (`&nbsp;`
@@ -8077,6 +8173,12 @@
       var t = tabOf(h);
       if (t) {
         if (app.getAttribute('data-view') !== 'all') show(t.view);
+        // A fold around the address, or the address a fold itself (#review,
+        // End of the night's ②), is opened: landing on a closed <details>
+        // shows its one summary line and none of what was asked for.
+        for (var d = t.el; d && d !== app; d = d.parentElement) {
+          if (d.tagName === 'DETAILS') d.open = true;
+        }
         setTimeout(function () { t.el.scrollIntoView({ block: 'start' }); }, 0);
         return true;
       }
@@ -8167,7 +8269,8 @@
         // ...and the links to the two pages lite shuts (lite/lite.js
         // SHUT_PAGES: map.html and shift.html), which only led to its
         // refusal. The line goes with Today's shift, not just the link.
-        ['toMap', 'toShiftLine'].forEach(function (id) {
+        // End of the night's ③ is the same link, and goes the same way.
+        ['toMap', 'toShiftLine', 'endTotals'].forEach(function (id) {
           var n = document.getElementById(id);
           if (n) n.hidden = true;
         });

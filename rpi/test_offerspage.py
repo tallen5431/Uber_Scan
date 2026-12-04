@@ -5493,6 +5493,35 @@ const { chromium } = require('playwright');
     await page.waitForTimeout(800);
     out['#' + h] = await state(page);
   }
+  // An address that is a fold, or inside one: the router opens it.
+  for (const h of ['review', 'reviewList']) {
+    await page.goto(base + '/journal.html#' + h, { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('#review:not([hidden])', { timeout: 8000 }).catch(() => {});
+    await page.waitForTimeout(800);
+    out['fold ' + h] = await page.evaluate(() => ({ view: document.getElementById('app').getAttribute('data-view'),
+                                                     open: document.getElementById('review').open }));
+  }
+  // Money: the upload box first under the section's heading, the summaries
+  // under it; and Strategy's "change" to the keypad's Targets sheet.
+  out.moneyOrder = await page.evaluate(() => {
+    const ids = ['earningsHead', 'earningsLead', 'earningsDay', 'earningsPick', 'earningsMany', 'paidRange', 'ridesPaid',
+                 'earningsDays'];
+    const els = ids.map((i) => document.getElementById(i));
+    return { all: els.every(Boolean), inOrder: els.every((e, k) => !k || !!(els[k - 1].compareDocumentPosition(e) & Node.DOCUMENT_POSITION_FOLLOWING)),
+             lead: !!(els[1] && els[1].previousElementSibling === els[0]) };
+  });
+  await page.goto(base + '/journal.html#strategy', { waitUntil: 'domcontentloaded' });
+  await page.click('#ranges button[data-days="0"]');
+  await page.waitForSelector('#advice:not([hidden])', { timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(500);
+  out.change = await page.evaluate(() => {
+    const a = document.getElementById('adviceChange');
+    if (!a) return null;
+    const r = a.getBoundingClientRect();
+    return { href: a.getAttribute('href'), text: (a.textContent || '').trim(), shown: a.getClientRects().length > 0,
+             inHead: !!(a.closest('h2') && /^Where to draw the line/.test(a.closest('h2').textContent.trim())),
+             h: Math.round(r.height), w: Math.round(r.width) };
+  });
   // ...and changed after load, by a link inside the page (the Gold line).
   await page.goto(base + '/journal.html#today', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector('#goldMini:not([hidden])', { timeout: 8000 }).catch(() => {});
@@ -5518,13 +5547,40 @@ const { chromium } = require('playwright');
                  marked: document.querySelectorAll('#reviewList [aria-pressed="true"]').length,
                  tail: [].map.call(document.querySelectorAll('#review > p.note a'), (a) => a.getAttribute('href')) } : null;
   });
+  // End of the night (#endNight): its three steps, what each says, where
+  // each goes, and whether each is a finger's press inside the glass.
+  const night = () => page.evaluate(() => {
+    const n = document.getElementById('endNight');
+    if (!n) return null;
+    const flat = (x) => x ? (x.textContent || '').replace(/\s+/g, ' ').trim() : '';
+    const links = [].filter.call(n.querySelectorAll('li'), (li) => !li.hidden).map((li) => li.querySelector('a'));
+    const before = (x, y) => !!(x && y && (x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING));
+    return { shown: !n.hidden && n.getClientRects().length > 0,
+             steps: links.map((a) => flat(a.querySelector('.what'))),
+             hrefs: links.map((a) => a.getAttribute('href')),
+             earn: flat(document.getElementById('endEarnSays')), close: flat(document.getElementById('endCloseSays')),
+             shortest: Math.min.apply(null, links.map((a) => a.getBoundingClientRect().height)),
+             inside: links.every((a) => { const r = a.getBoundingClientRect(); return r.left >= 0 && r.right <= window.innerWidth; }),
+             nearReview: before(n, document.getElementById('review')),
+             marked: document.querySelectorAll('#reviewList [aria-pressed="true"]').length,
+             sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+  });
   // The newest evening has its phone-accepted trip's earnings row on file;
   // the one before it has none.
   out.uploadNewest = await upload();
+  out.nightNewest = await night();
   await page.evaluate(() => { const d = document.getElementById('review'); if (d) d.open = true; });
   await page.click('#reviewBack', { timeout: 3000 }).catch(() => {});
   await page.waitForTimeout(800);
   out.upload = await upload();
+  out.nightBefore = await night();
+  // ② pressed with Close the shift folded: the router opens it and puts it
+  // on the glass.
+  await page.evaluate(() => { const d = document.getElementById('review'); if (d) d.open = false; window.scrollTo(0, 0); });
+  await page.click('#endClose a', { timeout: 3000 }).catch(() => {});
+  await page.waitForTimeout(600);
+  out.nightClose = Object.assign(await state(page), { open: await page.evaluate(() => document.getElementById('review').open),
+                                                      seen: await inView('review') });
   await page.evaluate(() => { const d = document.getElementById('review'); if (d) d.open = true; });
   await page.click('#reviewUpload a', { timeout: 3000 }).catch(() => {});
   await page.waitForTimeout(600);
@@ -5572,6 +5628,19 @@ const { chromium } = require('playwright');
                sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth };
     });
     out['row ' + w] = await row();
+    if (w === 360) {
+      // End of the night at 360: the newest evening, whose card is asked.
+      await pw.click('#ranges button[data-days="0"]');
+      await pw.waitForSelector('#endNight:not([hidden])', { timeout: 8000 }).catch(() => {});
+      out.night360 = await pw.evaluate(() => {
+        const n = document.getElementById('endNight');
+        if (!n) return null;
+        const as = [].filter.call(n.querySelectorAll('li'), (li) => !li.hidden).map((li) => li.querySelector('a').getBoundingClientRect());
+        return { shown: !n.hidden, count: as.length, shortest: Math.round(Math.min.apply(null, as.map((r) => r.height))),
+                 inside: as.every((r) => r.left >= 0 && r.right <= window.innerWidth + 0.5),
+                 sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+      });
+    }
     await pw.evaluate(() => { const n = document.getElementById('tabs'); n.scrollLeft = n.scrollWidth; });
     await pw.waitForTimeout(200);
     out['row ' + w + ' end'] = await row();
@@ -5752,6 +5821,39 @@ try:
            'address already in the bar, it lands again',
            (_t['againFirst']['view'], _t['againFirst']['lead'], _t['againAway'], _t['againSecond']['lead']),
            ('all', True, False, True))
+        _nn, _nb, _nc = _t.get('nightNewest') or {}, _t.get('nightBefore') or {}, _t.get('nightClose') or {}
+        eq('[end of the night] on Today, above Close the shift, three numbered steps in order: Uber\'s earnings to the '
+           'box itself, Close the shift, tonight\'s totals on the shift page; each a 44px press on the glass, nothing '
+           'marked (%r)' % _nn.get('shortest'),
+           (_nn.get('shown'), _nn.get('nearReview'), _nn.get('steps'), _nn.get('hrefs'),
+            (_nn.get('shortest') or 0) >= 44, _nn.get('inside'), _nn.get('marked'), _nn.get('sideways')),
+           (True, True, ['Add Uber\u2019s earnings', 'Close the shift', 'Tonight\u2019s totals'],
+            ['#earningsLead', '#review', 'shift.html'], True, True, 0, False))
+        eq('[end of the night] ...step one says done on the newest evening, whose earnings row is on file, and not '
+           'on the evening before, which has none; step two says how many cards still wait',
+           (_nn.get('earn'), _nb.get('earn'), bool(re.match(r'^(\d+ cards? waits?|all answered)$', _nb.get('close') or ''))),
+           ('done', 'none on file yet', True))
+        eq('[end of the night] ...step two, pressed with Close the shift folded, opens it on Today and puts it on the glass',
+           (_nc.get('view'), _nc.get('hash'), _nc.get('open'), _nc.get('seen')), ('today', '#review', True, True))
+        _n3 = _t.get('night360') or {}
+        eq('[end of the night] ...at 360px the three steps fit, each 44px tall, no sideways scroll (%r)'
+           % _n3.get('shortest'),
+           (_n3.get('shown'), _n3.get('count'), (_n3.get('shortest') or 0) >= 44, _n3.get('inside'), _n3.get('sideways')),
+           (True, 3, True, True, False))
+        eq('[fold] an address that is a fold (#review) or inside one (#reviewList) opens its tab and the fold',
+           [(_t.get('fold ' + h) or {}).get('view') for h in ('review', 'reviewList')]
+           + [(_t.get('fold ' + h) or {}).get('open') for h in ('review', 'reviewList')],
+           ['today', 'today', True, True])
+        _mo = _t.get('moneyOrder') or {}
+        eq('[money] the upload box comes first: its lead straight under the heading, then the day, the picker and its '
+           'note, and only then what was paid and rides against deliveries, then the days on file',
+           (_mo.get('all'), _mo.get('lead'), _mo.get('inOrder')), (True, True, True))
+        _ch = _t.get('change') or {}
+        eq('[change] "Where to draw the line" carries a "change" to the keypad\'s Targets sheet, a finger wide and tall '
+           '(%rx%r)' % (_ch.get('w'), _ch.get('h')),
+           (_ch.get('href'), _ch.get('text'), _ch.get('shown'), _ch.get('inHead'),
+            (_ch.get('h') or 0) >= 44 and (_ch.get('w') or 0) >= 44),
+           ('index.html#targets', 'change', True, True, True))
         _cap = _t.get('cap') or {}
         eq('[ranges] the range row is captioned "Look back:", above it, so it does not read as a second row of tabs',
            (_cap.get('cap'), _cap.get('capFirst'), _cap.get('capShown')), ('Look back:', True, True))
