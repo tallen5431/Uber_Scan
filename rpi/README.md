@@ -385,6 +385,22 @@ panel, and is not restarted until the ten minutes are out — a camera a restart
 does not cure would otherwise be restarted all night. See *A rig that was blind
 for a whole shift* below.
 
+### The panel full screen at boot
+
+```sh
+sudo bash rpi/install-kiosk.sh          # live.html full screen on the car's display at every boot
+sudo bash rpi/install-kiosk.sh off      # back to an ordinary desktop
+```
+
+An ordinary Chromium window gives the tab strip and the address bar 165 of a
+1024x600 display's rows; full screen gives the phone's picture all 600. It runs
+`lite/kiosk.sh` pointed at live.html, so the browser waits for the server, a
+slow boot shows a page that retries, and a power cut puts no "restore pages?"
+over the glass. Its own Chromium profile, so the desktop's ordinary browser
+(the HTTP manager's tab) cannot swallow the full-screen flag. Desktop autologin
+on and screen blanking off. To close it without a keyboard: ssh in and
+`pkill -f uberscan-kiosk-profile`.
+
 ### Or as its own service
 
 ```sh

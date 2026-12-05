@@ -165,6 +165,59 @@ try:
     if said is not None:
         eq('[lite] ...and systemd-analyze verify finds nothing split off the path',
            [ln for ln in said.splitlines() if 'Rig' in ln], [])
+
+    # --- rpi/install-kiosk.sh: the full panel full screen at boot ----------------
+    # The owner's snap of 5 Dec 2026: the panel in an ordinary window, the tab
+    # strip and address bar taking 165 of 600 rows from the phone's picture.
+    panel = os.path.join(work, 'Panel Rig')
+    os.makedirs(os.path.join(panel, 'rpi'))
+    os.makedirs(os.path.join(panel, 'lite'))
+    shutil.copy(os.path.join(ROOT, 'rpi', 'install-kiosk.sh'), os.path.join(panel, 'rpi', 'install-kiosk.sh'))
+    with open(os.path.join(panel, 'lite', 'kiosk.sh'), 'w') as fh:
+        fh.write('# stand-in\n')
+    phome = os.path.join(work, 'home', 'panel')
+    os.makedirs(os.path.join(phome, '.config', 'labwc'))
+    with open(os.path.join(phome, '.config', 'labwc', 'autostart'), 'w') as fh:
+        fh.write('some-other-thing &\n')
+    stubs(os.path.join(work, 'pbin'),
+          (('getent', '#!/bin/sh\necho "panel:x:1000:1000::%s:/bin/bash"\n' % phome),
+           ('raspi-config', '#!/bin/sh\necho "$@" >> "%s"\n' % os.path.join(work, 'raspi.log'))))
+    penv = dict(os.environ, SUDO_USER='panel',
+                PATH=os.path.join(work, 'pbin') + os.pathsep + os.environ.get('PATH', ''))
+    pscript = os.path.join(panel, 'rpi', 'install-kiosk.sh')
+    pkiosk = os.path.join(panel, 'lite', 'kiosk.sh')
+
+    def kiosk_run(*args, **extra):
+        return subprocess.run(['bash', pscript] + list(args), env=dict(penv, **extra),
+                              capture_output=True, text=True, timeout=60)
+    got = kiosk_run()
+    eq('[panel kiosk] installs from a checkout with a space in its path (%r)' % got.stderr[-120:],
+       got.returncode, 0)
+    plabwc = os.path.join(phome, '.config', 'labwc', 'autostart')
+    pentry = os.path.join(phome, '.config', 'autostart', 'uberscan-panel.desktop')
+    plines = open(plabwc).read().splitlines()
+    eq('[panel kiosk] the labwc autostart keeps its other lines and runs the launcher at live.html, '
+       'the whole path one word',
+       [shlex.split(ln, comments=True) for ln in plines],
+       [['some-other-thing', '&'], ['env', 'URL=http://localhost:8080/live.html', 'bash', pkiosk, '&']])
+    eq('[panel kiosk] ...the desktop entry\'s Exec= the same',
+       shlex.split(value(open(pentry).read(), 'Exec') or ''),
+       ['env', 'URL=http://localhost:8080/live.html', 'bash', pkiosk])
+    raspi = open(os.path.join(work, 'raspi.log')).read().splitlines()
+    eq('[panel kiosk] ...desktop autologin on and blanking off', raspi,
+       ['nonint do_boot_behaviour B4', 'nonint do_blanking 1'])
+    kiosk_run(PORT='8081')
+    eq('[panel kiosk] run again (another port): its own line replaced, not doubled',
+       [shlex.split(ln, comments=True)[1] for ln in open(plabwc).read().splitlines()
+        if 'uberscan-panel' in ln], ['URL=http://localhost:8081/live.html'])
+    got = kiosk_run('off')
+    eq('[panel kiosk] off: its line and its entry gone, the other line kept',
+       (got.returncode, open(plabwc).read().splitlines(), os.path.exists(pentry)),
+       (0, ['some-other-thing &'], False))
+    eq('[panel kiosk] a port that is not a number is refused', kiosk_run(PORT='80; reboot').returncode != 0, True)
+    kio = open(os.path.join(ROOT, 'lite', 'kiosk.sh')).read()
+    ok_('[panel kiosk] the launcher opens a browser of its own (its own profile), so an open '
+        'Chromium does not swallow --kiosk', '--user-data-dir="$PROFILE"' in kio and 'uberscan-kiosk-profile' in kio)
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

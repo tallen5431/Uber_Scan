@@ -24,6 +24,13 @@
 #   - the browser's name differs by release: `chromium-browser` on Bookworm,
 #     `chromium` after it. Found here, once, rather than in two kiosk entries.
 #
+# Its own profile, in the runtime directory (gone at every boot): with the
+# driver's ordinary Chromium already open on the same profile, a second launch
+# only hands its address to that browser, which opens an ordinary window and
+# ignores --kiosk — the full panel's case (rpi/install-kiosk.sh), where the
+# desktop keeps its own browser for the HTTP manager. A profile of its own is
+# a browser of its own, and `pkill -f uberscan-kiosk-profile` closes just it.
+#
 # The flags: --kiosk is full screen with no way out but the keyboard; the rest
 # keep a cold boot from putting a prompt over the card — no "restore pages?"
 # after a power cut (the car's normal way of shutting down), no first-run
@@ -85,7 +92,8 @@ if [ "$up" = 0 ] && [ -f "$HERE/waiting.html" ]; then
   echo "the server did not answer $probe in ${WAIT}s — opening the waiting page" >&2
 fi
 
-exec "$BROWSER" --kiosk --incognito --noerrdialogs --disable-infobars \
+PROFILE="${XDG_RUNTIME_DIR:-/tmp}/uberscan-kiosk-profile"
+exec "$BROWSER" --kiosk --incognito --user-data-dir="$PROFILE" --noerrdialogs --disable-infobars \
   --no-first-run --disable-session-crashed-bubble --password-store=basic \
   --disable-translate --disable-features=Translate \
   --check-for-update-interval=31536000 --autoplay-policy=no-user-gesture-required \
