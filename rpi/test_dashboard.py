@@ -11022,7 +11022,11 @@ try:
     eq('a press on the connection\'s words opens the "…" sheet and stays on the panel, '
        'the status link first on the sheet (%r)' % _cp.get('url'),
        (_cp.get('sheet'), _cp.get('connExpanded'), (_cp.get('url') or '').endswith('/live.html'),
-        _cp.get('link'), (_cp.get('lines') or [''])[0] == _q.get('connText')),
+        _cp.get('link'),
+        # The words, not their seconds: "nothing from the scanner for 15s"
+        # ticks over between the two looks on a busy machine (the full-screen
+        # round's run, 5 Dec 2026: the only check of 2814 that failed).
+        re.sub(r'\d+', 'N', (_cp.get('lines') or [''])[0]) == re.sub(r'\d+', 'N', _q.get('connText') or '')),
        (True, 'true', True, '/api/status', True))
     eq('held open by a press, the sheet goes when a new card arrives',
        ((_sr.get('heldForCard') or {}).get('sheet'), (_sr.get('newCard') or {}).get('sheet')),

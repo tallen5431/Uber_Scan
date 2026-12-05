@@ -238,6 +238,18 @@ SCREEN_COOL_C = 60.0
 SCREEN_WARM_C = 65.0
 SCREEN_CALM_S = 1.0
 
+# ...and THROUGH READS when the Pi is well under that (the owner's first night
+# on it, 4 Dec 2026: 32 windows watched, the view delivering 16.3-18.7 fps, not
+# thirty, because between offers the reader is busy most of the time — 1.2-2.6s
+# reads, 18-54 a window — so "no read" held it at fifteen nearly throughout;
+# cpuC 35.0-41.4 the whole night, and read times 709-2573ms, in the range they
+# kept before the change). Below SCREEN_READS_C the read in flight no longer
+# holds it down; back to the reads-first rule at SCREEN_READS_OFF_C, the same
+# five-degree band. The `seen` rows' medianMs beside screenFps say whether
+# reads pay for it; if they slow, this is the number to lower.
+SCREEN_READS_C = 50.0
+SCREEN_READS_OFF_C = 55.0
+
 # The `screenQuality` setting's range. Under 60 is worse than the scene view
 # this picture exists to beat at reading; above 92 a JPEG grows fast for detail
 # a 1000px picture of a screen does not have (q92 measured below).
@@ -1475,14 +1487,15 @@ def screen_settings(settings, flag_fps=None):
     return cap, int(round(min(high, max(low, quality))))
 
 
-def screen_period(cool, calm, cap=None, rise=True):
+def screen_period(cool, calm, cap=None, rise=True, cold=False):
     """Seconds between phone-view frames, this camera frame. See SCREEN_FPS_COOL.
 
     Thirty when the Pi is `cool` (ScreenWarmth) and the reader `calm` (no read
-    in flight, held, or within SCREEN_CALM_S), and `rise` (not lite); fifteen
-    otherwise; never above `cap`, an explicit rate, when there is one.
+    in flight, held, or within SCREEN_CALM_S) — or `cold` (under
+    SCREEN_READS_C, reads or not) — and `rise` (not lite); fifteen otherwise;
+    never above `cap`, an explicit rate, when there is one.
     """
-    fps = SCREEN_FPS_COOL if (rise and cool and calm) else 1.0 / SNAPSHOT_SCREEN
+    fps = SCREEN_FPS_COOL if (rise and cool and (calm or cold)) else 1.0 / SNAPSHOT_SCREEN
     if cap is not None:
         fps = min(fps, cap)
     return 1.0 / fps
@@ -3764,6 +3777,7 @@ class ScreenWarmth(object):
 
     def __init__(self):
         self.cool = False
+        self.cold = False   # under SCREEN_READS_C: thirty through reads too
 
     def see(self, pi):
         cpu = pi.get('cpuC')
@@ -3772,6 +3786,10 @@ class ScreenWarmth(object):
             self.cool = False
         elif cpu < SCREEN_COOL_C:
             self.cool = True
+        if now or cpu is None or cpu >= SCREEN_READS_OFF_C:
+            self.cold = False
+        elif cpu < SCREEN_READS_C:
+            self.cold = True
         return self.cool
 
 
@@ -9124,7 +9142,7 @@ def main():
                     pi.screen.cool,
                     not reading and (screen_read_at is None
                                      or now - screen_read_at >= SCREEN_CALM_S),
-                    cap=screen_cap, rise=not lite)
+                    cap=screen_cap, rise=not lite, cold=pi.screen.cold)
                 viewing_phone = bool(args.snapshot) and seen_by and want_view == VIEW_SCREEN
                 screen_rate.see(now, viewing_phone)
                 due = args.snapshot and snapshot_due(

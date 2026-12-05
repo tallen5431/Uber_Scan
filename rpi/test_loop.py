@@ -4853,9 +4853,9 @@ def _screen_run(cpu, seconds=7.0, **kw):
     was = SP.WATCH_PATHS, SP.SCREEN_CALM_S, SP.screen_period
     asked = []
 
-    def period(cool, calm, cap=None, rise=True):
-        asked.append((cool, calm, cap, rise))
-        return was[2](cool, calm, cap=cap, rise=rise)
+    def period(cool, calm, cap=None, rise=True, cold=False):
+        asked.append((cool, calm, cap, rise, cold))
+        return was[2](cool, calm, cap=cap, rise=rise, cold=cold)
 
     def until(rows, ann, calls):
         os.utime(watch, None)
@@ -4885,13 +4885,27 @@ ok_('[screen] ...the loop asked for thirty on the cool Pi once its sample was in
     % (sum(1 for a in _scool['asked'] if a[0]), sum(1 for a in _shot['asked'] if a[0])),
     any(a[0] and a[1] for a in _scool['asked']) and not any(a[0] for a in _shot['asked']))
 # A read that never returns is a read in flight for the rest of the run: the
-# loop says the reader is not calm on every frame after it, however cool.
-_shang = _screen_run(40.0, seconds=4.0, hang_from=2, hang_on_loop=False,
+# loop says the reader is not calm on every frame after it. At 52°C, cool but
+# not under SCREEN_READS_C, that holds the view at fifteen ...
+_shang = _screen_run(52.0, seconds=4.0, hang_from=2, hang_on_loop=False,
                      until=lambda rows, ann, calls: False)
 _late = _shang['asked'][-20:]
-ok_('[screen] a read in flight holds the cool Pi at fifteen: not calm on the last %d '
-    'frames (%r)' % (len(_late), sorted(set(_late))),
-    len(_late) == 20 and not any(a[1] for a in _late))
+ok_('[screen] a read in flight holds a Pi at 52°C at fifteen: not calm and not cold on '
+    'the last %d frames (%r)' % (len(_late), sorted(set(_late))),
+    len(_late) == 20 and not any(a[1] or a[4] for a in _late)
+    and all(SP.screen_period(*a[:2], cap=a[2], rise=a[3], cold=a[4]) == SP.SNAPSHOT_SCREEN
+            for a in _late))
+# ...and at 40°C, under SCREEN_READS_C (the owner's first night: 16-19 fps
+# delivered because the reader is busy most of the time), the read in flight
+# no longer does: thirty through it.
+_scold = _screen_run(40.0, seconds=4.0, hang_from=2, hang_on_loop=False,
+                     until=lambda rows, ann, calls: False)
+_late40 = _scold['asked'][-20:]
+ok_('[screen] at 40°C a read in flight keeps thirty: not calm but cold on the last %d '
+    'frames (%r)' % (len(_late40), sorted(set(_late40))),
+    len(_late40) == 20 and all(a[4] and not a[1] for a in _late40)
+    and all(abs(SP.screen_period(*a[:2], cap=a[2], rise=a[3], cold=a[4]) - 1 / 30.0) < 1e-9
+            for a in _late40))
 # An explicit rate is a cap, carried into every frame's decision.
 _scap = _screen_run(40.0, seconds=3.0, argv=['--screen-fps', '12'],
                     until=lambda rows, ann, calls: False)

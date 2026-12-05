@@ -2314,7 +2314,12 @@ def phone_view_fps(cool, calm, cap=None, rise=True):
 eq('cool and idle: the phone view is delivered at the sensor\'s thirty',
    phone_view_fps(True, True), 30)
 eq('warm: fifteen, as it always was', phone_view_fps(False, True), 15)
-eq('a read in flight: fifteen however cool the Pi', phone_view_fps(True, False), 15)
+eq('a read in flight on a cool Pi: fifteen', phone_view_fps(True, False), 15)
+eq('...but under SCREEN_READS_C (cold) a read in flight keeps thirty',
+   round(publishes_at(1.0 / SP.screen_period(True, False, cold=True))), 30)
+eq('...and cold never rises past lite or a cap',
+   (round(publishes_at(1.0 / SP.screen_period(True, False, rise=False, cold=True))),
+    round(1.0 / SP.screen_period(True, False, cap=12.0, cold=True))), (15, 12))
 eq('the lite edition never rises', phone_view_fps(True, True, rise=False), 15)
 eq('an explicit rate is a cap: 20 asked, cool and idle, is not thirty',
    round(1.0 / SP.screen_period(True, True, cap=20.0)), 20)
@@ -2335,6 +2340,15 @@ eq('...a since-boot word is not', _sw.see({'cpuC': 35.0, 'throttled': {
     'now': [], 'sinceBoot': ['under-voltage']}}), True)
 eq('a temperature that cannot be read is not cool: the rise wants evidence',
    _sw.see({'cpuC': None, 'throttled': None}), False)
+# Thirty through reads: cold below 50, kept to 54.9, off at 55, back below 50.
+_sc = SP.ScreenWarmth()
+_cwalk = [(c, (_sc.see({'cpuC': c, 'throttled': {'now': [], 'sinceBoot': []}}), _sc.cold)[1])
+          for c in (40.0, 52.0, 54.9, 55.0, 52.0, 49.9)]
+eq('cold below 50, kept to 54.9, off at 55, kept off back down to 50 (%r)' % (_cwalk,),
+   [w for _, w in _cwalk], [True, True, True, False, False, True])
+eq('...a throttle word now is never cold', (_sc.see({'cpuC': 35.0, 'throttled': {
+    'now': ['under-voltage'], 'sinceBoot': []}}), _sc.cold), (False, False))
+ok_('the reads band sits under the cool band', SP.SCREEN_READS_C < SP.SCREEN_READS_OFF_C <= SP.SCREEN_COOL_C)
 ok_('the band sits under the heat guard\'s, so the rise is never what turns it on',
     SP.SCREEN_COOL_C < SP.SCREEN_WARM_C < SP.HEAT_OFF_C < SP.HEAT_ON_C)
 # ...and on PiHealth's own sample, the one the row carries — no second reader.

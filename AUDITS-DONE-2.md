@@ -510,6 +510,8 @@ or a couple of checks on the centre, until the box is redrawn.
 
 ### The camera
 
+**The phone view's thirty a second ran at sixteen to nineteen on the owner's first night with it, because the reader is busy most of the time between offers (rpi/journal.jsonl's `seen` rows, 4 Dec 2026: 32 windows watched, screenFps 16.3-18.7, cpuC 35.0-41.4, medianMs 709-2573 with 18-54 reads a window).** The rise wanted no read in flight, and with reads of 1.2-2.6 s every few seconds that held it at fifteen nearly throughout; read times stayed in the range they kept before the change. **Changed:** below `SCREEN_READS_C` (50°C), back off at `SCREEN_READS_OFF_C` (55°C), the read in flight no longer holds the view down (ScreenWarmth's `cold`, screen_period's `cold`); between 50 and 60 the reads-first rule stands, and at 65 or throttling it is fifteen as before. The `seen` rows' medianMs beside screenFps are the check: if reads slow, SCREEN_READS_C is the number to lower. Checks: rpi/test_scan_pi.py 826 → 831 (cold keeps thirty through a read; never past lite or a cap; the 50/55 band; a throttle word never cold; the band under the cool band); rpi/test_loop.py (a read that never returns holds a Pi at 52°C at fifteen and keeps thirty at 40°C, through the real loop).
+
 **The rig read once in 9.4 days, with the heartbeat beating and the panel saying
 "scanner reading". The panel now says when the camera cannot see, and it says
 only what the rig knows.** The scanner keeps one settled word for what the
