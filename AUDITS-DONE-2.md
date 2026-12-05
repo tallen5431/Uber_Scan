@@ -627,6 +627,31 @@ Open:
 
 **The scan loop asked the same questions several times a frame and built a dict each time to read one answer of it.** `tracker.status()` — a dict, two numpy corner distances — was called up to five times a frame (the updown watch, the tracker check's before and after, lost and stalled, AutoGain's `has_screen`) for its `lost` or `stalled` alone; `handoff._dir()` was answered about eight times a frame, two for every `path()`, four for every `candidates()`, across the 📷 Snap, ⌖ Dropoff, keypad cost and drawn-box polls; and `cropbox.take_request` unlinked both absent request names on every frame. **Now** `QuadTracker.lost` and `.stalled` are properties status() itself reads, so the two cannot answer differently; `handoff.begin_pass()` answers the directory once at the top of each pass and `end_pass()` puts the per-call answer back when the loop ends — still per pass, so a mount that comes up late is seen on the next frame, and nothing outside the loop changes; `take_request` clears only when a request was there. Measured on this x86 box under other work: `status()['lost']` 22-34 µs against 0.07 for `.lost`; the four request polls of one pass 36-45 µs, 27 inside a pass. Small here, and the Pi is several times slower at the same work on every frame. `cropbox.REQUEST_PATH`, which nothing read, is gone. Check: test_track 'the loop's per-frame lost and stalled are status()'s, stuck and then gone'; the rest is held by the suites that drive the loop (test_loop, test_scan_pi, test_handoff, test_cropbox) passing unchanged.
 
+**Since the cooler, the phone view runs at thirty a second whenever the Pi is cool and the reader has nothing in hand, and its JPEG went from quality 78 to 85.** The owner (Dec 2026): "could the quality/fps be improved? Especially now with the cooler the pi handles temps well". The `seen` rows since the cooler show cpuC 28-38. Fifteen had been picked for a Pi nobody had timed, in a cabin that reached 60-80°C. The phone view goes to the car's screen over loopback, so the extra frames cost Pi CPU and no wifi. The scene view is watched on a phone over the wifi, so it stays at 480px and q60.
+
+The rule (`screen_period`, `ScreenWarmth`, SCREEN_FPS_COOL):
+- **thirty** when three things hold: the Pi is below 60°C on PiHealth's own 30 s sample, there is no throttle word now, and no read is in flight, held for the reader, or within a second of the last one;
+- **fifteen** at 65°C or over, with any throttle word now, or when the temperature cannot be read;
+- **between 60 and 65**, it stays as it was.
+
+The band is five degrees, the heat guard's width, and sits ten under the guard's 70°C off point, so the extra frames are never what turns the guard on. An unreadable temperature means fifteen: the rise is the part that needs evidence. The second of calm after a read covers the resample burst and the verify beat, which hand over the next read within 0.5 s.
+
+`--screen-fps` is now a cap, never a floor; with nothing typed it no longer pins the rate at 15. `screenFps` (2-30) and `screenQuality` (60-92) in config.json's settings are read at boot and clamped. The flag wins over `screenFps`. Lite never rises.
+
+The quality change was measured on the 1000px phone view of testcards' UberX card (±12 noise), median of 80 encodes:
+
+| quality | encode | size, light / dark card | error at text edges / elsewhere |
+|---|---|---|---|
+| 78 | 1.45ms | 59.8 / 72.7kB | 6.13 / 3.27 levels |
+| 85 | 1.60ms | 82.8 / 100.1kB | 5.45 / 3.20 levels |
+| 92 | 1.95ms | 141.2 / 174.3kB | 4.70 / 3.09 levels |
+
+85 takes 11% off the error at the letters for 0.15ms and a third more loopback bytes. The 1000px height is kept: it is already about one-for-one with the sensor's view of the phone.
+
+So the owner's next shift shows the effect, each `seen` row now carries `screenFps`: frames published while the phone view was open, over the seconds it was open in that window, or null. It sits beside `medianMs` and `cpuC`.
+
+Check: test_scan_pi's "the phone view at thirty on a cool, idle Pi" covers the table on the simulated 30fps sensor (30 cool and idle, 15 warm, 15 with a read in flight then 30 again, the band, the caps, the clamps, 85 against the scene's 60, and the rate counter). test_loop's "[screen]" runs drive the real loop at 40°C and 70°C with the phone view open, then with a read that never returns, then with `--screen-fps 12`. The run nobody watched is checked for a null `screenFps`. Not measured on the Pi: what thirty costs its reads. That is the figure the rows will show.
+
 ### The clock
 
 **A clock that is merely WRONG passed every guard in the rig, and the driver

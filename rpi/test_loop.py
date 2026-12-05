@@ -954,6 +954,10 @@ eq('...and the Pi\'s temperature and throttling, each with its reason when it '
 ok_('...a null always beside a reason (%r)' % ((_first.get('cpuC'), _first.get('cpuCWhy')),),
     (_first.get('cpuC') is not None) != bool(_first.get('cpuCWhy'))
     and (_first.get('throttled') is not None) != bool(_first.get('throttledWhy')))
+# ...and the phone view's delivered rate, null on a run nobody watched (no
+# snapshot at all here). The watched runs are under "the phone view's rate".
+eq('...and screenFps, null when nobody had the phone view open',
+   _first.get('screenFps', 'not on the row'), None)
 
 # --- a glare frame is not a card either --------------------------------------
 #
@@ -4830,6 +4834,69 @@ for _what, _whole, _want in (('with no payout', NAV_ADDR, [(12.49, 1), (12.99, 0
         any(_g['wholes']))
     eq('[gaps] a whole-screen read %s between the card and the misread: %r'
        % (_what, _gi), sorted(set(_gi)), _want)
+
+# --- the phone view's rate, on the Pi's sample and the reader's state --------
+#
+# The owner, Dec 2026: thirty a second on a cool Pi with the reader calm,
+# fifteen when warm or reading (scan_pi.SCREEN_FPS_COOL), and the `seen` row
+# saying what was delivered while somebody watched. Driven through the real
+# loop with the phone view asked for (`.viewing` saying "screen", kept fresh)
+# and a snapshot path, the Pi's temperature from _heat_pi. SCREEN_CALM_S is
+# taken to nothing here: the stubbed reader answers in a millisecond and the
+# resample burst asks every half second, so the second's calm would hold the
+# whole run at fifteen and this would measure the burst, not the heat.
+def _screen_run(cpu, seconds=7.0, **kw):
+    watch = os.path.join(tempfile.mkdtemp(), '.viewing')
+    with open(watch, 'w') as fh:
+        fh.write('screen\n')
+    snap = os.path.join(tempfile.mkdtemp(), 'live.jpg')
+    was = SP.WATCH_PATHS, SP.SCREEN_CALM_S, SP.screen_period
+    asked = []
+
+    def period(cool, calm, cap=None, rise=True):
+        asked.append((cool, calm, cap, rise))
+        return was[2](cool, calm, cap=cap, rise=rise)
+
+    def until(rows, ann, calls):
+        os.utime(watch, None)
+        return sum(1 for x in rows if x.get('kind') == 'seen') >= 1 and calls >= 4
+    SP.WATCH_PATHS, SP.SCREEN_CALM_S, SP.screen_period = [watch], 0.0, period
+    try:
+        got = run(lambda n, k: WHOLE, seconds=seconds, health_every=2.0,
+                  extra_argv=['--snapshot', snap] + list(kw.pop('argv', [])),
+                  until=kw.pop('until', until), pi=_heat_pi(lambda t: (cpu, []), []), **kw)
+    finally:
+        SP.WATCH_PATHS, SP.SCREEN_CALM_S, SP.screen_period = was
+    got['asked'] = asked
+    got['screenFps'] = [x.get('screenFps') for x in got['rows'] if x.get('kind') == 'seen']
+    return got
+
+
+_scool = _screen_run(40.0)
+_shot = _screen_run(70.0)
+_cf, _hf = _scool['screenFps'][:1], _shot['screenFps'][:1]
+ok_('[screen] the premise: both runs wrote a seen row with the phone view open (%r, %r)'
+    % (_cf, _hf), _cf and _hf and all(isinstance(v, float) for v in _cf + _hf))
+ok_('[screen] at 40°C the seen row says the phone view went out faster than fifteen '
+    '(%r a second), at 70°C at fifteen (%r)' % (_cf, _hf),
+    _cf and _hf and _cf[0] >= 20.0 and _hf[0] <= 18.0)
+ok_('[screen] ...the loop asked for thirty on the cool Pi once its sample was in, and '
+    'never on the hot one (%d cool asks, %d hot)'
+    % (sum(1 for a in _scool['asked'] if a[0]), sum(1 for a in _shot['asked'] if a[0])),
+    any(a[0] and a[1] for a in _scool['asked']) and not any(a[0] for a in _shot['asked']))
+# A read that never returns is a read in flight for the rest of the run: the
+# loop says the reader is not calm on every frame after it, however cool.
+_shang = _screen_run(40.0, seconds=4.0, hang_from=2, hang_on_loop=False,
+                     until=lambda rows, ann, calls: False)
+_late = _shang['asked'][-20:]
+ok_('[screen] a read in flight holds the cool Pi at fifteen: not calm on the last %d '
+    'frames (%r)' % (len(_late), sorted(set(_late))),
+    len(_late) == 20 and not any(a[1] for a in _late))
+# An explicit rate is a cap, carried into every frame's decision.
+_scap = _screen_run(40.0, seconds=3.0, argv=['--screen-fps', '12'],
+                    until=lambda rows, ann, calls: False)
+eq('[screen] --screen-fps 12 is the cap on every frame\'s decision',
+   sorted(set(a[2] for a in _scap['asked'])), [12.0])
 
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d loop checks passed' % ok)

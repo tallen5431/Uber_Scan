@@ -2226,7 +2226,8 @@ was never the shrink but the card inset warped out of the sensor — so the pric
 is the 12MB copy, and it is the one thing here much dearer on a Pi than on the
 machine these numbers came from.
 
-Fifteen frames a second, not the scene view's thirty. This picture is
+Fifteen frames a second, not the scene view's thirty — thirty now on a cool,
+idle Pi, below. This picture is
 watched to read a card that is not moving and, increasingly, to see where a
 mouse pointer is: the phone is worked with a bluetooth mouse and this is where
 the cursor is watched, and a cursor below about ten frames a second stops
@@ -2242,6 +2243,46 @@ Clamped to 2-30 rather than refused: the failure modes at the ends are a slide
 show and a Pi composing frames between camera frames, and neither is worth
 stopping a shift over. The sensor delivers 30 a second in the default mode, so
 above that it would be paying for duplicates.
+
+**Thirty on a cool Pi, since the cooler** (the owner, Dec 2026: "could the
+quality/fps be improved? Especially now with the cooler the pi handles temps
+well"). With nothing typed, the phone view now goes out at the sensor's thirty
+while three things hold, and at fifteen the moment one does not:
+
+| | thirty | fifteen |
+|---|---|---|
+| **The Pi** | below 60°C on its own 30 s sample, the `cpuC` the `seen` row carries | at 65°C or over, or no figure at all; between the two, as it was |
+| **The firmware** | no throttle word now | any word now (under-voltage, temp limit, throttled, capped); since-boot words do not count |
+| **The reader** | idle, and for a second after its last read | a read in flight, or one held for the reader |
+
+Reads come first: fifteen more sensor copies and warps a second on the cores
+tesseract is using is exactly the "until reads slow down" above, so the rise
+waits out every read and the second after it, when the resample burst and the
+verify beat hand over the next. 60/65 is a five-degree band like the heat
+guard's, ten degrees under its 70 off, so the extra frames are never what
+turns the guard on; the shifts since the cooler run at 28-38°C. The lite
+edition never rises. The phone view goes to the rig's screen over loopback, so
+thirty costs Pi CPU and no wifi; the scene view, watched on a phone over the
+car's wifi, stays at 480px and quality 60.
+
+`--screen-fps` is now a **cap** over that, never a floor: 20 is 20 cool and 15
+warm, 10 is 10 always. Two settings in `rpi/config.json`, read at boot (a
+restart applies them):
+
+```json
+"settings": { "screenFps": 20, "screenQuality": 85 }
+```
+
+| setting | | default |
+|---|---|---|
+| `screenFps` | the same cap as `--screen-fps`, clamped to 2-30; the flag wins when both are given | none: thirty cool and idle, fifteen otherwise |
+| `screenQuality` | the phone view's JPEG quality, clamped to 60-92; the scene view's 60 never moves | 85 |
+
+What was delivered is on the journal's `seen` rows as `screenFps`: frames
+published while the phone view was open over the seconds it was open in that
+health window, `null` when nobody had it open (or for under two seconds).
+Beside `medianMs` and `cpuC`, so a shift says whether thirty cost the reads
+anything.
 
 **Only while somebody is looking at it.** The web side already touches
 `rpi/.viewing` whenever a browser fetches a frame, and that file now carries
@@ -2279,7 +2320,8 @@ outline on a picture already cropped to it.
 | **White inset** | the exact image handed to the reader: de-skewed, cropped to the card, contrast boosted. Literally the reader's own last picture rather than a re-creation of it, so it can lag the outline by a read. If the pay, minutes and miles are legible there, the reader has everything it needs. |
 
 The view refreshes at **the camera's own rate — thirty a second — while the page
-is open**, and the phone view at fifteen. That got cheaper before it got faster:
+is open**, and the phone view at fifteen, or thirty on a cool Pi with the
+reader idle. That got cheaper before it got faster:
 a snapshot used to copy a 12MB frame, draw the outline on it at full size,
 shrink it with an area filter and then warp a second copy of a card the reader
 had already made. It now shrinks once with a linear filter, draws on the small
