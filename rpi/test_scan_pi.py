@@ -2301,6 +2301,120 @@ ok_('...and four different requests collapse onto one rate',
 ok_('an unachievable rate lands on the nearest achievable one',
     publishes_at(24) > publishes_at(24, strictly_after))
 
+# --- the phone view at thirty on a cool, idle Pi -----------------------------
+#
+# The owner, Dec 2026, with the cooler holding cpuC at 28-38: thirty a second
+# while nothing else wants the core, fifteen when it is warm, throttling or a
+# read is in flight, and never above a rate somebody typed. Each through the
+# shipped screen_period on the same simulated 30fps sensor as the table above.
+def phone_view_fps(cool, calm, cap=None, rise=True):
+    return round(publishes_at(1.0 / SP.screen_period(cool, calm, cap=cap, rise=rise)))
+
+
+eq('cool and idle: the phone view is delivered at the sensor\'s thirty',
+   phone_view_fps(True, True), 30)
+eq('warm: fifteen, as it always was', phone_view_fps(False, True), 15)
+eq('a read in flight: fifteen however cool the Pi', phone_view_fps(True, False), 15)
+eq('the lite edition never rises', phone_view_fps(True, True, rise=False), 15)
+eq('an explicit rate is a cap: 20 asked, cool and idle, is not thirty',
+   round(1.0 / SP.screen_period(True, True, cap=20.0)), 20)
+eq('...10 asked is 10 warm or cool',
+   (phone_view_fps(True, True, cap=10.0), phone_view_fps(False, True, cap=10.0)), (10, 10))
+eq('...and 30 asked is a cap, not a floor: warm is still fifteen',
+   phone_view_fps(False, True, cap=30.0), 15)
+
+# The warmth, with its band: 60 up, 65 down, as it was between.
+_sw = SP.ScreenWarmth()
+_walk = [(c, _sw.see({'cpuC': c, 'throttled': {'now': [], 'sinceBoot': []}}))
+         for c in (38.0, 62.0, 64.9, 65.0, 62.0, 59.9)]
+eq('cool below 60, kept to 64.9, off at 65, kept off back down to 60 (%r)' % (_walk,),
+   [w for _, w in _walk], [True, True, True, False, False, True])
+eq('a throttle word now is warm at any temperature',
+   _sw.see({'cpuC': 35.0, 'throttled': {'now': ['under-voltage'], 'sinceBoot': []}}), False)
+eq('...a since-boot word is not', _sw.see({'cpuC': 35.0, 'throttled': {
+    'now': [], 'sinceBoot': ['under-voltage']}}), True)
+eq('a temperature that cannot be read is not cool: the rise wants evidence',
+   _sw.see({'cpuC': None, 'throttled': None}), False)
+ok_('the band sits under the heat guard\'s, so the rise is never what turns it on',
+    SP.SCREEN_COOL_C < SP.SCREEN_WARM_C < SP.HEAT_OFF_C < SP.HEAT_ON_C)
+# ...and on PiHealth's own sample, the one the row carries — no second reader.
+_ph_c = [40.0]
+_ph = SP.PiHealth(every=0.0, temp=lambda: (_ph_c[0], None),
+                  throttle=lambda: ({'now': [], 'sinceBoot': []}, None))
+ok_('before any sample the phone view is fifteen', not _ph.screen.cool)
+_ph.sample(1.0)
+_cool_then = _ph.screen.cool
+_ph_c[0] = 70.0
+_ph.sample(2.0)
+eq('PiHealth shows each sample to the phone view\'s warmth (cool at 40, warm at 70)',
+   (_cool_then, _ph.screen.cool), (True, False))
+
+# A read starting in the middle of a cool, viewed stretch: thirty, fifteen
+# for the read and SCREEN_CALM_S after it, thirty again.
+def _paced(seconds=9.0, read=(3.0, 5.0)):
+    last, t, got, read_at = -1e9, 0.0, [0, 0, 0], None
+    while t < seconds:
+        if read[0] <= t < read[1]:
+            read_at = t
+        calm = read_at is None or t - read_at >= SP.SCREEN_CALM_S
+        if SP.snapshot_due(t, last, SP.screen_period(True, calm), CAMERA_TICK):
+            last = t
+            got[0 if t < read[0] else 1 if t < read[1] + SP.SCREEN_CALM_S else 2] += 1
+        t += CAMERA_TICK
+    return (round(got[0] / read[0]), round(got[1] / (read[1] - read[0] + SP.SCREEN_CALM_S)),
+            round(got[2] / (seconds - read[1] - SP.SCREEN_CALM_S)))
+
+
+eq('a read in flight drops thirty to fifteen until it is over and the calm has passed',
+   _paced(), (30, 15, 30))
+
+# The settings: a cap and a quality, clamped, the flag first.
+eq('no settings: the adaptive rate and quality 85', SP.screen_settings({}), (None, 85))
+eq('screenFps is a cap, clamped to 2-30',
+   [SP.screen_settings({'screenFps': v})[0] for v in (12, 50, 0.5, '20')],
+   [12.0, 30.0, 2.0, 20.0])
+eq('...and nonsense is the adaptive rate, not a crash',
+   [SP.screen_settings({'screenFps': v})[0] for v in ('fast', True, None, 0, -4)],
+   [None] * 5)
+eq('--screen-fps wins over the setting', SP.screen_settings({'screenFps': 12}, 20.0)[0], 20.0)
+eq('screenQuality is clamped to 60-92, nonsense the default',
+   [SP.screen_settings({'screenQuality': v})[1] for v in (70, 200, 10, 'sharp', True, 88.4)],
+   [70, 92, 60, 85, 85, 88])
+eq('...and a missing settings block is the defaults', SP.screen_settings(None), (None, 85))
+
+# What each view is encoded at, asked of the encoder write_snapshot calls.
+_said_q = []
+_real_wj = PL.write_jpeg
+PL.write_jpeg = lambda path, image, quality=80: _said_q.append(quality)
+try:
+    SP.write_snapshot(big, cfg_min, shot, quad=phone, roi=None, view=SP.VIEW_SCREEN)
+    SP.write_snapshot(big, cfg_min, shot, quad=phone, roi=None, view=SP.VIEW_SCENE)
+    SP.write_snapshot(big, cfg_min, shot, quad=phone, roi=None, view=SP.VIEW_SCREEN,
+                      screen_quality=70)
+    SP.write_snapshot(big, cfg_min, shot, quad=phone, roi=None, view=SP.VIEW_SCENE,
+                      screen_quality=70)
+finally:
+    PL.write_jpeg = _real_wj
+eq('the phone view is encoded at 85 and the scene at 60; screenQuality moves only '
+   'the phone view', _said_q, [85, 60, 70, 60])
+
+# The delivered rate the `seen` row carries: frames over seconds viewed.
+_sr = SP.ScreenRate()
+_t = 0.0
+while _t < 10.0:
+    _sr.see(_t, True)
+    if round(_t * 30) % 2 == 0:
+        _sr.published()
+    _t += CAMERA_TICK
+eq('ten seconds viewed at fifteen a second is a rate of fifteen', round(_sr.take()), 15)
+_sr.see(20.0, True)
+_sr.published()
+_sr.see(21.0, True)
+eq('...a glance is no rate at all, and the window starts again', _sr.take(), None)
+for _t in (30.0, 30.4, 90.0, 90.4):
+    _sr.see(_t, True)
+eq('a stall or a backgrounded tab is not counted as viewing', round(_sr.viewed, 6), 0.8)
+
 # --- running out of light, in both directions -------------------------------
 #
 # The controller decides these (test_exposure.py) and the live page shows them

@@ -136,7 +136,26 @@ SCREEN_HEIGHT = 1000
 # Higher than the scene's 60. Text at the size a phone draws it is exactly what
 # JPEG's chroma subsampling and ringing damage first, and this picture exists to
 # be read rather than glanced at.
-SCREEN_QUALITY = 78
+#
+# 85 since Dec 2026, from 78. Measured on a development machine against the
+# synthetic rig frame below (testcards' UberX card, light and dark, ±12 levels
+# of noise), the 1000px phone view encoded 80 times each, median:
+#
+#   quality   light card       dark card        error at text edges / elsewhere
+#   78        1.45ms  59.8kB   1.57ms  72.7kB   6.13 / 3.27 levels (light)
+#   85        1.60ms  82.8kB   1.68ms 100.1kB   5.45 / 3.20
+#   92        1.95ms 141.2kB   2.03ms 174.3kB   4.70 / 3.09
+#
+# One thread or four made no difference to the encode (1.51ms at 85 on one).
+# So 85 takes 11% off the error where the letters are and almost none off the
+# flat screen round them — the damage was in the text, as above — for 0.1ms
+# an encode and a third more bytes, which go over loopback to the car's
+# screen, not over the wifi. 92 buys another 14% of edge for 70% more bytes
+# and twice 85's extra encode time, at up to thirty a second. The 1000px stays:
+# it is already roughly one-for-one with the sensor's view of the phone (see
+# SCREEN_HEIGHT), and a taller picture would invent pixels, not show them.
+# `screenQuality` in the settings moves it, 60-92 (screen_settings).
+SCREEN_QUALITY = 85
 
 # The phone view costs what the scene view was written to avoid: it needs the
 # sensor frame, which is the 12MB copy that branch exists to skip.
@@ -176,6 +195,53 @@ SNAPSHOT_SCREEN = 1 / 15.0
 # frames nobody sees between camera frames — the sensor delivers 30 a second in
 # the default mode, so asking for more than that buys duplicates.
 SCREEN_FPS_LIMITS = (2.0, 30.0)
+
+# ...and up to that ceiling, on a cool Pi with the reader idle (the owner, Dec
+# 2026: "could the quality/fps be improved? Especially now with the cooler the
+# pi handles temps well"). Fifteen was chosen above against a Pi nobody had
+# timed and a cabin that ran it to 60-80°C; the rows since the cooler say
+# cpuC 28-38 over whole shifts, and a cursor at thirty is a cursor that keeps
+# up with the hand. The phone view goes to the car's screen over loopback, so
+# what thirty costs is Pi CPU and nothing on the wifi: fifteen more composes a
+# second at the 5.2-9.5ms above, 8-14% of one core here and more on a Pi.
+#
+# Paid only when nothing else wants that core, which is three conditions:
+#
+#   - COOL: below SCREEN_COOL_C on PiHealth's own sample, the one the beat and
+#     the `seen` row carry (no second reader, and no faster one: it changes at
+#     most once a PI_EVERY). Back to fifteen at SCREEN_WARM_C, and as it was
+#     between — the same five-degree band as the heat guard's, for the same
+#     reason: what fifteen fewer composes save must not flip it back at the
+#     next sample. 60/65 sits ten degrees under the guard's 70 off and fifteen
+#     under its 75 on, so the extra frames are never what brings the guard on:
+#     a cabin that pushes a cooled Pi from the high 30s to 60 has gone wrong in
+#     a way the driver wants every degree back from, and the phone view gives
+#     its share back first. A temperature that cannot be read is not cool —
+#     the rise is the thing that wants evidence, fifteen is what ran before.
+#   - NOT THROTTLING: any throttle word NOW (THROTTLE_BITS: under-voltage, the
+#     soft limit, a capped or throttled clock) is fifteen whatever the figure.
+#     A sagging supply is asked for less, as the heat guard asks it.
+#   - NO READ: not while the reader has one in flight, nor one held back for
+#     it, nor for SCREEN_CALM_S after. Reads come first: a 12MB sensor copy and
+#     a warp fifteen more times a second, on the cores tesseract is using, is
+#     exactly the "raise it until reads slow down" the flag warned of. The calm
+#     is because the resample burst and the verify beat hand the next read
+#     over within RESAMPLE_EVERY (0.5s) of the last one finishing; rising for
+#     those few frames would spend them where the next read starts.
+#
+# An explicit rate — --screen-fps, or `screenFps` in the settings — is a CAP
+# over all of this, never a floor: 20 asked is 20 cool and 15 warm, 10 asked
+# is 10 always. The lite edition never rises (rpi/lite.py: a Zero 2 W, and no
+# phone view on its own panel; a phone on its wifi can still open live.html).
+SCREEN_FPS_COOL = 30.0
+SCREEN_COOL_C = 60.0
+SCREEN_WARM_C = 65.0
+SCREEN_CALM_S = 1.0
+
+# The `screenQuality` setting's range. Under 60 is worse than the scene view
+# this picture exists to beat at reading; above 92 a JPEG grows fast for detail
+# a 1000px picture of a screen does not have (q92 measured below).
+SCREEN_QUALITY_LIMITS = (60, 92)
 
 # What the browser asked to look at. Anything else is the scene, so a truncated
 # write, an empty file or an older server that writes nothing all land on the
@@ -1371,6 +1437,90 @@ def screen_every(fps):
     return 1.0 / min(high, max(low, want))
 
 
+def _a_number(given):
+    """A float from a settings value a person typed, or None: never a bool,
+    which json gives for `true` and float() would take as 1."""
+    if isinstance(given, bool) or given is None:
+        return None
+    try:
+        got = float(given)
+    except (TypeError, ValueError):
+        return None
+    return got if got == got and abs(got) != float('inf') else None
+
+
+def screen_settings(settings, flag_fps=None):
+    """(cap, quality) for the phone view, read once at boot.
+
+    `cap` is frames a second or None for the adaptive rate (SCREEN_FPS_COOL):
+    --screen-fps when it was typed, else `screenFps` in config.json's
+    settings, clamped to SCREEN_FPS_LIMITS. The flag first because it is the
+    narrower ask — one run, typed on purpose — the way --no-card-find and
+    "cardFinder" agree. `quality` is `screenQuality` clamped to
+    SCREEN_QUALITY_LIMITS, SCREEN_QUALITY when it is absent or not a number.
+    Clamped rather than refused, as screen_every is: a comfort setting.
+    """
+    settings = settings if isinstance(settings, dict) else {}
+    cap = None
+    for given in (flag_fps, settings.get('screenFps')):
+        want = _a_number(given)
+        if want is not None and want > 0:
+            low, high = SCREEN_FPS_LIMITS
+            cap = min(high, max(low, want))
+            break
+    quality = _a_number(settings.get('screenQuality'))
+    if quality is None:
+        quality = SCREEN_QUALITY
+    low, high = SCREEN_QUALITY_LIMITS
+    return cap, int(round(min(high, max(low, quality))))
+
+
+def screen_period(cool, calm, cap=None, rise=True):
+    """Seconds between phone-view frames, this camera frame. See SCREEN_FPS_COOL.
+
+    Thirty when the Pi is `cool` (ScreenWarmth) and the reader `calm` (no read
+    in flight, held, or within SCREEN_CALM_S), and `rise` (not lite); fifteen
+    otherwise; never above `cap`, an explicit rate, when there is one.
+    """
+    fps = SCREEN_FPS_COOL if (rise and cool and calm) else 1.0 / SNAPSHOT_SCREEN
+    if cap is not None:
+        fps = min(fps, cap)
+    return 1.0 / fps
+
+
+SCREEN_RATE_MIN_S = 2.0
+SCREEN_RATE_GAP_S = 0.5
+
+
+class ScreenRate(object):
+    """The phone view's delivered rate while somebody had it open, for the
+    `seen` row: frames published while it was asked for, over the seconds it
+    was asked for, in the health window. None when it was open under
+    SCREEN_RATE_MIN_S of the window — a glance is not a rate.
+
+    Seconds are added frame to frame, and a gap over SCREEN_RATE_GAP_S adds
+    none: a camera stall, or a tab left in the background until `.viewing`
+    went stale, is not viewing anybody was served.
+    """
+
+    def __init__(self):
+        self.frames, self.viewed, self._at = 0, 0.0, None
+
+    def see(self, now, viewing):
+        if viewing and self._at is not None and 0.0 < now - self._at <= SCREEN_RATE_GAP_S:
+            self.viewed += now - self._at
+        self._at = now if viewing else None
+
+    def published(self):
+        self.frames += 1
+
+    def take(self):
+        rate = (round(self.frames / self.viewed, 1)
+                if self.viewed >= SCREEN_RATE_MIN_S else None)
+        self.frames, self.viewed = 0, 0.0
+        return rate
+
+
 def load_config(path):
     if not os.path.exists(path):
         sys.exit('no %s — run calibrate.py first' % path)
@@ -1551,7 +1701,7 @@ _snapshot_error = None
 
 
 def write_snapshot(frame, cfg, path, quad=None, roi=None, card=None, scale=None,
-                   view=VIEW_SCENE, found=None):
+                   view=VIEW_SCENE, found=None, screen_quality=None):
     """Write what the camera sees, for the live page. Never fatally.
 
     `quad` overrides the calibrated corners so the outline follows the tracker
@@ -1570,6 +1720,10 @@ def write_snapshot(frame, cfg, path, quad=None, roi=None, card=None, scale=None,
     `found` is the card found above the drawn card box that gave the payout
     the panel is showing (payout_from) — fractions of the screen, outlined in
     amber in either view (PL.outline_found), and None the rest of the time.
+
+    `screen_quality` is the phone view's JPEG quality, the `screenQuality`
+    setting (screen_settings); SCREEN_QUALITY when None. The scene view's is
+    SNAPSHOT_QUALITY whatever this says: that one is watched over the wifi.
     """
     global _snapshot_error
     quality = SNAPSHOT_QUALITY
@@ -1587,7 +1741,7 @@ def write_snapshot(frame, cfg, path, quad=None, roi=None, card=None, scale=None,
         if view == VIEW_SCREEN:
             picture = PL.screen_view(frame, quad, SCREEN_HEIGHT)
             if picture is not None:
-                quality = SCREEN_QUALITY
+                quality = SCREEN_QUALITY if screen_quality is None else screen_quality
                 if found:
                     ph, pw = picture.shape[:2]
                     PL.outline_found(picture, [[0, 0], [pw - 1, 0], [pw - 1, ph - 1],
@@ -3597,6 +3751,30 @@ class HeatGuard(object):
         return self.on
 
 
+class ScreenWarmth(object):
+    """Whether the Pi is cool enough for the phone view's thirty: `cool` below
+    SCREEN_COOL_C with no throttle word now, not at SCREEN_WARM_C or with one,
+    and as it was in between. See SCREEN_FPS_COOL.
+
+    HeatGuard's shape turned the other way up, and on purpose not its answer
+    for an unreadable figure: the guard holds reads back, so a missing number
+    must not hold them; this spends a core, so a missing number must not spend
+    it. Off a dev machine with no thermal zone, the phone view is fifteen.
+    """
+
+    def __init__(self):
+        self.cool = False
+
+    def see(self, pi):
+        cpu = pi.get('cpuC')
+        now = (pi.get('throttled') or {}).get('now')
+        if now or cpu is None or cpu >= SCREEN_WARM_C:
+            self.cool = False
+        elif cpu < SCREEN_COOL_C:
+            self.cool = True
+        return self.cool
+
+
 class PiHealth(object):
     """The Pi's temperature and throttling, asked at most every PI_EVERY.
 
@@ -3607,6 +3785,9 @@ class PiHealth(object):
     judges the very figures the beat and the `seen` row carry, whichever of
     them asked. Not one of the four: the row is the journal's, and the guard's
     state rides the beat alone.
+
+    ...and `screen`, ScreenWarmth, shown the same sample for the same reason:
+    the phone view's rate rises and falls on the figure the row carries.
     """
 
     def __init__(self, every=PI_EVERY, temp=cpu_temp, throttle=throttling):
@@ -3614,6 +3795,7 @@ class PiHealth(object):
         self.at = None
         self.last = None
         self.guard = HeatGuard()
+        self.screen = ScreenWarmth()
         # Every throttle word already warned about, now and since boot, so a
         # flag is said in the log the FIRST time it appears and not on every
         # sample after (see warn_new).
@@ -3627,6 +3809,7 @@ class PiHealth(object):
                          'throttled': thr, 'throttledWhy': thr_why}
             self.at = now
             self.guard.see(self.last)
+            self.screen.see(self.last)
             self.warn_new(thr)
         return dict(self.last)
 
@@ -5935,10 +6118,12 @@ def main():
                          'lasted a minute.')
     ap.add_argument('--no-track', action='store_true',
                     help='never re-find the phone; use the calibrated corners exactly')
-    ap.add_argument('--screen-fps', type=float, default=1.0 / SNAPSHOT_SCREEN,
-                    help='frames a second for the phone view (default %d); it '
-                         'buys a full sensor frame each time, so raise it until '
-                         'reads slow down' % round(1.0 / SNAPSHOT_SCREEN))
+    ap.add_argument('--screen-fps', type=float, default=None,
+                    help='most frames a second for the phone view, 2-30 (default: '
+                         '%d on a cool Pi with no read in flight, %d otherwise, as '
+                         'config.json "screenFps" also caps it); it buys a full '
+                         'sensor frame each time, so drop it if reads slow down'
+                         % (round(SCREEN_FPS_COOL), round(1.0 / SNAPSHOT_SCREEN)))
     ap.add_argument('--no-card-find', action='store_true',
                     help='never look above the drawn card box for a taller card; '
                          'every read is the box as drawn, as config.json '
@@ -6242,7 +6427,16 @@ def main():
     last_tick = None
     # Read once here rather than per frame: it cannot change while running, and
     # this sits in the loop that also holds the camera.
-    phone_view_every = screen_every(getattr(args, 'screen_fps', None))
+    #
+    # ...and no longer one number. The cap is what was typed (--screen-fps,
+    # or "screenFps"), and under it the rate is thirty or fifteen frame by
+    # frame, on the Pi's own sample and the reader's state — see
+    # SCREEN_FPS_COOL. Lite never rises: it is fifteen, or the cap below it.
+    screen_cap, screen_quality = screen_settings(cfg.get('settings'),
+                                                 getattr(args, 'screen_fps', None))
+    screen_rate = ScreenRate()
+    # When a read was last in flight or held for the reader, for SCREEN_CALM_S.
+    screen_read_at = None
     resample_until = 0.0
     # Which card the burst above is for, so it is armed once per card rather
     # than once per read. See where it is set.
@@ -7792,6 +7986,11 @@ def main():
         seen — a quiet two minutes with the phone out of the mount is not
         evidence about anything and would bury the windows that are.
         """
+        if not tally:
+            return
+        # The phone view's rate over this window, taken whether or not the row
+        # is written, so the next row's figure is its own window's.
+        screen_fps = screen_rate.take()
         if offer_log is None or not worth_recording(tally):
             return
         at = JR.now_ms()
@@ -7869,6 +8068,11 @@ def main():
             # these cards went past: a throttled Pi reads slower, and the
             # median above is where that would show.
             **pi.sample(time.monotonic()),
+            # ...and the phone view's delivered rate while somebody had it
+            # open in the window (ScreenRate), null when nobody did: beside
+            # medianMs and cpuC, so a shift says what thirty a second on a
+            # cool Pi cost the reads, or that it did not (SCREEN_FPS_COOL).
+            'screenFps': screen_fps,
         })
 
     def collect():
@@ -8903,6 +9107,26 @@ def main():
                 # closest achievable rate rather than always down. Nothing
                 # downstream objects: measured through the real server, the
                 # stream carries 58.7 parts a second.
+                #
+                # The phone view's period is decided here, frame by frame:
+                # thirty on a cool Pi with the reader calm, fifteen otherwise
+                # (SCREEN_FPS_COOL). `reader.busy` is the read in flight on
+                # its thread; `do_read` and `read_wanted` are one about to be
+                # handed over or held for it — all three are a read, and
+                # reads come first.
+                # Not calm while reading, whatever SCREEN_CALM_S says: with the
+                # calm at nought (test_loop's runs) the read in flight measured
+                # as calm, `now - now >= 0`, and the rise went on through it.
+                reading = bool(reader.busy or do_read or read_wanted)
+                if reading:
+                    screen_read_at = now
+                phone_view_every = screen_period(
+                    pi.screen.cool,
+                    not reading and (screen_read_at is None
+                                     or now - screen_read_at >= SCREEN_CALM_S),
+                    cap=screen_cap, rise=not lite)
+                viewing_phone = bool(args.snapshot) and seen_by and want_view == VIEW_SCREEN
+                screen_rate.see(now, viewing_phone)
                 due = args.snapshot and snapshot_due(
                     now, last_snapshot,
                     snapshot_interval(want_view, seen_by, phone_view_every), tick)
@@ -8924,7 +9148,8 @@ def main():
                 # 1000px screen invents every pixel of it. So that view buys the
                 # sensor frame, and pays for it by composing fifteen times a
                 # second instead of the scene view's thirty — SNAPSHOT_SCREEN,
-                # or what --screen-fps asks, against SNAPSHOT_FAST. Only
+                # or what --screen-fps asks, against SNAPSHOT_FAST — unless the
+                # Pi is cool and the reader calm (SCREEN_FPS_COOL). Only
                 # while somebody is actually looking at it; the moment they stop
                 # asking, `watching()` says so and this goes back to the
                 # preview.
@@ -8962,7 +9187,12 @@ def main():
                                # written on the reader's schedule to a page
                                # nobody has open should not be the expensive
                                # kind.
-                               view=want_view if seen_by else VIEW_SCENE)
+                               view=want_view if seen_by else VIEW_SCENE,
+                               screen_quality=screen_quality)
+                # Every frame published while the phone view was asked for,
+                # whichever picture it fell back to: the rate that viewer got.
+                if viewing_phone:
+                    screen_rate.published()
                 # The frame's own clock, not the clock after composing it.
                 # Composing costs a few milliseconds and charging them to the
                 # next interval makes every period that much longer than asked.
