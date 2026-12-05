@@ -3108,6 +3108,199 @@ const framed = (page) => page.waitForFunction(
     await ctx.close();
   }
 
+  // --- the phone full screen, from a double-tap ----------------------------
+  //
+  // The owner, Dec 2026: "a full screen button for the phone video feed so I
+  // can clearly see my phone without handling it". Not a button: the bar
+  // holds six (AUDITS.md, Settled), so two taps on the picture put it over
+  // the panel and the verdict goes in a strip along its top, copied off the
+  // card. The phone at the glass's width, opened at its foot where the card
+  // is, a tap on a half moving it 60% of the glass and held at the ends,
+  // a double-tap leaving (the owner's choice of the panned form); the scene
+  // letterboxed, any tap leaving. Measured on the page's own clock at the
+  // rig's panel and the hat: the single tap's zoom still there and still
+  // single, the strip saying what the card says and nothing between
+  // offers, FULL_MS starting again on each tap, every way back — a
+  // double-tap, FULL_MS, ▣ Set box, ⛶ to Map — and the bar's count the same
+  // throughout.
+  out.full = {};
+  for (const panel of [['800x480', 800, 480], ['480x320', 480, 320]]) {
+    stage = 'full screen: ' + panel[0];
+    const src = await (await fetch(base + '/live.html')).text();
+    const fullMs = Number((/var FULL_MS = (\d+);/.exec(src) || [])[1]);
+    const tapMs = Number((/var TAP_MS = (\d+);/.exec(src) || [])[1]);
+    const ctx = await browser.newContext({
+      viewport: { width: panel[1], height: panel[2] }, deviceScaleFactor: 1,
+    });
+    const page = await ctx.newPage();
+    await page.clock.install({ time: Date.now() });
+    await page.addInitScript(STUB.replace('REPLAY_BODY', 'null'));
+    await phoneFrame(page);
+    await page.goto(base + '/live.html', { waitUntil: 'domcontentloaded' })
+              .catch(() => {});
+    await page.waitForFunction('window.__es !== undefined', null,
+                               { timeout: 10000 }).catch(() => {});
+    await framed(page);
+    const tick = (ms) => page.clock.runFor(ms);
+    const push = (m) => page.evaluate((x) => window.__es.push(x), m);
+    await push({ phase: 'scanning', message: '' });
+    await push({ alive: true, at: Date.now() });
+    await push(READINGS.deducted);
+    await tick(300);
+    const tap = () => page.click('#view', { timeout: 5000 }).catch(() => {});
+    // A finger on the glass in full screen, at a height on it: the picture
+    // is taller than the glass there, so its own middle may be off it.
+    const W = panel[1], H = panel[2];
+    const touch = (y) => page.mouse.click(W / 2, y);
+    const TOP = Math.round(H * 0.3), BOTTOM = Math.round(H * 0.8);
+    const press = (id) => page.evaluate((i) => document.getElementById(i).click(), id);
+    const look = () => page.evaluate(() => {
+      const shown = (el) => {
+        if (!el || el.hidden) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && getComputedStyle(el).display !== 'none'
+               && getComputedStyle(el).visibility !== 'hidden';
+      };
+      const v = document.getElementById('view');
+      const r = v.getBoundingClientRect();
+      const bar = document.getElementById('fullBar');
+      const W = window.innerWidth, H = window.innerHeight;
+      // What a finger lands on at the middle of the bar's row and of the
+      // card's: the picture's pane, while it is full screen.
+      const bb = document.querySelector('.bottombar').getBoundingClientRect();
+      const card = document.getElementById('verdict').getBoundingClientRect();
+      const at = (x, y) => { const e = document.elementFromPoint(x, y);
+                             return !!(e && e.closest('#viewWrap')); };
+      // Where setPan put the picture: its top edge on the glass, from the
+      // translate it set (the move's 200 ms transition runs on the real
+      // clock, so the box mid-slide is not the place it is going).
+      const ty = /translateY\((-?[\d.]+)px\)/.exec(v.style.transform || '');
+      return {
+        full: document.getElementById('viewWrap').classList.contains('full'),
+        panning: document.getElementById('viewWrap').classList.contains('panning'),
+        picW: v.offsetWidth, picH: v.offsetHeight,
+        picTop: ty ? Math.round(parseFloat(ty[1])) : null,
+        zoom: v.classList.contains('zoomTop') || v.classList.contains('zoomBottom'),
+        drawing: document.getElementById('viewWrap').classList.contains('drawing'),
+        mode: document.getElementById('viewMode').textContent.trim(),
+        rect: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)],
+        vp: [W, H],
+        fit: getComputedStyle(v).objectFit,
+        sideways: document.documentElement.scrollWidth > W,
+        overBar: at(bb.left + bb.width / 2, bb.top + bb.height / 2),
+        overCard: at(card.left + card.width / 2, card.top + card.height / 2),
+        // How tall the phone is DRAWN, letterboxed in its box (contain).
+        drawnH: v.naturalWidth ? Math.round(Math.min(r.height, r.width * v.naturalHeight
+                                                                 / v.naturalWidth)) : 0,
+        hint: shown(document.getElementById('drawHint'))
+          ? document.getElementById('drawHint').textContent.trim() : null,
+        strip: shown(bar),
+        stripWord: document.getElementById('fullWord').textContent.trim(),
+        stripRate: document.getElementById('fullRate').textContent.trim(),
+        stripClass: bar.className,
+        stripTop: shown(bar) ? Math.round(bar.getBoundingClientRect().top) : null,
+        stripH: shown(bar) ? Math.round(bar.getBoundingClientRect().height) : null,
+        panelWord: document.getElementById('verdictLabel').textContent.trim(),
+        panelRate: (document.getElementById('perHour').textContent
+                    + document.getElementById('rateUnit').textContent).trim(),
+        panelClass: document.getElementById('verdict').className,
+        bar: [].slice.call(document.querySelector('.bottombar').children)
+          .filter(shown).length,
+        barAll: document.querySelector('.bottombar').children.length,
+      };
+    });
+    const f = { fullMs: fullMs, tapMs: tapMs, before: await look() };
+    // One tap: nothing at once, then the zoom, and no full screen.
+    await tap();
+    f.tapNow = await look();
+    await tick(tapMs + 50);
+    f.tapped = await look();
+    await tap();
+    await tick(tapMs + 50);
+    f.untapped = await look();
+    // ...and the hint about two taps is said once, not on every zoom.
+    await tick(7000);
+    await tap();
+    await tick(tapMs + 50);
+    f.tappedAgain = await look();
+    await tap();
+    await tick(tapMs + 50);
+    // Two taps: full screen, the zoom never shown, the phone at the card end.
+    await tap();
+    await tap();
+    f.doubled = await look();
+    await tick(tapMs + 50);
+    f.doubledLater = await look();
+    // A tap on the top half moves the view up, until the phone's top.
+    await touch(TOP);
+    await tick(tapMs + 50);
+    f.up1 = await look();
+    for (let i = 0; i < 6; i++) { await touch(TOP); await tick(tapMs + 50); }
+    f.upEnd = await look();
+    // ...and on the bottom half down, until its foot.
+    await touch(BOTTOM);
+    await tick(tapMs + 50);
+    f.down1 = await look();
+    for (let i = 0; i < 6; i++) { await touch(BOTTOM); await tick(tapMs + 50); }
+    f.downEnd = await look();
+    // Between offers the strip goes; the next offer brings it back.
+    await push(Object.assign({}, READINGS.deducted, {
+      ready: false, state: 'empty', perHour: null, pay: null, minutes: null,
+      cardMinutes: null, miles: null, places: [], pickup: null, dropoff: null }));
+    await tick(300);
+    f.between = await look();
+    await push(Object.assign({}, READINGS.deducted, { state: 'go', perHour: 31.4 }));
+    await tick(300);
+    f.next = await look();
+    // FULL_MS starts again on each tap.
+    await tick(fullMs - 3000);
+    await touch(BOTTOM);
+    await tick(2000);
+    f.afterReset = await look();
+    await tick(fullMs - 4000);
+    f.beforeTimeout = await look();
+    await tick(2000);
+    f.timedOut = await look();
+    // A double-tap leaves, and is not also a zoom.
+    await tick(tapMs + 50);
+    await tap(); await tap();
+    await tick(tapMs + 50);
+    f.again = await look();
+    await touch(H / 2); await touch(H / 2);
+    await tick(tapMs + 50);
+    f.left = await look();
+    // ▣ Set box.
+    await tick(tapMs + 50);
+    await tap(); await tap();
+    f.preBox = await look();
+    await press('setBox');
+    await tick(100);
+    f.box = await look();
+    await press('drawCancel');
+    await tick(100);
+    // ⛶ to the scene: still full screen, letterboxed, and one tap leaves.
+    await tick(tapMs + 50);
+    await tap(); await tap();
+    await press('viewMode');
+    await tick(300);
+    f.scene = await look();
+    await touch(BOTTOM);
+    await tick(tapMs + 50);
+    f.sceneLeft = await look();
+    // ...and ⛶ to Map from a full-screen scene takes it down.
+    await tap(); await tap();
+    f.sceneAgain = await look();
+    await press('viewMode');
+    await tick(300);
+    f.map = await look();
+    await press('viewMode');
+    await tick(300);
+    f.back = await look();
+    out.full[panel[0]] = f;
+    await page.close();
+    await ctx.close();
+  }
+
   // --- the connection line and the bar, against the server's snapshot ------
   stage = 'the connection line and the bar, against the server\'s snapshot';
   //
@@ -11277,6 +11470,113 @@ try:
         no_('a stale re-find refusal on the beat puts nothing on the glass (%r)'
             % ((rf.get('warn') or {}).get('text') or '')[:60],
             'Re-find' in ((rf.get('warn') or {}).get('text') or ''))
+
+    # --- the phone full screen, from a double-tap ---------------------------
+    #
+    # Two taps on the picture put it over the whole panel with the card's
+    # verdict in a strip along its top (live.html enterFull). The phone is
+    # drawn the glass's width and opened at its foot, where the card is; a
+    # tap on the top or bottom half moves it 60% of the glass, held at the
+    # ends; a double-tap leaves (the owner's choice, Dec 2026). The scene is
+    # letterboxed and any tap leaves it. One tap beside the card is still the
+    # magnifier, a third of a second late so a double-tap never shows it. A
+    # double-tap, FULL_MS (again from each tap), ▣ Set box and ⛶ to Map put
+    # the panel back. No control was added: the bar holds six (Settled).
+    _FULL_STEPS = ('before', 'tapNow', 'tapped', 'untapped', 'tappedAgain', 'doubled',
+                   'doubledLater', 'up1', 'upEnd', 'down1', 'downEnd', 'between',
+                   'next', 'afterReset', 'beforeTimeout', 'timedOut', 'again', 'left',
+                   'preBox', 'box', 'scene', 'sceneLeft', 'sceneAgain', 'map', 'back')
+    for _pn, (_w, _h) in (('800x480', (800, 480)), ('480x320', (480, 320))):
+        _f = (got.get('full') or {}).get(_pn) or {}
+        ok_('[full %s] the full screen was measured' % _pn,
+            all(isinstance(_f.get(k), dict) for k in _FULL_STEPS))
+        if not all(isinstance(_f.get(k), dict) for k in _FULL_STEPS):
+            continue
+        _b = _f['before']
+        eq('[full %s] it starts beside the card, not over it' % _pn,
+           (_b['full'], _b['rect'] == [0, 0, _w, _h]), (False, False))
+        # One tap, beside the card.
+        eq('[full %s] one tap does nothing for TAP_MS, waiting for a second' % _pn,
+           (_f['tapNow']['zoom'], _f['tapNow']['full']), (False, False))
+        eq('[full %s] ...then magnifies, as before, and is not full screen' % _pn,
+           (_f['tapped']['zoom'], _f['tapped']['full']), (True, False))
+        eq('[full %s] ...and the first zoom says once how full screen works' % _pn,
+           _f['tapped']['hint'],
+           'double-tap: full screen · tap top/bottom to move · double-tap to leave')
+        eq('[full %s] a tap on the zoomed picture goes back' % _pn,
+           (_f['untapped']['zoom'], _f['untapped']['full']), (False, False))
+        eq('[full %s] ...and the next zoom says nothing about it again' % _pn,
+           (_f['tappedAgain']['zoom'], _f['tappedAgain']['hint']), (True, None))
+        # Two taps: the phone the glass's width, at its foot.
+        _d = _f['doubled']
+        eq('[full %s] two taps put the phone over the panel, panned' % _pn,
+           (_d['full'], _d['panning'], _d['zoom']), (True, True, False))
+        eq('[full %s] ...the glass\'s whole width (was %s px), taller than the glass'
+           % (_pn, _b['picW']), (_d['picW'], _d['picH'] > _h), (_w, True))
+        eq('[full %s] ...opened at its foot, where the card is (top %s of %s)'
+           % (_pn, _d['picTop'], _d['picH']), _d['picTop'], _h - _d['picH'])
+        eq('[full %s] ...drawn there, its foot on the glass\'s foot' % _pn,
+           _d['rect'], [0, _h - _d['picH'], _w, _d['picH']])
+        no_('[full %s] ...with no sideways scroll' % _pn, _d['sideways'])
+        ok_('[full %s] ...over the bar and the card: a finger there lands on the picture'
+            % _pn, _d['overBar'] and _d['overCard'])
+        eq('[full %s] ...and still there after TAP_MS, with no zoom' % _pn,
+           (_f['doubledLater']['full'], _f['doubledLater']['zoom'],
+            _f['doubledLater']['picTop']), (True, False, _d['picTop']))
+        # Moving.
+        _step = round(0.6 * _h)
+        ok_('[full %s] a tap on the top half moves the view up 60%% of the glass '
+            '(%s to %s)' % (_pn, _d['picTop'], _f['up1']['picTop']),
+            abs((_f['up1']['picTop'] or 0) - _d['picTop'] - _step) <= 1)
+        eq('[full %s] ...and stops at the phone\'s top' % _pn,
+           (_f['upEnd']['full'], _f['upEnd']['picTop']), (True, 0))
+        ok_('[full %s] a tap on the bottom half moves it down (%s)'
+            % (_pn, _f['down1']['picTop']), abs((_f['down1']['picTop'] or 0) + _step) <= 1)
+        eq('[full %s] ...and stops at its foot' % _pn,
+           (_f['downEnd']['full'], _f['downEnd']['picTop']), (True, _d['picTop']))
+        # The strip.
+        eq('[full %s] the strip shows the card\'s verdict, as the card draws it' % _pn,
+           (_d['strip'], _d['stripWord'], _d['stripRate'], _d['stripClass']),
+           (True, _d['panelWord'], _d['panelRate'], 'no'))
+        eq('[full %s] ...along the top, thin' % _pn,
+           (_d['stripTop'], (_d['stripH'] or 99) <= 34), (0, True))
+        eq('[full %s] between offers it shows nothing' % _pn,
+           (_f['between']['full'], _f['between']['strip']), (True, False))
+        _n = _f['next']
+        eq('[full %s] ...and the next offer is in it, in its own colour' % _pn,
+           (_n['strip'], _n['stripWord'], _n['stripRate'], _n['stripClass']),
+           (True, _n['panelWord'], _n['panelRate'], 'go'))
+        eq('[full %s] ...the card\'s word and rate, not worked out again (%s %s)'
+           % (_pn, _n['panelWord'], _n['panelRate']),
+           (_n['stripWord'], _n['stripRate']), ('ACCEPT', '$31.4/hr'))
+        # The ways back.
+        eq('[full %s] a tap is not a way out: FULL_MS starts again from it (%s ms)'
+           % (_pn, _f.get('fullMs')),
+           (_f['afterReset']['full'], _f['beforeTimeout']['full']), (True, True))
+        eq('[full %s] ...and FULL_MS after the last tap it goes on its own' % _pn,
+           _f['timedOut']['full'], False)
+        eq('[full %s] a double-tap leaves, and is not a zoom' % _pn,
+           (_f['again']['full'], _f['left']['full'], _f['left']['zoom'],
+            _f['left']['rect'] == _b['rect']), (True, False, False, True))
+        eq('[full %s] ▣ Set box takes it down and draws' % _pn,
+           (_f['preBox']['full'], _f['box']['full'], _f['box']['drawing']),
+           (True, False, True))
+        _sc = _f['scene']
+        eq('[full %s] ⛶ to the scene keeps it, letterboxed over the glass' % _pn,
+           (_sc['full'], _sc['panning'], _sc['mode'], _sc['rect'], _sc['fit']),
+           (True, False, '⛶ Map', [0, 0, _w, _h], 'contain'))
+        eq('[full %s] ...where one tap leaves' % _pn,
+           (_f['sceneLeft']['full'], _f['sceneLeft']['zoom']), (False, False))
+        eq('[full %s] ...and ⛶ to Map takes it down' % _pn,
+           (_f['sceneAgain']['full'], _f['map']['full'], _f['map']['mode']),
+           (True, False, '⛶ Phone'))
+        eq('[full %s] back on the phone it is beside the card again' % _pn,
+           (_f['back']['full'], _f['back']['panning'], _f['back']['mode']),
+           (False, False, '⛶ Scene'))
+        # No control for it.
+        eq('[full %s] no control was added to the bar for it' % _pn,
+           sorted(set((v['bar'], v['barAll']) for v in _f.values() if isinstance(v, dict))),
+           [(_b['bar'], _b['barAll'])])
 
     # --- the journal refusing to take writes ------------------------------
     #
