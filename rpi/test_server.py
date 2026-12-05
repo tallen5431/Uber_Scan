@@ -11946,9 +11946,13 @@ _sta = {'id': 't-a', 'acceptedAt': _snow - 10 * 60000, 'pay': 9.48, 'minutes': 4
                                 'at': _snow - 9 * 60000, 'screen': 'uber.planner'}}}
 _stbh = {'id': 't-b', 'acceptedAt': _snow - 8 * 60000, 'pay': 28.08, 'minutes': 55.0,
          'miles': 9.0, 'cost': 2.5, 'app': 'uber', 'dropoff': _SLEE}
+# CHOOSER_MS 6 s, not 1.5: the answer below is posted the moment the chooser
+# is heard, and on a loaded machine that was past 1.5 s, so the server rightly
+# refused it as late and the next two checks failed after it (the full gate of
+# 5 Dec 2026; the suite alone passed). Nothing here waits for it to expire.
 _stp, _stb, _stj, _sth = _cserver('screen-two', hold={'v': 2, 'orders': [_sta, _stbh]},
                                   SCREEN_DROP='1', CARRY_TWO='1',
-                                  SCREEN_DROP_QUIET_MS='3000', CHOOSER_MS='1500')
+                                  SCREEN_DROP_QUIET_MS='3000', CHOOSER_MS='6000')
 try:
     _say({'planner': {'stops': _SSTOPS, 'unfiled': None, 'asked': False}})
     _say(_done(app='uber', name='Lee R.', pay=28.08))
