@@ -639,7 +639,15 @@ try:
            {k: v for k, v in (as_json(raw(_fb, '/api/nbx')[1]) or {}).items() if k != 'ok'},
            {'search': True, 'route': True, 'streets': True})
         raw(_fb, "/api/nbx/search?q=McDonald%27s&viewbox=-44.65,34.04,-44.45,33.87")
-        time.sleep(2.0)
+        # Until it has been probed (the first probe a second after boot), up
+        # to 8 s, not a flat 2: the server's start and the search before it
+        # are on the same clock, and a loaded machine spent the second's margin.
+        # Both are things that must happen; how soon is not what is checked.
+        for _ in range(80):
+            if (((as_json(raw(_fb, '/api/status')[1]) or {}).get('nucbox') or {})
+                    .get('search') or {}).get('up') is True:
+                break
+            time.sleep(0.1)
         ok_('[full] ...and is asked, through the relay (%d)' % len(asked()[_before:]),
             len(asked()[_before:]) >= 1)
         ok_('[full] ...and probed: its search is up',
@@ -1285,6 +1293,11 @@ const { chromium } = require('playwright');
   page.on('pageerror', (e) => errs.push(String(e)));
   await page.goto(base + '/journal.html#strategy', { waitUntil: 'domcontentloaded' });
   await page.click('#ranges button[data-days="30"]');
+  // The month's bars awaited first (15 s at most), then the 2.5 s as before
+  // for the rest of the view: the fixed wait alone was the whole fetch and
+  // fold of 168 rows on a loaded machine, and only ever a guess at it.
+  await page.waitForFunction(() => document.querySelectorAll('#blocks .block').length > 0,
+                             null, { timeout: 15000 }).catch(() => {});
   await page.waitForTimeout(2500);
   const vis = (id) => page.evaluate((i) => { const e = document.getElementById(i); return !!e && e.getClientRects().length > 0; }, id);
   const out = { blocks: await vis('blocksHead'), week: await vis('weekHead'), link: await vis('toTrends'),
@@ -1323,6 +1336,9 @@ const { chromium } = require('playwright');
                 }) };
   if (out.link) {
     await page.click('#toTrendsGo');
+    // Until the view has changed (5 s at most), then the 400 ms it had.
+    await page.waitForFunction(() => document.getElementById('app').getAttribute('data-view') !== 'strategy',
+                               null, { timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(400);
     out.opened = await page.evaluate(() => document.getElementById('app').getAttribute('data-view'));
     out.range = await page.evaluate(() => document.querySelector('#ranges button[aria-pressed="true"]').getAttribute('data-days'));

@@ -137,7 +137,22 @@ try:
         write_frame(i)
         time.sleep(0.08)
     time.sleep(0.2)
-    more = s.recv(200000)
+    # Read until three parts have come or three seconds have passed, not the
+    # one recv 0.2 s after the last write: that was whatever the server had
+    # sent by then, and a loaded machine's 12 ms poll can be behind. Waiting
+    # cannot add parts that are not new: one is sent only when the frame's
+    # mtime changes (server.js, the /api/frame.mjpeg route).
+    more = b''
+    _end = time.time() + 3.0
+    while more.count(b'--uberscanframe') < 3 and time.time() < _end:
+        s.settimeout(max(0.05, _end - time.time()))
+        try:
+            _chunk = s.recv(200000)
+        except socket.timeout:
+            break
+        if not _chunk:
+            break
+        more += _chunk
     ok_('a new frame on disk becomes a new part', more.count(b'--uberscanframe') >= 3)
     s.close()
 

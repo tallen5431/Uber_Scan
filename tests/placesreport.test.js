@@ -2099,7 +2099,14 @@ function nbx() {
     // it says the run is stuck and exits non-zero (it used to leave, 0, for ever).
     var lockFile = out + '.lock';
     var holder = cpN.spawn('flock', [lockFile, 'sleep', '30'], { stdio: 'ignore' });
-    await new Promise(function (ok2) { setTimeout(ok2, 300); });
+    // Until the lock is held (flock -n refused it), ten seconds at most, not a
+    // flat 300 ms: on a loaded machine the holder was not yet started by then,
+    // the run below took the lock itself, and "the next run leaves" failed on
+    // a script doing what it should.
+    for (var lk = 0; lk < 100; lk++) {
+      if (cpN.spawnSync('flock', ['-n', lockFile, 'true']).status !== 0) break;
+      await new Promise(function (ok2) { setTimeout(ok2, 100); });
+    }
     var heldFresh = await run({ RIG_HOST: '' });
     var logNow = fs.readFileSync(path.join(tmpHome, 'places-report.log'), 'utf8');
     ok('a lock held by a run still within PLACES_TIMEOUT: the next run leaves, exit 0',

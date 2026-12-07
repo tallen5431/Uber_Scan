@@ -590,6 +590,13 @@ function routeBody(pts, legs, secs) {
 
 function start(done) {
   var asked = [];
+  // ...and when each was asked, by this process's clock, for GET /__askedAt:
+  // [[url, ms], ...] beside `asked`. test_server.py's NucBox-off retries are
+  // held to their gaps within 0.35 s, and timed by a poller on the far side
+  // of an HTTP request each look, two looks a gap, a loaded machine spent the
+  // margin on the looking. The fake's own clock is when the question came.
+  var askedAt = [];
+  function heard(u) { asked.push(u); askedAt.push([u, Date.now()]); }
   var unreachable = false;
   var server = http.createServer(function (req, res) {
     var u = url.parse(req.url, true);
@@ -598,13 +605,14 @@ function start(done) {
       res.end(JSON.stringify(body));
     }
     if (u.pathname === '/__asked') return json(200, asked);
+    if (u.pathname === '/__askedAt') return json(200, askedAt);
     if (u.pathname === '/__unreachable') {
       unreachable = u.query.on === '1';
       return json(200, { unreachable: unreachable });
     }
     // Out of reach: listed if it is a question, and left unanswered.
     if (unreachable) {
-      if (!/^\/(status|health|api\/streets)$/.test(u.pathname)) asked.push(req.url);
+      if (!/^\/(status|health|api\/streets)$/.test(u.pathname)) heard(req.url);
       return;
     }
     // The health probes (server.js nbxProbe), answered as the real services
@@ -619,7 +627,7 @@ function start(done) {
       }
       return json(200, { ok: true, loaded: true, counts: { names: 1, ways: 1, nodes: 2 } });
     }
-    asked.push(req.url);
+    heard(req.url);
     // The NucBox's own server.js answering from its street index
     // (server.js streetsRoute), in its shapes: one corner for any two names,
     // one short stretch for any name. "Slow Street" answers after two and a

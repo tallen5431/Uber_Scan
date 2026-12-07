@@ -112,7 +112,13 @@ env = dict(os.environ,
            FRAME=os.path.join(work, 'live.jpg'),
            SCANNER_CMD=sys.executable, SCANNER_ARGS=fake,
            SCANNER_SILENT_MS=str(SILENT_MS),
-           STARTS=starts, BEATS='1.0')
+           # Two seconds of beats, not one (the reliability pass of Dec
+           # 2026): "a beating scanner is not restarted" is looked at 0.6 s
+           # after the start is seen, and with one second of beats and 1.5 of
+           # silence the kill came 2.5 s in, which a loaded machine's start
+           # and looks could reach first, counting a rightful restart as a
+           # wrong one.
+           STARTS=starts, BEATS='2.0')
 proc = subprocess.Popen(['node', os.path.join(ROOT, 'server.js')], env=env,
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 base = 'http://127.0.0.1:%d' % port
