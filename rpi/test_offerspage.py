@@ -5163,6 +5163,10 @@ try:
         any('Uber\'s miles are the earnings line\'s' in n for n in _kb.get('notes') or [])
         and (_kb.get('notes') or [''])[-1] == 'Reading only: nothing here reaches the verdict, the target, the panel '
                                               'or any rule.')
+    # The navigation round (Dec 2026): the card links to its sibling on
+    # Strategy, just above that last line.
+    eq('[rides paid] ...and a link to the cards\' own rides against deliveries on Strategy',
+       (_kb.get('notes') or ['', ''])[-2:-1], ['What the cards offered, rides against deliveries \u2192 Strategy'])
     eq('[rides paid] ...at 360px no sideways scroll, the page\'s or the block\'s, and no script error',
        (_kb.get('sideways'), _kb.get('boxWide'), _kb.get('errors')), (False, False, []))
     eq('[rides paid] beside the upload, plainly: pick them all at once',
@@ -6117,6 +6121,366 @@ finally:
     except Exception:
         _rproc.kill()
     _tshutil.rmtree(_rwork, ignore_errors=True)
+
+# --- [nights] The list of every offer folded by night; [contents] the long tabs' contents lines
+# The navigation round, Dec 2026: a month of the list was some 24 phone
+# screens, so each night's heading is its fold, the newest open, and each
+# heading's counts are the night's whole, not the rows drawn — LOG_MAX cuts
+# the list at 300 and a heading over a cut night used to be checked only by
+# eye. An invented journal through the real server's fold: 340 offers a
+# quarter of an hour apart, about four nights, the list cut inside the
+# oldest; half of them UberX rides at $36/hr and half deliveries; a tick on
+# every 25th; and $17.77 on one offer in the newest night and one in the
+# third, for the search. Then the long tabs' contents lines and the
+# cross-links, at 900px and at 360px.
+NIGHTS_PAGE = r"""
+const { chromium } = require('playwright');
+const base = process.argv[2];
+(async () => {
+  let browser;
+  for (const exe of JSON.parse(process.env.PW_EXES || '[]').concat([null])) {
+    try { browser = await chromium.launch(exe ? { executablePath: exe } : {}); break; } catch (e) {}
+  }
+  if (!browser) { console.log(JSON.stringify({ skip: 'no chromium' })); return; }
+  const out = {};
+  const watchdog = setTimeout(() => { console.log(JSON.stringify({ __hung: true })); process.exit(2); }, 200000);
+  watchdog.unref();
+  // The nights as drawn: each fold's day, whether it is open, its heading,
+  // how many rows it holds; and, off /api/journal itself, each night's count
+  // and ticks by the page's 4am rule, written out again here.
+  const nights = (page) => page.evaluate(async () => {
+    const folds = [].slice.call(document.querySelectorAll('#log details.night')).map((d) => {
+      const s = d.querySelector('summary.day');
+      return { day: d.getAttribute('data-day'), open: d.open,
+               says: (s.querySelector('span').textContent || '').replace(/\s+/g, ' ').trim(),
+               rows: d.querySelectorAll('details.offer').length,
+               height: Math.round(s.getBoundingClientRect().height) };
+    });
+    return { folds: folds, rows: document.querySelectorAll('#log details.offer').length,
+             loose: document.querySelectorAll('#log > details.offer').length,
+             more: (document.getElementById('more').textContent || '').trim(),
+             sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth };
+  });
+  const truth = (page) => page.evaluate(async () => {
+    const j = await (await fetch('/api/journal?days=0')).json();
+    const key = (at) => { const d = new Date(at); d.setHours(d.getHours() - 4); d.setHours(0, 0, 0, 0); return d.toDateString(); };
+    const by = {};
+    (j.offers || []).forEach((o) => {
+      const k = key(o.at);
+      by[k] = by[k] || { n: 0, took: 0 };
+      by[k].n++;
+      if (o.accepted === true) by[k].took++;
+    });
+    return by;
+  });
+  const ctx = await browser.newContext({ viewport: { width: 900, height: 900 } });
+  const page = await ctx.newPage();
+  const errs = [];
+  page.on('pageerror', (e) => errs.push(String(e)));
+  await page.goto(base + '/journal.html#offers', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(1000);
+  await page.click('#ranges button[data-days="0"]');
+  await page.waitForTimeout(2000);
+  out.first = await nights(page);
+  out.truth = await truth(page);
+  // A search: the nights it found rows on, open.
+  await page.fill('#find', '$17.77');
+  await page.waitForTimeout(500);
+  out.found = await nights(page);
+  await page.fill('#find', '');
+  await page.waitForTimeout(500);
+  out.cleared = await nights(page);
+  // The second night opened by a press on its heading, then a ✓ on a row
+  // inside it that is folded: the tick lands, the night stays open across
+  // the reload a tick makes, the row stays folded.
+  await page.click('#log details.night:nth-of-type(2) > summary');
+  await page.waitForTimeout(200);
+  out.opened = await nights(page);
+  const target = await page.evaluate(() => {
+    const d = [].slice.call(document.querySelectorAll('#log details.night'))[1];
+    const row = [].slice.call(d.querySelectorAll('details.offer')).filter((r) => !r.open
+      && r.querySelector('summary [data-act="took"]').getAttribute('aria-pressed') !== 'true')[0];
+    return row ? row.getAttribute('data-id') : null;
+  });
+  out.target = target;
+  if (target) {
+    await page.click('#log details.offer[data-id="' + target + '"] summary [data-act="took"]');
+    await page.waitForTimeout(1500);
+    out.ticked = await page.evaluate((id) => {
+      const r = document.querySelector('#log details.offer[data-id="' + id + '"]');
+      const n = r && r.closest('details.night');
+      return r ? { on: r.querySelector('summary [data-act="took"]').getAttribute('aria-pressed'),
+                   rowOpen: r.open, nightOpen: !!(n && n.open), nightIndex:
+                   [].slice.call(document.querySelectorAll('#log details.night')).indexOf(n) } : null;
+    }, target);
+    out.afterTick = await nights(page);
+    out.truthAfter = await truth(page);
+  }
+  // Best $/mi: a ranking, no nights; Newest puts them back.
+  await page.click('#sorts button[data-sort="payPerMile"]');
+  await page.waitForTimeout(300);
+  out.ranked = await nights(page);
+  await page.click('#sorts button[data-sort="newest"]');
+  await page.waitForTimeout(300);
+  // [contents] Strategy's line: the visible headings, in order, as links.
+  const contents = (tab) => page.evaluate((tab) => {
+    const box = document.getElementById('contents-' + tab);
+    const t = document.getElementById('tab-' + tab);
+    const want = [].slice.call(t.querySelectorAll('h2')).filter((h) => !h.closest('[hidden]')).map((h) => {
+      const sec = h.closest('section');
+      return '#' + (h.id || (sec && sec.id));
+    });
+    return { hidden: box.hidden, first: t.firstElementChild === box,
+             links: [].slice.call(box.querySelectorAll('a')).map((a) => a.getAttribute('href')),
+             words: [].slice.call(box.querySelectorAll('a')).map((a) => a.textContent.trim()),
+             shortest: Math.min.apply(null, [].slice.call(box.querySelectorAll('a')).map((a) => a.getBoundingClientRect().height)),
+             want: want };
+  }, tab);
+  await page.click('#tabs button[data-view="strategy"]');
+  await page.waitForTimeout(300);
+  out.strategy = await contents('strategy');
+  out.money = await contents('money');
+  out.runs = await contents('runs');
+  // Each link lands: its tab shown and its section at the top, under the tab row.
+  out.lands = [];
+  for (const href of out.strategy.links) {
+    await page.click('#tabs button[data-view="strategy"]');
+    await page.waitForTimeout(100);
+    await page.click('#contents-strategy a[href="' + href + '"]');
+    await page.waitForTimeout(250);
+    out.lands.push(await page.evaluate((href) => {
+      const e = document.getElementById(href.slice(1));
+      const r = e.getBoundingClientRect();
+      const nav = document.getElementById('tabs').getBoundingClientRect();
+      return [href, document.getElementById('app').getAttribute('data-view'),
+              r.top >= nav.bottom - 2 && r.top < window.innerHeight / 2];
+    }, href));
+  }
+  // A section hidden: gone from the line, rebuilt with no press.
+  out.dropped = await page.evaluate(async () => {
+    const h = document.getElementById('kindsHead');
+    const sec = h.closest('section');
+    sec.hidden = true;
+    await new Promise((r) => setTimeout(r, 50));
+    const links = [].slice.call(document.querySelectorAll('#contents-strategy a')).map((a) => a.getAttribute('href'));
+    sec.hidden = false;
+    await new Promise((r) => setTimeout(r, 50));
+    const back = [].slice.call(document.querySelectorAll('#contents-strategy a')).map((a) => a.getAttribute('href'));
+    return { without: links.indexOf('#kindsHead') === -1, back: back.indexOf('#kindsHead') !== -1 };
+  });
+  // Cross-links: where both ends show, each lands on the other.
+  out.xlinks = await page.evaluate(() => [].slice.call(document.querySelectorAll('a.xlink')).map((a) => {
+    const host = a.parentNode.tagName === 'P' ? a.parentNode : a;
+    return [a.getAttribute('data-to'), a.getAttribute('href'), !host.closest('[hidden]') && !a.hidden];
+  }));
+  const go = async (sel) => {
+    await page.click(sel);
+    await page.waitForTimeout(300);
+    return page.evaluate(() => {
+      const e = document.getElementById(location.hash.slice(1));
+      const r = e ? e.getBoundingClientRect() : null;
+      return [location.hash, document.getElementById('app').getAttribute('data-view'),
+              !!r && r.top >= 0 && r.top < window.innerHeight / 2];
+    });
+  };
+  await page.click('#tabs button[data-view="strategy"]');
+  await page.waitForTimeout(100);
+  out.toMoney = await go('#rideVs a.xlink');
+  // Second jobs: no pairs in this journal, so no link — then the heading
+  // shown, and the link presses "During a job" and opens the list.
+  out.pairsBefore = await page.evaluate(() => !!document.querySelector('a.xlink[data-to="chips"]').closest('[hidden]'));
+  await page.evaluate(() => { document.getElementById('pairsHead').hidden = false; });
+  await page.click('#tabs button[data-view="runs"]');
+  await page.waitForTimeout(150);
+  out.toChips = await go('a.xlink[data-to="chips"]');
+  out.busyPressed = await page.evaluate(() => document.querySelector('#chips button[data-pick="busy"]').getAttribute('aria-pressed'));
+  await page.evaluate(() => { document.getElementById('pairsHead').hidden = true;
+                              document.querySelector('#chips button[data-pick="all"]').click(); });
+  // Targets and Where to draw the line, where both show.
+  // Shown by hand where this journal is too short for the server's targets:
+  // the links are about where they land, not about the lines.
+  out.bothLines = await page.evaluate(async () => {
+    const was = [!document.getElementById('targets').hidden, !document.getElementById('advice').hidden];
+    document.getElementById('targets').hidden = false;
+    document.getElementById('advice').hidden = false;
+    await new Promise((r) => setTimeout(r, 50));
+    return was;
+  });
+  await page.click('#tabs button[data-view="today"]');
+  await page.waitForTimeout(100);
+  out.toAdvice = await go('#targets a.xlink');
+  out.toTargets = await go('#advice a.xlink');
+  out.errs = errs;
+  await ctx.close();
+  // A phone at 360px: the folds, the headings and the contents line fit.
+  const ctx2 = await browser.newContext({ viewport: { width: 360, height: 780 } });
+  const p2 = await ctx2.newPage();
+  await p2.goto(base + '/journal.html#offers', { waitUntil: 'domcontentloaded' });
+  await p2.waitForTimeout(1000);
+  await p2.click('#ranges button[data-days="0"]');
+  await p2.waitForTimeout(2000);
+  out.narrow = await nights(p2);
+  await p2.click('#tabs button[data-view="strategy"]');
+  await p2.waitForTimeout(300);
+  out.narrowStrategy = await p2.evaluate(() => ({
+    sideways: document.documentElement.scrollWidth > document.documentElement.clientWidth,
+    right: Math.max.apply(null, [].slice.call(document.querySelectorAll('#contents-strategy a')).map((a) => a.getBoundingClientRect().right)),
+    width: window.innerWidth }));
+  await ctx2.close();
+  await browser.close();
+  console.log(JSON.stringify(out));
+})().catch((e) => { console.log(JSON.stringify({ __crashed: String(e && e.stack || e) })); });
+"""
+
+_nwork = _ttemp.mkdtemp()
+_nj = os.path.join(_nwork, 'journal.jsonl')
+_NNOW = int(_ttime.time() * 1000) - 600000
+
+
+def _nrow(i):
+    at = _NNOW - i * 900000
+    ride = i % 2 == 0
+    row = {'v': 3, 'id': 'n%d' % i, 'seq': 1, 'at': at, 'firstAt': at, 'pay': 12.0 if ride else 8.0,
+           'minutes': 20.0, 'miles': 8.0 if ride else 2.0, 'perHour': 36.0 if ride else 24.0,
+           'grossPerHour': 36.0 if ride else 24.0, 'cost': 0.0, 'costPerMile': 0, 'billedMinutes': 20.0,
+           'target': 25, 'band': 15, 'state': 'go' if ride else 'no', 'legs': 2 if ride else 1,
+           'whole': True, 'app': 'uber'}
+    if ride:
+        row['product'] = 'UberX'
+    return row
+
+
+_nrows = [_nrow(i) for i in range(340)]
+_nkey = lambda at: (_dt.datetime.fromtimestamp(at / 1000.0) - _dt.timedelta(hours=4)).date()
+_nnights = sorted(set(_nkey(r['at']) for r in _nrows), reverse=True)
+# $17.77 on the newest offer of the newest night and on one in the third.
+_nrows[0]['pay'] = 17.77
+_nthird = [r for r in _nrows if _nkey(r['at']) == _nnights[2]][3]
+_nthird['pay'] = 17.77
+_nmarks = [{'v': 1, 'kind': 'mark', 'at': r['at'] + 60000, 'id': r['id'], 'accepted': True}
+           for r in _nrows[::25]]
+with open(_nj, 'w') as _fh:
+    for _r in sorted(_nrows + _nmarks, key=lambda x: x['at']):
+        _fh.write(json.dumps(_r) + '\n')
+_nport = free_port()
+_nproc = subprocess.Popen(['node', os.path.join(ROOT, 'server.js')],
+                          env=dict(os.environ, SCANNER='0', PORT=str(_nport), HTTPS_PORT='0', JOURNAL=_nj),
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+_nbase = 'http://127.0.0.1:%d' % _nport
+try:
+    import urllib.request as _nurl
+    for _ in range(120):
+        try:
+            _nurl.urlopen(_nbase + '/api/status', timeout=1).read()
+            break
+        except Exception:
+            _ttime.sleep(0.1)
+    _ndrv = os.path.join(_nwork, 'nights.js')
+    open(_ndrv, 'w').write(NIGHTS_PAGE)
+    _nrun = subprocess.run(['node', _ndrv, _nbase],
+                           env=dict(os.environ, NODE_PATH=os.pathsep.join(NODE_PATHS),
+                                    PW_EXES=json.dumps([os.environ.get('CHROMIUM', ''),
+                                                        '/opt/pw-browsers/chromium-1194/chrome-linux/chrome'])),
+                           capture_output=True, text=True, timeout=300)
+    _nline = (_nrun.stdout or '').strip().split('\n')[-1] if _nrun.stdout else ''
+    try:
+        _nd = json.loads(_nline)
+    except Exception:
+        _nd = {'__crashed': (_nrun.stderr or '')[-400:]}
+    if _nd.get('skip'):
+        print('[nights] %s — skipping the nights checks' % _nd['skip'])
+    elif _nd.get('__hung'):
+        eq('[nights] the nights driver finished', 'hung', None)
+    elif _nd.get('__crashed'):
+        eq('[nights] the nights driver ran', _nd['__crashed'], None)
+    else:
+        _f = _nd['first']
+        _tr = _nd['truth']
+
+        def _ncount(says):
+            m = re.search(r'(\d+) offers?', says)
+            return int(m.group(1)) if m else None
+
+        def _ntook(says):
+            m = re.search(u'✓ (\\d+) for', says)
+            return int(m.group(1)) if m else 0
+
+        eq('[nights] the list is folded by night, every row inside a night, none loose',
+           (len(_f['folds']) >= 3, _f['loose'], sum(n['rows'] for n in _f['folds']) == _f['rows']), (True, 0, True))
+        eq('[nights] the newest night open, every earlier one shut',
+           [n['open'] for n in _f['folds']], [True] + [False] * (len(_f['folds']) - 1))
+        ok_('[nights] the list is cut at 300 and says so (%r)' % _f['more'],
+            _f['rows'] == 300 and 'Showing the most recent 300 of 340' in _f['more'])
+        eq('[nights] each heading counts its whole night off the data, the night the cut falls in too',
+           [_ncount(n['says']) for n in _f['folds']], [_tr[n['day']]['n'] for n in _f['folds']])
+        eq('[nights] ...and its ticks', [_ntook(n['says']) for n in _f['folds']],
+           [_tr[n['day']]['took'] for n in _f['folds']])
+        _cut = _f['folds'][-1]
+        ok_('[nights] the cut night holds fewer rows than its count, and its heading says how many are here (%r)'
+            % _cut['says'], _cut['rows'] < _tr[_cut['day']]['n']
+            and (' %d listed here' % _cut['rows']) in _cut['says'])
+        no_('[nights] ...a whole night says nothing of the kind', 'listed here' in _f['folds'][0]['says'])
+        ok_('[nights] each heading is a 44px press (%r)' % [n['height'] for n in _f['folds']],
+            min(n['height'] for n in _f['folds']) >= 44)
+        _fo = _nd['found']
+        eq('[nights] a search opens the nights it found rows on, the newest and the third, and draws no other',
+           ([n['day'] for n in _fo['folds']], [n['open'] for n in _fo['folds']], _fo['rows']),
+           ([_f['folds'][0]['day'], _f['folds'][2]['day']], [True, True], 2))
+        eq('[nights] ...its headings still count the whole night',
+           [_ncount(n['says']) for n in _fo['folds']], [_tr[n['day']]['n'] for n in _fo['folds']])
+        eq('[nights] clearing the search puts the newest open and the rest shut again',
+           ([n['open'] for n in _nd['cleared']['folds']], _nd['cleared']['rows']),
+           ([True] + [False] * (len(_f['folds']) - 1), 300))
+        eq('[nights] a press on an earlier heading opens that night', [n['open'] for n in _nd['opened']['folds']][:3],
+           [True, True, False])
+        ok_('[nights] a folded row in it to tick (%r)' % _nd.get('target'), _nd.get('target'))
+        eq('[nights] the ✓ on that folded row lands; the row stays folded and its night open across the reload',
+           _nd.get('ticked'), {'on': 'true', 'rowOpen': False, 'nightOpen': True, 'nightIndex': 1})
+        _at = _nd.get('afterTick') or {'folds': []}
+        eq('[nights] ...and the night\'s heading counts the new tick, off the data',
+           [_ntook(n['says']) for n in _at['folds']],
+           [(_nd.get('truthAfter') or {}).get(n['day'], {}).get('took', 0) for n in _at['folds']])
+        eq('[nights] ...one more than before, on that night', _ntook(_at['folds'][1]['says']) if _at['folds'] else None,
+           _ntook(_f['folds'][1]['says']) + 1)
+        eq('[nights] Best $/mi is a ranking: no nights, the rows loose, capped as before',
+           (len(_nd['ranked']['folds']), _nd['ranked']['loose']), (0, 300))
+        eq('[nights] at 360px no sideways scroll, the newest night open', (_nd['narrow']['sideways'],
+           _nd['narrow']['folds'][0]['open'] if _nd['narrow']['folds'] else None), (False, True))
+        _s = _nd['strategy']
+        ok_('[contents] Strategy opens on a line of links to the sections it shows, in order (%r)' % _s,
+            not _s['hidden'] and _s['first'] and len(_s['links']) >= 2 and _s['links'] == _s['want'])
+        ok_('[contents] ...worded as the headings, without their small print (%r)' % _s['words'],
+            'Where to draw the line' in _s['words'] and not any('·' in w or w.endswith('change') for w in _s['words']))
+        ok_('[contents] ...each a 44px press (%r)' % _s['shortest'], _s['shortest'] >= 44)
+        eq('[contents] each link opens Strategy with its section at the top, under the tab row',
+           [l for l in _nd['lands'] if not (l[1] == 'strategy' and l[2])], [])
+        eq('[contents] a section hidden leaves the line, and comes back, with no press', _nd['dropped'],
+           {'without': True, 'back': True})
+        eq('[contents] a tab showing fewer than two sections has no line (Money: %r, Runs: %r)'
+           % (_nd['money']['want'], _nd['runs']['want']),
+           (_nd['money']['hidden'] == (len(_nd['money']['want']) < 2),
+            _nd['runs']['hidden'] == (len(_nd['runs']['want']) < 2)), (True, True))
+        _x = dict((x[0], x) for x in _nd['xlinks'])
+        eq('[xlinks] with nothing paid on file: the rides card on Strategy goes to Money\'s top, and the '
+           'Trends paid fold\'s link to the paid range is hidden with its target',
+           (_x['ridesPaid'][1:], _x['paidRange'][2]), (['#money', True], False))
+        eq('[xlinks] ...and pressed, opens Money', _nd['toMoney'][:2], ['#money', 'money'])
+        eq('[xlinks] Second jobs: no link while there are none, then it presses "During a job" and opens the list',
+           (_nd['pairsBefore'], _nd['toChips'], _nd['busyPressed']), (True, ['#chips', 'offers', True], 'true'))
+        eq('[xlinks] Targets and Where to draw the line, each a press from the other (shown as drawn: %r)'
+           % _nd['bothLines'], (_nd['toAdvice'], _nd['toTargets']),
+           (['#advice', 'strategy', True], ['#targets', 'today', True]))
+        eq('[contents] at 360px Strategy\'s line wraps on the glass, nothing scrolls sideways',
+           (_nd['narrowStrategy']['sideways'], _nd['narrowStrategy']['right'] <= _nd['narrowStrategy']['width']),
+           (False, True))
+        eq('[nights] no script error on the way', _nd['errs'], [])
+finally:
+    _nproc.terminate()
+    try:
+        _nproc.wait(timeout=5)
+    except Exception:
+        _nproc.kill()
+    _tshutil.rmtree(_nwork, ignore_errors=True)
 
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d offers-page checks passed' % ok)

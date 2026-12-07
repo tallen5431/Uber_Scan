@@ -426,6 +426,23 @@
          border-top: 1px solid var(--line); }
   .day b { font-size: 13px; letter-spacing: .02em; }
   .day span { font-size: 11px; color: var(--muted); }
+  /* A long tab's contents line (the contents script at the foot): links, so
+     each is a 44px press, wrapping on a phone rather than scrolling. */
+  .contents { display: flex; flex-wrap: wrap; align-items: center; column-gap: 2px; margin: 2px 0 6px; }
+  .contents[hidden] { display: none; }
+  .contents span { margin-right: 4px; }
+  .contents a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 6px;
+                overflow-wrap: anywhere; }
+  .contents a + a::before { content: '\00b7'; color: var(--muted); margin: 0 8px 0 -4px; }
+  /* Each day heading in the log is its night's fold (renderList): a press on it opens
+     or shuts the night, so it is a control and gets a control's 44px. The
+     triangle is the browser's own marker drawn by hand, because a flex
+     summary loses it. Sticky still works inside the fold: the heading rides
+     its own night's rows and leaves with them. */
+  .night > summary.day { cursor: pointer; list-style: none; min-height: 44px; box-sizing: border-box; }
+  .night > summary.day::-webkit-details-marker { display: none; }
+  .night > summary.day::before { content: '\25B8'; color: var(--muted); font-size: 13px; }
+  .night[open] > summary.day::before { content: '\25BE'; }
 
   .offer { border-bottom: 1px solid var(--line); }
   .offer > summary {
@@ -1380,7 +1397,8 @@
        $/hr and $/mile to target based on the data"). Plain lines worked out
        by server.js targetsOut, worded by Advice.targets — the same lines the
        places report's Targets tab opens with. Descriptive: the $/hr line is
-       the replay's below ("Where to draw the line"), over all hours; $/mi is
+       the replay's on Strategy ("Where to draw the line", linked at the
+       foot), over all hours; $/mi is
        read, never a rule; towns only where they beat chance. -->
   <section class="advice targets" id="targets" hidden>
     <h2>Targets <em>· what this stretch says to aim for</em></h2>
@@ -1388,6 +1406,11 @@
     <h3 id="targetsAreasHead">Best areas to work</h3>
     <ul class="tlines" id="targetsAreas"></ul>
     <ul class="note" id="targetsNotes"></ul>
+    <!-- Cross-links (the navigation round, Dec 2026) carry class xlink and
+         a data-to: the contents script at the foot hides one whose target is
+         hidden (or points it at its data-or), so none lands on nothing. -->
+    <p class="note"><a class="xlink" data-to="advice" href="#advice">How the $/hr line is worked out:
+      Where to draw the line &rarr; Strategy</a></p>
   </section>
   </div>
 
@@ -1417,20 +1440,21 @@
            placeholder="find an offer — 12.50, 34 min, 8.4 mi, 25/hr">
   </label>
   <!-- Which offers to list, and in what order. Both act on the LIST ONLY.
-       Every figure BELOW stays the whole window's: an earlier plan fed a
+       Every figure on the other tabs stays the whole window's: an earlier plan fed a
        selection into the advice block and found that two taps — PASS, then
        Today — made it recommend halving the target, because it was being
        asked about a pile chosen to be below the line. The sentence beside the
        search box describes the selection instead; see foundNote. The three
        verdict chips are the words the panel printed in the car, the same
-       three the "What you took" chart is drawn under, so a chip up here has
-       a bar down there.
+       three the "What you took" chart is drawn under, so a chip here has a
+       bar on Strategy.
 
-       "Below" and "down there" because this list now sits ABOVE the advice
-       block and the charts. It was under all of them, and the driver's own
-       words were that reaching the scans meant scrolling past everything
-       else — which is backwards: the list is what a person opens this page
-       to look at after a shift, and the analysis is what they stay for. -->
+       This said "below" and "down there" when the list sat above the advice
+       block and the charts on one long page (it was under all of them once,
+       and the driver's words were that reaching the scans meant scrolling
+       past everything else). They are on Strategy now, a tab away; in All
+       the list still comes first: it is what a person opens this page to
+       look at after a shift, and the analysis is what they stay for. -->
   <div class="chips" id="chips" role="group" aria-label="Which offers to list">
     <button type="button" data-pick="all" aria-pressed="true">All</button>
     <button type="button" data-pick="took" aria-pressed="false">Took</button>
@@ -1481,12 +1505,17 @@
 
   <!-- Money -->
   <div class="tab" data-tab="money" id="tab-money" role="tabpanel" aria-label="Money">
+  <!-- What this tab holds, as links (the navigation round, Dec 2026): built
+       by the contents script at the foot from the headings shown, so a
+       section hidden for want of data is not listed; hidden itself when
+       fewer than two are. -->
+  <p class="hint contents" id="contents-money" hidden></p>
   <!-- What the app paid, off its own earnings screen (the owner, 7 Nov: "compare
        what uber actually paid compared to the expected pay of the order" ...
        "Can it automatically figure out which order it belongs to in the
        journal?"). Screenshots of Uber's Earnings Activity are posted to this
        server (/api/earnings/shot), read with tesseract and matched to the
-       orders on file; each order's record block below then says what it paid
+       orders on file; each order's record block, under its row on Offers, then says what it paid
        against its card. The pictures stay on this machine, in a folder no page
        is served from, and can be deleted once read. Shown when the server
        answers /api/earnings: an older one does not, and the box stays hidden. -->
@@ -1559,7 +1588,7 @@
        as much as possible about an order ... It is helpful for records
        later"), one per order in this range, as a CSV made here from the rows
        the page already has: no second endpoint, nothing asked of the server.
-       Each record is also shown under its offer's row in the log below. -->
+       Each record is also shown under its offer's row on Offers. -->
   <h2 id="recordsHead" hidden>Order records</h2>
   <p class="sum">One record per order in this range, as the journal keeps it; the CSV is for your own files.</p>
   <p class="hint" id="recordsLead" hidden></p>
@@ -1569,6 +1598,8 @@
 
   <!-- Strategy -->
   <div class="tab" data-tab="strategy" id="tab-strategy" role="tabpanel" aria-label="Strategy">
+  <!-- The contents line, as on Money. -->
+  <p class="hint contents" id="contents-strategy" hidden></p>
   <!-- GOLD (the owner, 15 Nov 2026: "To get the gold tier status for Uber I
        need to have a 25% acceptance rate ... see the optimal threshold of
        offers to accept that would make the most money and help me reach the
@@ -1638,6 +1669,8 @@
          went on a job at all. -->
     <div id="adviceCost"></div>
     <p class="note" id="adviceWorking"></p>
+    <p class="note"><a class="xlink" data-to="targets" href="#targets">This stretch&rsquo;s targets in plain
+      lines &rarr; Today</a></p>
   </section>
 
   <!-- WHEN TO DRIVE, ONE PLACE (Trends round three, the owner, Nov 2026).
@@ -1686,7 +1719,8 @@
   <div id="rideVsChart"></div>
   <p class="note">Each bar runs from the lower to the upper quarter, the tick at the middle and a faint
     mark at the top tenth. A ride is a card that printed Uber&rsquo;s product, else a two-leg card with none
-    (ride by card shape). <a href="#money">What the app paid, card against paid → Money</a></p>
+    (ride by card shape). <a class="xlink" data-to="ridesPaid" data-or="money" href="#money">What the app
+    paid, card against paid → Money</a></p>
   </section>
 
   <section class="card" id="weekCard">
@@ -1765,6 +1799,9 @@
 
   <!-- Runs -->
   <div class="tab" data-tab="runs" id="tab-runs" role="tabpanel" aria-label="Runs">
+  <!-- The contents line, as on Money: the second jobs list runs to the
+       list's own cap, and the waits sat under all of it. -->
+  <p class="hint contents" id="contents-runs" hidden></p>
   <section class="card">
   <!-- After the charts that answer "when", not before them. This one is a
        run-by-run log — one row per stretch of scanning — and a month of it
@@ -1789,6 +1826,13 @@
        advised a dozen times, and have no way to see any of it afterwards. -->
   <h2 id="pairsHead" hidden>Second jobs</h2>
   <p class="hint" id="pairsLead" hidden></p>
+  <!-- The list's own pile of cards that came while a job ran: the "During a
+       job" chip, pressed by the contents script on the way. Not the same set
+       as the pairs above (those are the rig's own, judged in the car; the
+       chip is every offer inside a job you ticked), and said so. Shown with
+       the heading. -->
+  <p class="hint"><a class="xlink" data-to="chips" data-with="pairsHead" data-pick-go="busy" href="#chips">Every
+    offer that came during a job you ticked: the list, During a job &rarr; Offers</a></p>
   <div id="pairs"></div>
   </section>
 
@@ -1881,6 +1925,8 @@
         <summary><h4 id="trPaidHead">Uber paid per hour online</h4></summary>
         <div id="trPaidBody"></div>
         <p class="hint" id="trPaidNote"></p>
+        <p class="hint"><a class="xlink" data-to="paidRange" href="#paidRange">Each trip&rsquo;s card against what
+          it paid &rarr; Money</a></p>
       </details>
 
       <p class="outlier" id="trOvOutliers" hidden></p>
@@ -2315,7 +2361,7 @@
   var LOG_MAX = 300;
 
   // A reading good enough to shift a percentile. Kept as one function because
-  // the summary above and the day totals below have to agree about it, and two
+  // the summary on Today and the day totals on Offers have to agree about it, and two
   // copies of a rule like this drift.
   // One definition of a row worth counting, in advice.js, plus the one extra
   // thing this page needs to draw a bar: a rate to draw.
@@ -2886,6 +2932,12 @@
   // ...and what each listed row's body is built from, filled by renderList
   // in list order and read by fillOffer when a row opens.
   var listed = [];
+  // The nights the driver opened or shut by hand, by dayKey, and the search
+  // they were opened under (renderList says how the folds are chosen). Kept
+  // across loads, as the chips are, because a tick reloads the window: an
+  // older night opened to tick a row in it must not shut under the press.
+  var nightOpen = {};
+  var nightQ = '';
 
   // Rides or deliveries, and which ride product: the second chip row. Kept
   // on this browser, a per-viewer convenience like the tab (localStorage can
@@ -3698,7 +3750,7 @@
       + hours.toFixed(1) + ' hours of offers arriving, not one shift</em>';
 
     // The latest, not the first: the chart reads oldest to newest like the
-    // day headers below it, and the runs a driver remembers are this week's.
+    // night headings on Offers, and the runs a driver remembers are this week's.
     el.runs.innerHTML = (folded ? groups.slice(-RUNS_SHOWN) : groups).map(function (g) {
       var from = new Date(g[0].at);
       var mins = (g[g.length - 1].at - g[0].at) / 60000;
@@ -5630,6 +5682,13 @@
         + 'stretches (whether a ride\'s drive to the rider is in), so paid less card per mile is over the card\'s own '
         + 'miles. A ride is Uber\'s word for it, else a card of two legs; the rest are deliveries.</p>';
     }
+    // ...and its sibling on Strategy, the cards' own $/hr and $/mi by kind,
+    // which links back here: the two halves of one question, a tab apart.
+    // An xlink like the others (the contents script hides it while that
+    // card is hidden). Before the reading-only line, which stays
+    // the block's last word.
+    html += '<p class="note"><a class="xlink" data-to="rideVs" href="#rideVs">What the cards offered, rides '
+      + 'against deliveries &rarr; Strategy</a></p>';
     html += '<p class="note">Reading only: nothing here reaches the verdict, the target, the panel or any rule.</p>';
     box.innerHTML = html;
     box.hidden = false;
@@ -6286,7 +6345,7 @@
     // existed, and those were only ever written when whole, so undefined counts
     // as true.
     // Two different lists on purpose. `kept` is everything recorded, and it is
-    // what the log below shows, because the reason to open that log is to find
+    // what the list on Offers shows, because the reason to open it is to find
     // one offer and check it against what the shift paid — and an offer missing
     // from it, with nothing saying why, is what makes a record uncheckable.
     // `offers` is the subset good enough to move a statistic.
@@ -6778,6 +6837,31 @@
 
     var out = [];
     var currentDay = null;
+    // The nights, each a fold (the navigation round, Dec 2026). A month of
+    // this list was some 24 phone screens of rows, the day headings sticking
+    // one after another and nothing to step over a night but scrolling it.
+    // So the heading the list already drew is the fold's summary, its counts
+    // still read off byDay — every offer of that night in the window, not the
+    // rows drawn under it, which LOG_MAX and the chips cut — and the night's
+    // rows inside. The newest night drawn is open and the rest shut; a search
+    // opens every night it found rows on (the others it found nothing on are
+    // not drawn, as before); a night the driver opened or shut stays so
+    // across a redraw — a tick refetches and redraws the whole list — until
+    // the search changes, and clearing it puts the newest-open back. Same
+    // pass as the rows: the fold is opened and closed in this loop, nothing
+    // walks the offers again for it. A ranking has no nights and no folds.
+    var q = (el.find.value || '').trim();
+    if (q !== nightQ) { nightQ = q; nightOpen = {}; }
+    var night = null;
+    function shutNight() {
+      if (!night) return;
+      // "n listed here" only where the fold holds fewer than its count says,
+      // so a heading reading 40 offers over two rows is not a puzzle.
+      out[night.at] = out[night.at].replace('<!--listed-->', night.n < night.of
+        ? ' · ' + night.n + ' listed here' : '');
+      out.push('</details>');
+      night = null;
+    }
     // What each row's body is built from when it opens, in list order; a
     // fresh list each draw, as the rows are (offerRow, fillOffer).
     listed = [];
@@ -6785,6 +6869,8 @@
       var when = new Date(r.at);
       var day = dayKey(r.at);
       if (byTime && day !== currentDay) {
+        shutNight();
+        var first = currentDay === null;
         currentDay = day;
         var ofDay = byDay[day] || [];
         // One set for the whole line. The median already excluded the rows set
@@ -6805,7 +6891,10 @@
         var tookToday = ticksIn(ofDay);
         var tookPay = netTotal(tookToday).pay;
         var setAside = ofDay.length - day_counted.length;
-        out.push('<div class="day"><b>' + dayOf(r.at).toLocaleDateString(undefined,
+        var open = day in nightOpen ? nightOpen[day] : (q ? true : first);
+        out.push('<details class="night" data-day="' + esc(day) + '"' + (open ? ' open' : '') + '>');
+        night = { at: out.length, n: 0, of: ofDay.length };
+        out.push('<summary class="day"><b>' + dayOf(r.at).toLocaleDateString(undefined,
                    { weekday: 'short', month: 'short', day: 'numeric' }) + '</b>'
                + '<span>' + ofDay.length + ' offer' + (ofDay.length === 1 ? '' : 's')
                + (setAside ? ' (' + setAside + ' set aside)' : '')
@@ -6818,11 +6907,13 @@
                // other is two screens describing one number two ways.
                + (tookToday.length ? ' · \u2713 ' + tookToday.length + ' for '
                   + money(tookPay, 2) : '')
-               + '</span></div>');
+               + '<!--listed--></span></summary>');
       }
+      if (night) night.n++;
       listed.push({ r: r, when: when, busy: busyBy[r.id], pair: pairedBy[r.id], recs: recordsBy[r.id] });
       out.push(offerRow(r, when, target, band, busyBy[r.id], pairedBy[r.id], listed.length - 1));
     });
+    shutNight();
     // Rebuilt in place, not from scratch: the rows that were open stay open
     // and the page stays where it was. Ticking an offer refetches and redrew
     // the list with every row shut, and the page jumped — measured at
@@ -6836,7 +6927,9 @@
     var y = window.scrollY;
     el.log.innerHTML = out.join('');
     Array.prototype.forEach.call(el.log.querySelectorAll('details.offer'), function (d) {
-      if (wasOpen[d.getAttribute('data-id')]) openOffer(d);
+      // Its row, not its night: a row left open in a night the driver then
+      // shut stays inside the shut fold, as it was.
+      if (wasOpen[d.getAttribute('data-id')]) openOffer(d, true);
     });
     paintInCar();
     if (y) window.scrollTo(0, y);
@@ -6855,7 +6948,6 @@
 
     // Say what the filter did, because an empty list and a list with nothing
     // matching look identical, and one of them means "you have no offers".
-    var q = (el.find.value || '').trim();
     el.findNote.hidden = !q && pick === 'all' && kindPick === 'all';
     if (!el.findNote.hidden) {
       el.findNote.innerHTML = foundNote(found, kept.length, q, target);
@@ -6888,7 +6980,7 @@
    * passed, still unlabelled.
    *
    * THE DAY IS THE LOG'S DAY. dayOf/dayKey on Advice.DAY_STARTS_AT, read out
-   * of the same byDay the day headers below are drawn from, so the shift
+   * of the same byDay the night headings on Offers are drawn from, so the shift
    * being closed and the day header over its rows are one grouping. Advice.runs
    * would be the other candidate and is not one: it breaks at every silence of
    * half an hour, and the owner's Saturday is three runs.
@@ -7579,9 +7671,14 @@
     d.setAttribute('data-built', '');
     d.insertAdjacentHTML('beforeend', offerBody(it.r, it.when, it.busy, it.pair, it.recs));
   }
-  function openOffer(d) {
+  // ...and the night around it opened too, unless `rowOnly`: a row this page
+  // opens for the driver (the paid range's "check this match") is no use
+  // inside a shut fold, which shows its heading and none of the row.
+  function openOffer(d, rowOnly) {
     fillOffer(d);
     d.open = true;
+    var n = rowOnly ? null : d.closest && d.closest('details.night');
+    if (n && !n.open) { n.open = true; nightOpen[n.getAttribute('data-day')] = true; }
   }
   el.log.addEventListener('toggle', function (e) {
     var d = e.target;
@@ -7591,6 +7688,14 @@
     var s = e.target.closest ? e.target.closest('summary') : null;
     if (!s || e.target.closest('button')) return;
     if (s.parentNode && s.parentNode.classList.contains('offer')) fillOffer(s.parentNode);
+    // A night opened or shut by the driver's own press (or Enter on it,
+    // which arrives as a click) is remembered as they left it. The press,
+    // not 'toggle': the folds drawn open fire 'toggle' too, a task later,
+    // and one from a list a keystroke has already replaced would put back
+    // a fold the search has just changed.
+    if (s.parentNode && s.parentNode.classList.contains('night')) {
+      nightOpen[s.parentNode.getAttribute('data-day')] = !s.parentNode.open;
+    }
   });
 
   // One handler for the whole log, because the rows are rebuilt on every load
@@ -10757,6 +10862,95 @@
       }, 150);
     });
     refresh();
+  })();
+
+  /* Contents lines and cross-links (the navigation round, Dec 2026).
+   *
+   * Strategy is eleven sections deep when the record is full, Money five
+   * with every day of earnings open under them, Runs a second-jobs list that
+   * runs to the list's cap; what was wanted was a scroll past all of it to
+   * find the one at the bottom. So each of those tabs opens on one line of
+   * links to the sections it is showing, built from its own h2s: a heading
+   * hidden for want of data (most of them start hidden and are filled by the
+   * render, the earnings script or the gold script, in whatever order their
+   * answers come) is not listed, and the line itself is hidden while fewer
+   * than two are. Rebuilt when one of those headings shows, hides or is
+   * reworded — a MutationObserver on `hidden` within the tabs and on the
+   * headings' own text, not on everything drawn, so a keystroke in the
+   * search box or a chart redraw costs nothing here (lite included: lean
+   * enough for a Pi Zero).
+   *
+   * The links are the router's (#gold, #advice, #kindsHead...): a section's
+   * own address opens its tab and scrolls it under the tab row, so they are
+   * the same addresses a bookmark or another page uses, and no new id was
+   * made for them — a heading with none links to its section's.
+   *
+   * The cross-links (a.xlink, data-to) are put right on the same pass: one
+   * whose target is hidden is hidden too (with the line it stands alone
+   * on), or sent to its `data-or` instead,
+   * and one with `data-with` shows only while that element does. A link to
+   * a section that is not there lands on nothing, which reads as broken. */
+  (function () {
+    var app = document.getElementById('app');
+    if (!app || typeof MutationObserver !== 'function') return;
+    var TABS = ['money', 'strategy', 'runs'];
+    function shown(e) { return !!e && !e.closest('[hidden]'); }
+    function esc(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+    function label(h) {
+      var c = h.cloneNode(true);
+      Array.prototype.forEach.call(c.querySelectorAll('em, a, small'), function (x) { x.parentNode.removeChild(x); });
+      return (c.textContent || '').replace(/\s+/g, ' ').trim();
+    }
+    function build() {
+      TABS.forEach(function (t) {
+        var box = document.getElementById('contents-' + t);
+        var tab = document.getElementById('tab-' + t);
+        if (!box || !tab) return;
+        var links = [];
+        Array.prototype.forEach.call(tab.querySelectorAll('h2'), function (h) {
+          if (!shown(h)) return;
+          var sec = h.closest('section');
+          var id = h.id || (sec && sec.id);
+          var words = label(h);
+          if (id && words) links.push('<a href="#' + id + '">' + esc(words) + '</a>');
+        });
+        var html = links.length >= 2 ? '<span>On this tab:</span>' + links.join('') : '';
+        if (box.innerHTML !== html) box.innerHTML = html;
+        if (box.hidden !== !html) box.hidden = !html;
+      });
+      Array.prototype.forEach.call(document.querySelectorAll('a.xlink'), function (a) {
+        var to = a.getAttribute('data-to'), or = a.getAttribute('data-or');
+        var by = a.getAttribute('data-with');
+        var there = shown(document.getElementById(to)) && (!by || shown(document.getElementById(by)));
+        var href = '#' + (there || !or ? to : or);
+        if (a.getAttribute('href') !== href) a.setAttribute('href', href);
+        // The paragraph it is alone in goes with it, not an empty line.
+        var host = a.parentNode && a.parentNode.tagName === 'P'
+          && a.parentNode.textContent.trim() === a.textContent.trim() ? a.parentNode : a;
+        var hide = !there && !or;
+        if (host.hidden !== hide) host.hidden = hide;
+      });
+    }
+    var soon = null;
+    function later() { if (!soon) soon = setTimeout(function () { soon = null; build(); }, 0); }
+    var watch = new MutationObserver(later);
+    Array.prototype.forEach.call(app.querySelectorAll('.tab'), function (t) {
+      watch.observe(t, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+    });
+    Array.prototype.forEach.call(app.querySelectorAll('.tab h2'), function (h) {
+      watch.observe(h, { childList: true, characterData: true, subtree: true });
+    });
+    // The paid rides card is drawn whole (drawRidesPaid), its link with it.
+    var paid = document.getElementById('ridesPaid');
+    if (paid) watch.observe(paid, { childList: true });
+    // "During a job" pressed on the way to the list, as a press of the chip
+    // itself would: the chip's own handler draws the list.
+    document.addEventListener('click', function (e) {
+      var a = e.target.closest ? e.target.closest('a[data-pick-go]') : null;
+      var chip = a && document.querySelector('#chips button[data-pick="' + a.getAttribute('data-pick-go') + '"]');
+      if (chip && chip.getAttribute('aria-pressed') !== 'true') chip.click();
+    });
+    build();
   })();
 </script>
 </body>
