@@ -146,11 +146,16 @@ function serve(req, res) {
 
     // Online, and the rig slower than the worker will wait: the cached panel
     // answers at SHELL_WAIT_MS rather than the offline notice.
-    holdLive = waitMs + 2500;
+    // The rig held 6 s past the wait and the page allowed 4 s of its own
+    // (the reliability pass of Dec 2026): it was 2.5 and 2, half a second
+    // between "the worker's wait" and "the rig's", and a loaded machine's
+    // navigation and load can take more than that over the wait alone. The
+    // page opens at the wait either way, so the run is no longer.
+    holdLive = waitMs + 6000;
     var slow = await open('live.html?route');
     check('a rig slower than SHELL_WAIT_MS: live.html?route opens from the cache',
           slow.status === 200 && /Live/.test(slow.title), slow);
-    check('...at the worker\'s wait, not the rig\'s', slow.ms < waitMs + 2000, slow.ms);
+    check('...at the worker\'s wait, not the rig\'s', slow.ms < waitMs + 4000, slow.ms);
     holdLive = 0;
   } finally {
     await b.close();

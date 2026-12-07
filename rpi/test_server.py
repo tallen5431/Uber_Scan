@@ -114,13 +114,24 @@ def listen(base, seconds):
 
     Its own thread, started before the scanner has anything to say, because the
     stream carries what happens next rather than what already has.
+
+    ...and returned only once the server has the stream open. It used to return
+    the moment the thread was started, and every caller says its line next: the
+    fake scanner prints within 30 ms, and on a loaded machine the thread had
+    not yet connected by then, so the broadcast went to nobody and a check of
+    what the panel was told failed on a server that told it. The server adds
+    the listener in the same tick it sends the headers (server.js, the
+    /api/events route), so the headers back mean it is listening. The window
+    starts there, as it always did.
     """
     import threading
     seen = []
+    on = threading.Event()
 
     def pump():
         try:
             fh = urllib.request.urlopen(base + '/api/events', timeout=seconds + 5)
+            on.set()
             end = time.time() + seconds
             while time.time() < end:
                 line = fh.readline()
@@ -134,10 +145,29 @@ def listen(base, seconds):
                         pass
         except Exception:
             pass
+        finally:
+            on.set()
 
     t = threading.Thread(target=pump, daemon=True)
     t.start()
+    on.wait(10)
     return seen
+
+
+def _heard(seen, pred, seconds=5.0):
+    """What the stream has carried that `pred` takes, waiting for it a while:
+    a message is sent the moment a line is handled, and read a moment later.
+
+    Up here beside listen() since the reliability pass of Dec 2026, for every
+    check that asks whether the panel WAS told something: a fixed sleep before
+    reading `seen` was a guess at how soon the pump thread reads the line, and
+    under the gate's pool the guess was short. Returns as soon as one is there,
+    so an idle machine waits no longer than it did; a check that something was
+    NOT said still reads `seen` as it stands."""
+    end = time.time() + seconds
+    while time.time() < end and not any(pred(m) for m in list(seen)):
+        time.sleep(0.05)
+    return [m for m in list(seen) if pred(m)]
 
 
 def raw(base, path):
@@ -958,6 +988,22 @@ if shutil.which('python3'):
 # job: a pair row and a stack line for one order measured against itself (one
 # such row on the 12 Oct shift, stack `warn`). And a second ✓ Took while an
 # order was held replaced it with no drop row. Made-up cards throughout.
+# For a stand-in scanner whose next line must come after the test's Took:
+# `held()` waits until the server's own status has an order in the car. The
+# server hands its PORT down to the scanner it starts (spawn keeps the
+# environment), so the fake can ask. A fixed sleep there was a race between two
+# processes, the Took a poll and a round trip behind a fake that does not wait.
+_FAKE_HELD = (
+    'import json as _json, os as _os, time as _time, urllib.request as _ur\n'
+    'def held():\n'
+    '    u = "http://127.0.0.1:%s/api/status" % _os.environ["PORT"]\n'
+    '    for _ in range(600):\n'
+    '        try:\n'
+    '            if _json.loads(_ur.urlopen(u, timeout=2).read()).get("holding"):\n'
+    '                return\n'
+    '        except Exception:\n'
+    '            pass\n'
+    '        _time.sleep(0.05)\n')
 _HELD_FAKE = (
     'import json, time\n'
     'def say(i, pay, pickup="Test Kitchen", dropoff="Elm St & Oak Ave, Testville",\n'
@@ -1047,7 +1093,7 @@ if shutil.which('python3'):
         ok_('[replaced] ...and the reply says the previous order was put down',
             (reply.get('replaced') or {}).get('saidForMs'))
         ok_('[replaced] ...and so does the stream, for every panel',
-            any(m.get('heldReplaced') for m in _ev))
+            _heard(_ev, lambda m: m.get('heldReplaced')))
         ok_('[replaced] ...and the new card is the order in the car',
             ((get(base, '/api/status').get('holding') or {}).get('holdId') or '').startswith('n-2@'))
         _row = [r for r in lines(journal) if r.get('kind') == 'drop'][:1] or [{}]
@@ -1074,7 +1120,15 @@ if shutil.which('python3'):
                 break
             time.sleep(0.05)
         post(base, '/api/offers/mark', {'id': 'h-1', 'accepted': True})
-        time.sleep(3.0)
+        # Until the pair row is there, not a fixed 3 s: the fake says h-2 2.5 s
+        # after h-1 and the Took comes a poll after h-1, so the old sleep left
+        # the server half a second to read h-2 and append its row, which a
+        # loaded machine need not give it. Asked for the first pair row only,
+        # as before: what it is decides the check.
+        for _ in range(200):
+            if any(r.get('kind') == 'pair' for r in lines(journal)):
+                break
+            time.sleep(0.05)
         eq('[held again] past the window the same figures are a new offer, and paired',
            [r['id'] for r in lines(journal) if r.get('kind') == 'pair'][:1], ['h-2'])
     finally:
@@ -1085,16 +1139,27 @@ if shutil.which('python3'):
     # it sits on the phone: its own card a second after the Took, then read
     # again three seconds later, past a two-second window. The reading is
     # still the order in the car, with no stack line.
+    #
+    # "A second after the Took" counted by the fake from the Took itself
+    # (_FAKE_HELD), and not from its own h-1: the Took is posted a poll after
+    # h-1 is on the status, and a loaded machine could put that past the
+    # second, h-2 then arriving with nothing held. And `said` written once the
+    # last line is out, so the look below waits for it rather than for a 5 s
+    # guess at the fake's 4.
     work = tempfile.mkdtemp()
     journal = os.path.join(work, 'journal.jsonl')
     fake = os.path.join(work, 'heldstays.py')
     with open(fake, 'w') as fh:
         fh.write(_HELD_FAKE.split('say("h-1", 10.00)\n')[0]
-                 + 'say("h-1", 10.00)\n'
+                 + _FAKE_HELD + 'import os\n'
+                 'say("h-1", 10.00)\n'
+                 'held()\n'
                  'time.sleep(1.0)\n'
                  'say("h-2", 10.00)\n'
                  'time.sleep(3.0)\n'
                  'say("h-2", 10.00)\n'
+                 'open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "said"), "w")'
+                 '.close()\n'
                  'time.sleep(600)\n')
     open(journal, 'w').close()
     proc, base = start({'SCANNER': '1', 'SCANNER_CMD': sys.executable,
@@ -1106,7 +1171,11 @@ if shutil.which('python3'):
                 break
             time.sleep(0.05)
         post(base, '/api/offers/mark', {'id': 'h-1', 'accepted': True})
-        time.sleep(5.0)
+        for _ in range(300):
+            if os.path.exists(os.path.join(work, 'said')):
+                break
+            time.sleep(0.05)
+        time.sleep(0.5)     # for the server to read the last line
         _s = get(base, '/api/status')
         eq('[held again] a reading of the held card recognised on arrival, still on the '
            'phone past the window, is still the order in the car: no stack line',
@@ -1418,7 +1487,13 @@ if shutil.which('python3'):
     fake = os.path.join(work, 'unasked.py')
     with open(fake, 'w') as fh:
         fh.write(
-            'import json, sys, time\n'
+            'import json, os, sys, time\n'
+            'here = os.path.dirname(os.path.abspath(__file__))\n'
+            'def wait(name):\n'
+            '    for _ in range(600):\n'
+            '        if os.path.exists(os.path.join(here, name)):\n'
+            '            return\n'
+            '        time.sleep(0.05)\n'
             'def card(i, dropoff):\n'
             '    print(json.dumps({"ready": True, "state": "go", "perHour": 30.0,\n'
             '        "grossPerHour": 36.0, "pay": 12.0, "minutes": 24.0, "miles": 5.0,\n'
@@ -1437,12 +1512,14 @@ if shutil.which('python3'):
             # answer is kept nowhere. Showing it anyway is deliberate: they
             # pressed the button, and what the rig read is what they need.
             #
-            # The pause is not padding. Everything below is checked against
+            # The wait is not padding. Everything below is checked against
             # what left over the stream, and the fixture starts talking the
             # moment the scanner is spawned — without it the first line can be
             # gone before the listener has connected, and the check would pass
-            # or fail on how busy the box was.
-            'time.sleep(1.0)\n'
+            # or fail on how busy the box was. A second's pause stood here
+            # until the reliability pass of Dec 2026, which was the same race
+            # with a margin: the suite writes `go` once it is listening.
+            'wait("go")\n'
             'addr("444 No Card Yet Rd, Tellmoor, GA 90744", True)\n'
             'time.sleep(0.7)\n'
             '# A card that named nowhere: an unasked sighting fills it.\n'
@@ -1454,7 +1531,12 @@ if shutil.which('python3'):
             'card("o-named", "Oak Ln, Harrowen")\n'
             'time.sleep(0.7)\n'
             'addr("222 Wrong Way Dr, Tellmoor, GA 90744", False)\n'
-            'time.sleep(0.7)\n'
+            '# ...and the suite looks between the two: `said222` once that is out,\n'
+            '# and the press not before `go2`. On a timeline alone the look had\n'
+            '# 0.3 s after 222 and 0.4 s before 333, and a loaded machine could\n'
+            '# land it after the press, which rightly moves the end.\n'
+            'open(os.path.join(here, "said222"), "w").close()\n'
+            'wait("go2")\n'
             '# ...and the driver ASKING does move it.\n'
             'addr("333 Asked For Ave, Tellmoor, GA 90744", True)\n'
             'time.sleep(600)\n')
@@ -1464,7 +1546,8 @@ if shutil.which('python3'):
     try:
         # Started before the fixture's first card, because the stream carries
         # what happens next. See listen().
-        told = listen(base, 8.0)
+        told = listen(base, 12.0)
+        open(os.path.join(work, 'go'), 'w').close()
 
         def wait_offer(i, patience=8.0):
             for _ in range(int(patience * 20)):
@@ -1474,17 +1557,27 @@ if shutil.which('python3'):
                 time.sleep(0.05)
             return {}
 
+        # Until the blank is filled (or the card after it comes), not a flat
+        # second after the card: the sighting is 0.7 s behind it.
         wait_offer('o-blank')
-        time.sleep(1.0)
-        blank = (get(base, '/api/status').get('offer') or {})
+        for _ in range(160):
+            blank = (get(base, '/api/status').get('offer') or {})
+            if blank.get('dropoff') or blank.get('id') != 'o-blank':
+                break
+            time.sleep(0.05)
         eq('an address nobody asked for fills a card that named nowhere',
            blank.get('dropoff'), '111 Filled In Rd, Tellmoor, GA 90744')
         ok_('...and is still marked as read off the screen',
             blank.get('dropoffScanned') is True)
 
         wait_offer('o-named')
-        time.sleep(1.0)
+        for _ in range(160):
+            if os.path.exists(os.path.join(work, 'said222')):
+                break
+            time.sleep(0.05)
+        time.sleep(0.5)     # for the server to read it
         named = (get(base, '/api/status').get('offer') or {})
+        open(os.path.join(work, 'go2'), 'w').close()
         eq('...but does not overwrite a card that named its own end',
            named.get('dropoff'), 'Oak Ln, Harrowen')
         # ...and nothing was written about it either, because nothing changed.
@@ -1614,6 +1707,8 @@ if shutil.which('python3'):
             'card("o-reread", 8.4)\n'
             'time.sleep(0.7)\n'
             'addr("999 Wrong Way Dr, Dorvan, GA 90732", False)\n'
+            'import os\n'
+            'open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "said"), "w").close()\n'
             'time.sleep(600)\n')
     open(journal, 'w').close()
     proc, base = start({'SCANNER': '1', 'SCANNER_CMD': sys.executable,
@@ -1630,7 +1725,14 @@ if shutil.which('python3'):
         slot()
         # Wait past the re-reading AND the sighting that follows it, so what is
         # asserted is the end state rather than a moment before the damage.
-        time.sleep(2.6)
+        # By the fake's word that the sighting is out (`said`) and half a
+        # second for the server to read it: a flat 2.6 s after the card left
+        # 0.5 s past the sighting, and a loaded machine could look first.
+        for _ in range(200):
+            if os.path.exists(os.path.join(work, 'said')):
+                break
+            time.sleep(0.05)
+        time.sleep(0.5)
         now = (get(base, '/api/status').get('offer') or {})
         # The premise: the card really was read a second time, or this passes
         # by never reaching the case it is named after.
@@ -1670,10 +1772,16 @@ if shutil.which('python3'):
     fake = os.path.join(work, 'held.py')
     with open(fake, 'w') as fh:
         fh.write(
-            'import json, sys, time\n'
-            '# Long enough for the mark below to put the order in the car\n'
-            '# first — the press being tested is one made while HOLDING.\n'
-            'time.sleep(2.0)\n'
+            'import json, os, sys, time\n'
+            '# Once the mark below has put the order in the car — the press\n'
+            '# being tested is one made while HOLDING — and the suite is\n'
+            '# listening: it writes `go` after both. (A flat 2 s from boot\n'
+            '# until Dec 2026: a race with the suite\'s start, post and listen.)\n'
+            'here = os.path.dirname(os.path.abspath(__file__))\n'
+            'for _ in range(600):\n'
+            '    if os.path.exists(os.path.join(here, "go")):\n'
+            '        break\n'
+            '    time.sleep(0.05)\n'
             'print(json.dumps({"dropoff": {"line": "77 Held Job Way, Tellmoor, GA 90744",\n'
             '    "street": "77 Held Job Way", "city": "Tellmoor", "state": "GA",\n'
             '    "zip": "90744", "asked": True,\n'
@@ -1702,8 +1810,9 @@ if shutil.which('python3'):
             'endWhy', 'holdId', 'minutes', 'pay', 'pickAt', 'place', 'plannerHeld', 'visited'])
         eq('held end: ...its `drops` null for an order of one door (a batch\'s count, '
            'server.js batchDrops)', (reply.get('held') or {}).get('drops', 'missing'), None)
-        # Started after the mark, before the scanner's 2s sleep ends.
+        # Started after the mark, and the scanner told to speak once it is.
         heard = listen(base, 4)
+        open(os.path.join(work, 'go'), 'w').close()
 
         # The address, once the scanner reports it. Polled rather than slept
         # on: the append is asynchronous and reading the file on the next line
@@ -2241,14 +2350,15 @@ if shutil.which('python3'):
     _STOPS_C = [dict(_STOPS_A[0], name='Sam R.')]
     with open(fake, 'w') as fh:
         fh.write(
-            'import json, sys, time\n'
+            'import json, sys, time\n' + _FAKE_HELD +
             'A = %s\nB = %s\nC = %s\n'
             'def planner(stops, keep=True):\n'
             '    print(json.dumps({"planner": {"stops": stops, "unfiled": "dropoffs",\n'
             '        "keep": keep, "asked": True,\n'
             '        "ms": None, "at": int(time.time() * 1000)}}), flush=True)\n'
-            '# Long enough for the mark below to put the order in the car.\n'
-            'time.sleep(2.0)\n'
+            '# Once the mark below has put the order in the car: a fixed 2 s\n'
+            '# from boot raced the test\'s start, listen and post (_FAKE_HELD).\n'
+            'held()\n'
             'planner(A)\n'
             '# The driver checking the answer: the same screen, pressed again.\n'
             'time.sleep(0.4)\n'
@@ -2374,14 +2484,16 @@ if shutil.which('python3'):
             for n in ('Pat Q.', 'Lee M.')]
     with open(fake, 'w') as fh:
         fh.write(
-            'import json, sys, time\n'
+            'import json, sys, time\n' + _FAKE_HELD +
             'T = %s\n'
             'def say(x):\n'
             '    print(json.dumps(x), flush=True)\n'
             'def planner():\n'
             '    say({"planner": {"stops": T, "unfiled": "dropoffs", "keep": True,\n'
             '         "asked": True, "ms": None, "at": int(time.time() * 1000)}})\n'
-            'time.sleep(2.0)\n'
+            '# Once the mark below has the order in the car (_FAKE_HELD), not 2 s\n'
+            '# from boot, which raced the suite\'s start, its look and its post.\n'
+            'held()\n'
             'planner()\n'
             '# The press the test makes in this gap reads the navigation screen.\n'
             'time.sleep(2.5)\n'
@@ -2508,6 +2620,8 @@ if shutil.which('python3'):
             'print(json.dumps({"dropoff": {"line": "3100 Elquine Dr NW, Tellmoor, GA 90744",\n'
             '    "street": "3100 Elquine Dr NW", "city": "Tellmoor", "state": "GA",\n'
             '    "zip": "90744", "at": int(time.time() * 1000)}}), flush=True)\n'
+            'import os\n'
+            'open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "said"), "w").close()\n'
             'time.sleep(600)\n')
     open(journal, 'w').close()
     proc, base = start({'SCANNER': '1', 'SCANNER_CMD': sys.executable,
@@ -2517,8 +2631,15 @@ if shutil.which('python3'):
         # live.html's `msg.dropoff.line` listener, which is where the button
         # gets what it shows. So this waits out the fake's own schedule rather
         # than polling for a field, and then asks the two questions that are
-        # about storage.
-        time.sleep(2.6)
+        # about storage. Waited out by the fake's own word (`said`, once the
+        # address is out) and half a second for the server to read it: a flat
+        # 2.6 s from boot, on a machine slow to start the fake, asked before the
+        # address had come and these checks of what it did passed on nothing.
+        for _ in range(300):
+            if os.path.exists(os.path.join(work, 'said')):
+                break
+            time.sleep(0.05)
+        time.sleep(0.5)
         s = get(base, '/api/status')
         no_('an address read after the card went stale does not land on it',
             (s.get('offer') or {}).get('dropoff'))
@@ -5520,16 +5641,30 @@ try:
               'was made (EIO)'], ['panel.png'], ['status.json', 'snap.json']))
     _ndir = os.path.join(_snaps, _n)
     _held = _raw(os.path.join(_ndir, 'snap.json'))
+
+    def _parts_left():
+        # The temporary as it is once its unlink has run: server.js answers
+        # the 500 and unlinks beside it, not before it (snapNote's `failed`),
+        # so a look made the moment the answer came saw it still there on a
+        # loaded machine (the full gate of the reliability pass, Dec 2026:
+        # ['snap.json.32655.1.part']). Looked for up to 3 s; one left after
+        # that is left for good, which is what the check is about.
+        for _ in range(60):
+            left = [x for x in os.listdir(_ndir) if '.part' in x]
+            if not left:
+                return left
+            time.sleep(0.05)
+        return left
     _st, _rep = _note(_u, {'snap': _n, 'note': 'after accept'})
     eq('a note that cannot be put in place is said as that, leaving snap.json as it was and '
        'no temporary beside it',
        (_st, _rep.get('error'), _raw(os.path.join(_ndir, 'snap.json')) == _held,
-        [x for x in os.listdir(_ndir) if '.part' in x]),
+        _parts_left()),
        (500, 'could not keep the note: EIO', True, []))
     _st, _rep = _note(_u, {'snap': _n, 'note': 'card full'})
     eq('...and one whose temporary cannot be written, the same way, leaving no torn temporary',
        (_st, _rep.get('error'), _raw(os.path.join(_ndir, 'snap.json')) == _held,
-        [x for x in os.listdir(_ndir) if '.part' in x]),
+        _parts_left()),
        (500, 'could not keep the note: ENOSPC', True, []))
 finally:
     stop(_p)
@@ -5861,7 +5996,14 @@ with open(_bfake, 'w') as fh:
         'if os.path.exists(%r):\n'
         '    time.sleep(600)\n'
         'open(%r, "w").close()\n'
-        'time.sleep(1.5)\n'
+        # Its beat once the suite is listening (`go`), not 1.5 s after it is
+        # started: the stream replays a reading to a late listener and never
+        # a beat, and a loaded machine could start the server, the fake and
+        # the listener in more than that.
+        'for _ in range(600):\n'
+        '    if os.path.exists(%r):\n'
+        '        break\n'
+        '    time.sleep(0.05)\n'
         'print(json.dumps({"alive": True, "at": 5, "tooBright": False,\n'
         '    "tooDim": False, "notSaving": None,\n'
         '    "gps": {"state": "stale", "ageSeconds": 312.0, "fix": %s},\n'
@@ -5869,11 +6011,12 @@ with open(_bfake, 'w') as fh:
         '    "throttled": {"now": ["under-voltage"], "sinceBoot": ["under-voltage"]},\n'
         '    "throttledWhy": None, "heatGuard": True}), flush=True)\n'
         'time.sleep(4.0)\n'
-        'sys.exit(1)\n' % (_bonce, _bonce, repr(_BFIX)))
+        'sys.exit(1)\n' % (_bonce, _bonce, os.path.join(_bdir, 'go'), repr(_BFIX)))
 _bproc, _bbase = start({'SCANNER': '1', 'SCANNER_CMD': sys.executable,
                         'SCANNER_ARGS': _bfake}, _bjournal)
 try:
     _bheard = listen(_bbase, 5.0)
+    open(os.path.join(_bdir, 'go'), 'w').close()
     _bs = None
     for _ in range(100):
         _bs = get(_bbase, '/api/status')
@@ -6548,14 +6691,14 @@ try:
     _beats([_fix(_IN)] * 2 + _LEAVE)
     ok_('[gps drop] passing by the door without dwelling does not drop', _holding(_gb))
     # Stopped at the door, and still there — or a little way along the street.
-    _ev = listen(_gb, 4)
+    _ev = listen(_gb, 8)
     time.sleep(0.3)
     _beats(_DWELL)
     ok_('[gps drop] dwelling at the door is an arrival', (_holding(_gb) or {}).get('arrived'))
     # ...said on the beat itself, which is the panel's only word of it
     # ("at dropoff"): /api/status above is not what live.html listens to.
     ok_('[gps drop] ...and the beat that arrives tells the panel the car is at the dropoff',
-        any(m.get('atDropoff') is True for m in _ev if m.get('alive')))
+        _heard(_ev, lambda m: m.get('alive') and m.get('atDropoff') is True))
     _beats([_fix(_MID)] * 4)
     ok_('[gps drop] dwelling then staying near does not drop', _holding(_gb))
     # One good fix out past 300 m, then near again: not a departure. It takes
@@ -9124,10 +9267,15 @@ try:
     _ECARD = dict(_SQ, id='e-card', pay=9.0, minutes=35.0, billedMinutes=35.0, miles=5.0,
                   cost=1.5, pickup='Example Burger (1981 Vosk Pkwy)', dropoff=_VOSK, app='uber')
     _hks, _hksays, _hkj = _hksayer('early')
-    # The warming window is EARLY_WARM_MS (60 s on the rig), 3 s here.
+    # The warming window is EARLY_WARM_MS (60 s on the rig), 6 s here: 3 s
+    # until the reliability pass of Dec 2026, when "the same page again asks
+    # nothing" had to land inside it after a page said, a flat second for six
+    # searches and a second page said, about 2.1 s of the 3 on an idle machine.
+    # Nothing before the planner pages below takes a slot of it (Uber cards,
+    # whose own two searches are free).
     _hkp, _hkb = start({'SCANNER': '1', 'SCANNER_CMD': sys.executable, 'SCANNER_ARGS': _hks,
                         'NUCBOX_SEARCH': _hkfake_base, 'NUCBOX_TIMEOUT_MS': '800',
-                        'EARLY_WARM_MS': '3000'}, _hkj)
+                        'EARLY_WARM_MS': '6000'}, _hkj)
     try:
         _n85, _n81 = len(_hkasked('street=1985')), len(_hkasked('street=1981'))
         _hksays([{'offer': _ECARD}])
@@ -9187,9 +9335,18 @@ try:
         def _enumbers():
             said = ' '.join(_hkasked('Quillon'))
             return sorted(set(re.findall(r'street=(\d+)%20Quillon', said)))
-        _wt0 = time.time()
+        # The six awaited, not a flat second: six searches and their retries
+        # to the fake NucBox, which a loaded machine can take longer over.
+        # Then half a second more, for a seventh that should not come. Each
+        # search is counted in the window before it is sent, so all six are
+        # counted by `_wt1`, and past `_wt1` and the window all six have gone.
         _hksays([_eplanner(300)])
-        time.sleep(1.0)
+        for _ in range(200):
+            if len(_enumbers()) >= 6:
+                break
+            time.sleep(0.05)
+        _wt1 = time.time()
+        time.sleep(0.5)
         _got = _enumbers()
         eq('[early warm] while an order is held, a screen\'s doors are searched, six new '
            'a minute at most (EARLY_WARM_PER_MIN)', (len(_got), _got[:1]), (6, ['300']))
@@ -9200,9 +9357,12 @@ try:
         time.sleep(0.5)
         eq('[early warm] ...the same page again asks nothing: six already searched, '
            'the minute\'s room spent', len(_hkasked('Quillon')) - _nq, 0)
-        time.sleep(max(0.1, _wt0 + 3.4 - time.time()))
+        time.sleep(max(0.1, _wt1 + 6.4 - time.time()))
         _hksays([_eplanner(300)])
-        time.sleep(1.0)
+        for _ in range(200):
+            if len(_enumbers()) >= 9:
+                break
+            time.sleep(0.05)
         eq('[early warm] ...and once the window has passed, the three left are searched',
            len(_enumbers()), 9)
         post(_hkb, '/api/delivered', {})
@@ -9369,6 +9529,30 @@ def _orders(base):
     return get(base, '/api/status').get('orders') or []
 
 
+# The chooser's window in the servers below that also answer one: 4 s, not
+# the 1.5 they had. A row picked "in time" is posted after a _say (its 0.25 s
+# settle), a status read and sometimes a listen, and on a loaded machine that
+# came to more than 1.5 s, the answer was rightly refused as late, and the
+# check failed on a server doing what it should (screen-two's, the gate of
+# 5 Dec 2026). The checks that the chooser CLOSES untouched wait for it to
+# close (_chooser_closed) instead of sleeping 1.8 s past a 1.5 s window, so
+# they hold the same thing at any length.
+_CHOOSE_MS = '4000'
+
+
+def _chooser_closed(base, ch, seconds=12.0):
+    """Wait until the chooser `ch` (as /api/status gave it) is no longer the
+    open one: closed by its own clock, which server.js keeps lazily (the
+    status stops naming it once `until` has passed). Returns once it has, or
+    after `seconds` with it still open, which the caller's check then says."""
+    end = time.time() + seconds
+    while time.time() < end:
+        now = get(base, '/api/status').get('chooser') or {}
+        if not ch.get('id') or now.get('id') != ch.get('id'):
+            return
+        time.sleep(0.1)
+
+
 def _cserver(name, hold=None, waits=None, **env):
     # A directory each: holding.json is kept beside the journal, and a server
     # started on the last one's would restore its orders. `hold`, when given,
@@ -9407,7 +9591,7 @@ _B = _card('c-b', 28.08, minutes=55.0, deliver_by=(_NOWMIN + 75) % 1440,
            pickup='Larkspur Tacos')
 _BNAV = ('77 Birch Ln, Ruswold, GA 90675', '77 Birch Ln', 'Ruswold')
 
-_cp, _cb, _cj, _ch = _cserver('two', CARRY_TWO='1', CHOOSER_MS='1500')
+_cp, _cb, _cj, _ch = _cserver('two', CARRY_TWO='1', CHOOSER_MS=_CHOOSE_MS)
 try:
     _ra = _took2(_cb, _A)
     _one = _orders(_cb)
@@ -9429,17 +9613,18 @@ try:
     eq('plan 3.1: Took A, Took B, ⌖ over B\'s navigation lands on B, never A',
        ([o.get('dropoff') for o in _two], [(r.get('id'), r.get('cue')) for r in _marks]),
        ([None, _BNAV[0]], [('c-b', 'deadline')]))
-    time.sleep(0.4)
     ok_('[carry two] ...and the panel is told, with ① still the first-taken',
-        any((m.get('dropoff') or {}).get('line') == _BNAV[0]
-            and (m.get('holding') or {}).get('pay') == 9.48 for m in _seen))
+        _heard(_seen, lambda m: (m.get('dropoff') or {}).get('line') == _BNAV[0]
+               and (m.get('holding') or {}).get('pay') == 9.48))
 
     # The same press with nothing on the screen to say whose: the chooser.
     _KNAV = ('4821 Kestrel Dr, Harrowen, GA 90660', '4821 Kestrel Dr', 'Harrowen')
     _seen = listen(_cb, 2.0)
     _say(_nav(_KNAV[0], _KNAV[1], _KNAV[2]))
     _ch1 = get(_cb, '/api/status').get('chooser') or {}
-    time.sleep(0.3)
+    time.sleep(0.3)     # for a mark row wrongly appended after the reply
+    _heard(_seen, lambda m: bool(_ch1.get('id'))
+           and (m.get('chooser') or {}).get('id') == _ch1.get('id'))
     eq('...with no cue nothing is filed and the chooser is offered',
        ([o.get('dropoff') for o in _orders(_cb)],
         [r for r in _rows(_cj, 'mark') if r.get('dropoff') == _KNAV[0]],
@@ -9451,7 +9636,7 @@ try:
        ([None, _BNAV[0]], [], [1, 2], _KNAV[0], None, True))
     # ...and left alone: it closes with nothing filed, and an answer after
     # that is refused.
-    time.sleep(1.8)
+    _chooser_closed(_cb, _ch1)
     _late = post(_cb, '/api/choose', {'id': _ch1.get('id'), 'pick': _two[0].get('holdId')})
     eq('the chooser closing untouched files nothing',
        (get(_cb, '/api/status').get('chooser'), _late[0],
@@ -10684,7 +10869,7 @@ def _spop(line):
 def _screened(carry):
     """The run, on a server with carrying two `carry` ('1' or '0'): what each
     step left, by step."""
-    sp, sb, sj, _sh = _cserver('screened-' + carry, CARRY_TWO=carry, CHOOSER_MS='1500')
+    sp, sb, sj, _sh = _cserver('screened-' + carry, CARRY_TWO=carry, CHOOSER_MS=_CHOOSE_MS)
     out = {}
 
     def marks(line):
@@ -10703,6 +10888,7 @@ def _screened(carry):
         heard = listen(sb, 2.0)
         _say(_sline(_SN_END, 'unknown'))
         time.sleep(0.3)
+        _heard(heard, lambda m: (m.get('dropoff') or {}).get('line') == _SN_END)
         st = get(sb, '/api/status')
         o = st.get('offer') or {}
         out['none'] = (o.get('dropoff'), o.get('dropoffScanned'), o.get('dropoffFrom'),
@@ -10733,7 +10919,7 @@ def _screened(carry):
         # screen types 'unknown' — left alone, and answered late.
         _say(_sline(_SX, 'unknown'))
         ch = get(sb, '/api/status').get('chooser') or {}
-        time.sleep(1.8)
+        _chooser_closed(sb, ch)
         late = post(sb, '/api/choose', {'id': ch.get('id'), 'pick': 'card'})
         out['nocue'] = ([(r.get('n'), r.get('pay')) for r in ch.get('rows') or []],
                         ch.get('card'), ch.get('line'), get(sb, '/api/status').get('chooser'),
@@ -10741,10 +10927,12 @@ def _screened(carry):
         # ...and again, "this card" picked in time.
         _say(_sline(_SY, 'unknown'))
         ch = get(sb, '/api/status').get('chooser') or {}
-        heard = listen(sb, 1.5)
-        time.sleep(0.2)
+        # A window of 6 s, not 1.5: the pick below is a round trip on, and
+        # its broadcast was past a 1.5 s window on a loaded machine.
+        heard = listen(sb, 6.0)
         picked = post(sb, '/api/choose', {'id': ch.get('id'), 'pick': 'card'})
-        time.sleep(0.5)
+        time.sleep(0.5)     # its mark row is appended after the reply
+        _heard(heard, lambda m: (m.get('dropoff') or {}).get('line') == _SY)
         out['card'] = (picked[0], ends(), marks(_SY),
                        [((m.get('offer') or {}).get('id'), (m.get('offer') or {}).get('dropoffFrom'))
                         for m in heard if (m.get('dropoff') or {}).get('line') == _SY])
@@ -10763,7 +10951,7 @@ def _screened(carry):
             if pick:
                 post(sb, '/api/choose', {'id': ch.get('id'), 'pick': pick})
             else:
-                time.sleep(1.8)
+                _chooser_closed(sb, ch)
             time.sleep(0.3)
             seq.append((bool(ch.get('id')), ends()[0], marks(line)))
         # ...and every end the held order was ever given, with how.
@@ -10814,7 +11002,7 @@ eq('carryTwo off: the same', _screened('0'), _SCR_WANT)
 # rules choose no order on their own while the card could own the press: the
 # chooser asks ①, ②, This card or Neither.
 _S2_END = '77 Birch Ln, Ruswold, GA 90675'
-_tp2, _tb2, _tj2, _th2 = _cserver('two-screened', CARRY_TWO='1', CHOOSER_MS='1500')
+_tp2, _tb2, _tj2, _th2 = _cserver('two-screened', CARRY_TWO='1', CHOOSER_MS=_CHOOSE_MS)
 try:
     def _t2marks(line):
         return [(r.get('id'), r.get('asked'), r.get('cue') or r.get('from'))
@@ -10898,6 +11086,7 @@ def _pickupnav(carry):
         time.sleep(0.2)
         _say(_pkpress(_PK_TOWN, 'uber.pickupNav'))
         time.sleep(0.4)
+        _heard(heard, lambda m: (m.get('dropoff') or {}).get('refused'))
         st = get(pb, '/api/status')
         out['nothing'] = ((st.get('offer') or {}).get('dropoff'),
                           (st.get('offer') or {}).get('dropoffScanned'), st.get('chooser'),
@@ -10911,6 +11100,7 @@ def _pickupnav(carry):
         time.sleep(0.2)
         _say(_pkpress(_PK_TOWN, 'uber.pickupNav'))
         time.sleep(0.4)
+        _heard(heard, lambda m: (m.get('dropoff') or {}).get('refused'))
         out['store'] = (held(), marks(_PK_TOWN), told(heard, _PK_TOWN))
         # ...the same over another screen, reading the store's own door.
         _say(_pkpress(_PK_STORE + ', GA 90680', 'uber.nav', '1150 Larch Pkwy'))
@@ -10924,6 +11114,7 @@ def _pickupnav(carry):
         time.sleep(0.2)
         _say(_pkpress(_PK_TOWN, 'uber.pickupNav'))
         time.sleep(0.4)
+        _heard(heard, lambda m: (m.get('dropoff') or {}).get('refused'))
         st = get(pb, '/api/status')
         out['chooser'] = (st.get('chooser'), (st.get('offer') or {}).get('dropoff'), held(),
                           marks(_PK_TOWN), told(heard, _PK_TOWN)[0])
@@ -11342,6 +11533,14 @@ def _ofasked(word):
             if word in a]
 
 
+def _ofasked_at(word):
+    """When the fake was asked each question with `word` in it, by its own
+    clock, in seconds (tests/fake-nucbox.js, /__askedAt)."""
+    return [t / 1000.0 for u, t in
+            json.loads(urllib.request.urlopen(_ofb + '/__askedAt', timeout=5).read())
+            if word in u]
+
+
 def _ofreach(on):
     urllib.request.urlopen(_ofb + '/__unreachable?on=%d' % (0 if on else 1), timeout=5).read()
 
@@ -11382,16 +11581,22 @@ try:
     eq('[nucbox off] a NucBox gone under a minute (here 1.5 s) is not yet said off, and the '
        'pins it did not answer are refused "NucBox down", end and pickup',
        (_oearly, _oh.get('endWhy'), _oh.get('pickupsWhy')), (None, 'NucBox down', 'NucBox down'))
+    # (The upper bound counted from the first question the fake was asked out
+    # of reach, by its own clock, as `since` below is: the Took's POST before
+    # it is no part of the NucBox's minute, and a loaded machine made it long.)
+    _ofirst = min([t for t in _ofasked_at('') if t >= _odown] or [_odown])
     ok_('[nucbox off] ...then said off once every service has failed for NUCBOX_OFF_MS: in %.2f s'
         % ((_ooff[0] - _odown) if _ooff else -1),
-        _ooff and 1.5 <= _ooff[0] - _odown <= 1.5 + 0.3 + 0.4 + 0.6)
+        _ooff and 1.5 <= _ooff[0] - _odown and _ooff[0] - _ofirst <= 1.5 + 0.3 + 0.4 + 0.6)
     _os = (_ooff or (0, {}))[1]
     eq('[nucbox off] ...with which services, why and what kind, and the rig not said offline '
        'on a timeout', (_os.get('services'), _os.get('why'), _os.get('kind'), _os.get('rigOffline')),
        (['search', 'route', 'streets'], 'timed out after 0.4 s', 'timeout', False))
+    # Bounded above from that first question too, not from _odown: the first
+    # failure is its 0.4 s timeout; the second, 0.9 s later.
     ok_('[nucbox off] ...since the first failure, not the second (%r)' % (_os.get('since'),),
         isinstance(_os.get('since'), (int, float))
-        and _odown * 1000 <= _os['since'] <= _odown * 1000 + 800)
+        and _odown * 1000 <= _os['since'] <= _ofirst * 1000 + 800)
     _say({'alive': True})
     ok_('[nucbox off] ...and the beat carries it for the panel',
         ((get(_ob, '/api/status').get('beat') or {}).get('nucboxOff') or {}).get('since')
@@ -11404,7 +11609,12 @@ try:
                                       r'\d{1,2}:\d\d:\d\d [AP]M$', _oline[0]))
     # Asked at once, then NUCBOX_RETRY_MS (0.5 s) after its failure, then 1 s,
     # then 2 s: each failure is the 0.4 s timeout, so 0.9, 1.4 and 2.4 apart.
-    _ogaps = [round(b - a, 2) for a, b in zip(_oat, _oat[1:])]
+    # The gaps by the fake's clock, when each question came, not by when this
+    # loop next looked: a look is an HTTP request and a status read, and two
+    # of them a gap spent the 0.35 s on a loaded machine. Those it saw, the
+    # first len(_oat).
+    _oatf = _ofasked_at('street=1985')[:len(_oat)]
+    _ogaps = [round(b - a, 2) for a, b in zip(_oatf, _oatf[1:])]
     ok_('[nucbox off] the end refused "NucBox down" is asked again and again, each wait '
         'longer: NUCBOX_RETRY_MS x 1, 2, 4 (gaps %r)' % (_ogaps,),
         len(_ogaps) >= 3 and all(abs(g - w) <= 0.35 for g, w in zip(_ogaps, [0.9, 1.4, 2.4])))
@@ -11470,12 +11680,16 @@ for _oname, _obase, _owhy in (('refused', _odead, ('refused', 'refused')),
         stop(_op)
 
 # NOT ALL AT ONCE: the re-asks on recovery take slots of the warming budget
-# (EARLY_WARM_PER_MIN, 6 in EARLY_WARM_MS, here 4 s), so with this window's
+# (EARLY_WARM_PER_MIN, 6 in EARLY_WARM_MS, here 6 s), so with this window's
 # six spent by a planner page read just before, they wait for the window and
 # are asked then. NUCBOX_RETRY_MS a minute, so no retry stands in for them.
+# The window 6 s, not 4 (the reliability pass of Dec 2026): "the re-asks wait"
+# is looked at 2.8 s after the page, and the page's six slots run out at the
+# window, so 4 s left the look 1.2 s to be made in; the wait for the re-asks
+# after it is as long as it needs to be (_settled, 8 s at most).
 _op, _ob, _olog = _offserver('nbx-off-budget', NUCBOX_SEARCH=_ofb, NUCBOX_ROUTER=_ofb,
                              NUCBOX_STREETS=_ofb, NUCBOX_PROBE_MS='300', NUCBOX_TIMEOUT_MS='400',
-                             NUCBOX_OFF_MS='1000', NUCBOX_RETRY_MS='60000', EARLY_WARM_MS='4000')
+                             NUCBOX_OFF_MS='1000', NUCBOX_RETRY_MS='60000', EARLY_WARM_MS='6000')
 try:
     time.sleep(0.8)
     _ofreach(False)
@@ -11497,7 +11711,7 @@ try:
        (_oh.get('endPinned'), _oh.get('endWhy'), len(_ofasked('street=1985')) - _n85,
         [l for l in _olog if l.startswith('nucbox: back')]),
        (False, 'NucBox down', 0, ['nucbox: back after 0 min; asking again for 2 pins']))
-    _oh = _settled(_ob, lambda h: h.get('endPinned') and h.get('pickupsPinned'), seconds=4.5)
+    _oh = _settled(_ob, lambda h: h.get('endPinned') and h.get('pickupsPinned'), seconds=8.0)
     eq('[nucbox off] ...and are asked once the window passes, and pin',
        (_oh.get('endPinned'), _oh.get('pickupsPinned')), (True, 1))
 finally:
@@ -11709,6 +11923,11 @@ eq('[on time] an offer with no deadline and no minutes: no call, the miles inste
 # itself (heldCount 2, stack.over 2, heldAlso the offer). A router that takes
 # the connection and never answers holds the hint for the whole wait; the
 # search is the fake's, so the offer's ends are pinned and the route is asked.
+#
+# The wait 4 s here, not 2.5 (the reliability pass of Dec 2026): the Took has
+# to land inside it, a _say's settle and a round trip after the card, and that
+# is the shape of answer a loaded machine has made late elsewhere (the screen
+# drop's chooser, the gate of 5 Dec). The row is looked for until well past it.
 
 
 def _late_pair(name, card, **env):
@@ -11721,7 +11940,7 @@ def _late_pair(name, card, **env):
     route = 'http://127.0.0.1:%d' % mute.getsockname()[1]
     sp, sb, sj, _sh = _cserver(name, hold=_othold((_NOWMIN + 40) % 1440), NUCBOX_SEARCH=nb,
                                NUCBOX_ROUTER=route, NUCBOX_TIMEOUT_MS='9000',
-                               ONTIME_WAIT_MS='2500', **env)
+                               ONTIME_WAIT_MS='4000', **env)
     try:
         read = _ssread(card['offer']['pay'], 6.0)
         _say(read)
@@ -11731,7 +11950,7 @@ def _late_pair(name, card, **env):
         inside = [r for r in _rows(sj, 'pair') if r.get('id') == card['offer']['id']]
         took = len(_orders(sb))
         rows = []
-        for _ in range(30):
+        for _ in range(60):
             time.sleep(0.2)
             rows = [r for r in _rows(sj, 'pair') if r.get('id') == card['offer']['id']]
             if rows:
@@ -11875,18 +12094,16 @@ def _sdone(j):
             for r in _rows(j, 'delivered')]
 
 
-def _heard(seen, pred, seconds=3.0):
-    """What the stream has carried that `pred` takes, waiting for it a while:
-    a message is sent the moment a line is handled, and read a moment later."""
-    end = time.time() + seconds
-    while time.time() < end and not any(pred(m) for m in list(seen)):
-        time.sleep(0.05)
-    return [m for m in list(seen) if pred(m)]
-
-
-_DQ = 3.1   # past SCREEN_DROP_QUIET_MS below, so the next screen is a new one
+# Past SCREEN_DROP_QUIET_MS below, so the next screen is a new one: slept
+# after a check has seen the screen taken up, so the window is over whatever
+# the machine's load. The window itself 5 s here, not 3: "the same screen read
+# again inside the quiet window" is a Took (two round trips and their settles)
+# and a _say after the first screen, about 1.2 s on an idle machine, and a
+# loaded one can stretch that toward 3 s, past which the second screen is
+# rightly a new one and puts down the order the check says it must not.
+_DQ = 5.1
 _scp, _scb, _scj, _sch = _cserver('screen-one', SCREEN_DROP='1', CARRY_TWO='1',
-                                  SCREEN_DROP_QUIET_MS='3000')
+                                  SCREEN_DROP_QUIET_MS='5000')
 try:
     _say(_done())
     eq('[screen drop] a completion screen with no order in the car puts nothing down, and '
@@ -11953,6 +12170,10 @@ _stbh = {'id': 't-b', 'acceptedAt': _snow - 8 * 60000, 'pay': 28.08, 'minutes': 
 _stp, _stb, _stj, _sth = _cserver('screen-two', hold={'v': 2, 'orders': [_sta, _stbh]},
                                   SCREEN_DROP='1', CARRY_TWO='1',
                                   SCREEN_DROP_QUIET_MS='3000', CHOOSER_MS='6000')
+# Its window kept at 3 s: every screen here is said after the last one's window
+# is over, none inside it, so only the wait past it (3.1 s, after a check has
+# seen the screen taken up) matters, and load only lengthens that.
+_DQ2 = 3.1
 try:
     _say({'planner': {'stops': _SSTOPS, 'unfiled': None, 'asked': False}})
     _say(_done(app='uber', name='Lee R.', pay=28.08))
@@ -11960,7 +12181,7 @@ try:
        'that one down and keeps the other',
        ([o.get('pay') for o in _orders(_stb)], _sdrops(_stj), _sdone(_stj)),
        ([9.48], [('t-b', 'screen')], [('uber', 'put down', 'name', True)]))
-    time.sleep(_DQ)
+    time.sleep(_DQ2)
     _took2(_stb, _card('t-c', 6.10))
     _seen = listen(_stb, 4.0)
     _say(_done(app='uber', pay=6.10))
@@ -11977,13 +12198,13 @@ try:
     eq('[screen drop] ...answered, it is Drop\'s chooser: that order down, by the chooser',
        ([o.get('pay') for o in _orders(_stb)], _sdrops(_stj)),
        ([9.48], [('t-b', 'screen'), ('t-c', 'chooser')]))
-    time.sleep(_DQ)
+    time.sleep(_DQ2)
     _say(_done(app='uber', name='Lee R.', pay=28.08))
     eq('[screen drop] one Uber order left, its customer known, and a screen naming '
        'another: nothing put down', ([o.get('pay') for o in _orders(_stb)],
                                      _sdone(_stj)[-1]),
        ([9.48], ('uber', 'another customer', None, False)))
-    time.sleep(_DQ)
+    time.sleep(_DQ2)
     _say(_done(app='uber', name='Pat Q.', pay=9.48))
     eq('[screen drop] ...and the screen naming its own customer puts it down',
        (_orders(_stb), _sdrops(_stj)[-1], _sdone(_stj)[-1]),
@@ -12193,7 +12414,7 @@ finally:
 # by the chooser; ① is put down by Drop (a finishing watch opens: no end
 # pinned, its card's miles to drive); then a label read unprompted names Pat
 # Q. at another door. Before 30 Oct the "only" cue filed it onto ②.
-_kp, _kb, _kj, _kh = _cserver('dropped-door', CARRY_TWO='1', CHOOSER_MS='3000')
+_kp, _kb, _kj, _kh = _cserver('dropped-door', CARRY_TWO='1', CHOOSER_MS=_CHOOSE_MS)
 try:
     _took2(_kb, _card('d-a', 14.0, minutes=40.0, pickup='Larkspur Tacos'))
     _took2(_kb, _card('d-b', 9.0, minutes=30.0, pickup='Wren Street Noodles'))
@@ -15636,7 +15857,7 @@ finally:
     stop(_rp)
 
 # Two in the car: the chooser's pick, and the offers page's untick.
-_rp, _rb, _rj, _rh = _cserver('records-two', CARRY_TWO='1', CHOOSER_MS='1500')
+_rp, _rb, _rj, _rh = _cserver('records-two', CARRY_TWO='1', CHOOSER_MS=_CHOOSE_MS)
 try:
     _took2(_rb, _card('r-6', 11.0, minutes=40.0, miles=None))
     _took2(_rb, _card('r-7', 7.5, minutes=40.0, miles=None))

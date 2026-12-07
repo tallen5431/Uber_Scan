@@ -302,6 +302,36 @@ def put_offer(offer):
     return False
 
 
+def until(fn, seconds=8.0):
+    """Wait until fn() is true, or `seconds` have passed; then a moment more.
+
+    For the rows the server appends a moment after the line that causes them:
+    a pair row, a sighting row. Each was read after a flat sleep (0.8 s, 1.2 s),
+    a guess at how long a loaded machine takes to append one, and the checks
+    that follow say "once" or "counted": so this waits for the row, then half a
+    second for a second copy that must not come, as the sleep gave one room to.
+    """
+    end = time.time() + seconds
+    while time.time() < end and not fn():
+        time.sleep(0.05)
+    time.sleep(0.5)
+
+
+def pair_rows(oid):
+    out = []
+    for ln in open(journal):
+        ln = ln.strip()
+        if not ln:
+            continue
+        try:
+            r = json.loads(ln)
+        except Exception:
+            continue
+        if r.get('kind') == 'pair' and r.get('id') == oid:
+            out.append(r)
+    return out
+
+
 HELD = {'id': 'held-1', 'pay': 12.0, 'minutes': 30.0, 'billedMinutes': 30.0,
         'miles': 8.0, 'cost': 2.4, 'perHour': 19.2,
         # Where the car was when the card came up and the card's own size, as
@@ -646,7 +676,7 @@ try:
                    'billedMinutes': 20.0, 'miles': 4.0, 'cost': 1.2,
                    'perHour': 23.4, 'dropoff': 'Morvaine Rd NW, Tellmoor',
                    'pickup': 'Wingstop (Ivyhame)'}))
-    time.sleep(0.8)
+    until(lambda: pair_rows('paired-scr'))
     _scr = []
     for _line in open(journal):
         _line = _line.strip()
@@ -754,7 +784,7 @@ try:
                    'billedMinutes': 20.0, 'miles': 4.0, 'cost': 1.2,
                    'perHour': 23.4}))
     put_dropoff('unprompted-one')          # 'un...' -> asked: false
-    time.sleep(1.2)
+    until(lambda: len(sightings()) >= 1)
     rows = sightings()
     eq('an unprompted address arriving with an order in the car is counted',
        len(rows), 1)
@@ -787,7 +817,7 @@ try:
                    'billedMinutes': 20.0, 'miles': 4.0, 'cost': 1.2,
                    'perHour': 23.4}))
     put_dropoff('unprompted-two')
-    time.sleep(1.2)
+    until(lambda: len(sightings()) >= 2)
     rows = sightings()
     eq('a discarded sighting is counted too', len(rows), 2)
     if len(rows) > 1:
@@ -842,7 +872,7 @@ try:
                    'perHour': 23.4}))
     time.sleep((SCREENING_MS / 1000.0) + 0.6)
     put_dropoff('unprompted-four')
-    time.sleep(1.2)
+    until(lambda: len(sightings()) >= 3)
     rows = sightings()
     eq('the stale sighting is still counted', len(rows), 3)
     if len(rows) > 2:
@@ -938,7 +968,7 @@ try:
                    'billedMinutes': 20.0, 'miles': 4.0, 'cost': 1.2,
                    'perHour': 23.4, 'dropoff': 'Morvaine Rd NW, Tellmoor',
                    'pickup': 'Wingstop (Ivyhame)'}))
-    time.sleep(0.8)
+    until(lambda: pair_rows('paired-8'))
 
     rows = []
     for line in open(journal):
@@ -1029,7 +1059,7 @@ try:
         put_offer({'id': 'paired-9', 'pay': 40.0, 'minutes': 20.0,
                    'billedMinutes': 20.0, 'cost': 0.0,
                    'perHour': 120.0, 'dropoff': 'Morvaine Rd NW, Tellmoor'}))
-    time.sleep(0.8)
+    until(lambda: pair_rows('paired-9'))
     _gross = []
     for line in open(journal):
         line = line.strip()
