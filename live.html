@@ -7275,6 +7275,10 @@
   function streamUrl() {
     return '/api/frame.mjpeg?view=' + (viewMode === 'scene' ? 'scene' : 'screen');
   }
+  // How long full screen outlasts frames that do not arrive (see noFrameYet).
+  // A read on the Pi holds a still for a second or two; ten is a picture gone.
+  var FULL_LOST_MS = 10000;
+  var lastFrameAt = 0;
   var FRAME_GAP = 30;          // a floor for the fallback, so it cannot spin
   /* ...and the gap when the stills themselves fail. A 404 is answered at once,
      so 30 ms between failures was the floor and nothing else: a rig with no
@@ -7320,6 +7324,7 @@
   }
 
   function sawAFrame() {
+    lastFrameAt = Date.now();
     pictureCaption();
     clearTimeout(watchdog);
     watchdog = null;
@@ -7332,6 +7337,13 @@
     // it and leave the driver looking at a button that says ⛶ Phone over an
     // empty half of screen.
     if (viewMode === 'map') return;
+    // One frame missed is not the picture lost. The owner, Dec 2026: "when
+    // the reader seems to see something it kicks me out of full-screen
+    // mode" — the Pi is busiest exactly when it is reading, a still came back
+    // late or broken, and this took full screen down on that single miss.
+    // In full screen a miss is now let pass until FULL_LOST_MS without a frame:
+    // the next one, a second later, carries on as if nothing happened.
+    if (isFull() && Date.now() - lastFrameAt < FULL_LOST_MS) return;
     // Full screen over a pane that is not drawn would be a black panel with
     // the verdict strip on it, and the card under it out of reach.
     leaveFull();
@@ -7406,6 +7418,10 @@
     // checked: delete either one and the other still caught it, so nothing in
     // the suite could tell whether the rule was there at all.
     if (streaming) {
+      // A stream fires `load` once, for its first frame, so lastFrameAt says
+      // nothing about the frames after it. A stream that had a picture up was
+      // drawing until this moment: the grace in noFrameYet counts from here.
+      if (view.naturalWidth) lastFrameAt = Date.now();
       // The connection dropped, or this browser will not render the stream.
       // One retry, because a scanner restarting underneath it is the ordinary
       // cause and it comes straight back; after that, stills.

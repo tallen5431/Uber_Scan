@@ -3279,6 +3279,22 @@ const framed = (page) => page.waitForFunction(
     await press('viewMode');
     await tick(300);
     f.back = await look();
+    // One frame lost mid-read keeps it (the owner, Dec 2026: "when the reader
+    // seems to see something it kicks me out of full-screen mode")...
+    await tick(tapMs + 50);
+    await tap(); await tap();
+    await tick(tapMs + 50);
+    await page.evaluate(() => document.getElementById('view').dispatchEvent(new Event('error')));
+    await tick(200);
+    f.missed = await look();
+    // ...and a picture gone for longer than FULL_LOST_MS still takes it down.
+    const lostMs = Number((/var FULL_LOST_MS = (\d+);/.exec(src) || [])[1]);
+    f.lostMs = lostMs;
+    await page.route('**/api/frame.jpg*', (r) => r.abort());
+    await page.evaluate(() => document.getElementById('view').dispatchEvent(new Event('error')));
+    await tick(lostMs + 2500);
+    f.lost = await look();
+    await page.unroute('**/api/frame.jpg*');
     out.full[panel[0]] = f;
     await page.close();
     await ctx.close();
@@ -11543,6 +11559,10 @@ try:
         eq('[full %s] back on the phone it is beside the card again' % _pn,
            (_f['back']['full'], _f['back']['panning'], _f['back']['mode']),
            (False, False, '⛶ Scene'))
+        eq('[full %s] one frame lost (a busy read) does not take it down' % _pn,
+           (_f['missed']['full'],), (True,))
+        eq('[full %s] ...a picture gone past FULL_LOST_MS (%s ms) does'
+           % (_pn, _f.get('lostMs')), (_f.get('lostMs'), _f['lost']['full']), (10000, False))
         # No control for it.
         eq('[full %s] no control was added to the bar for it' % _pn,
            sorted(set((v['bar'], v['barAll']) for v in _f.values() if isinstance(v, dict))),
