@@ -2418,7 +2418,9 @@ _t = 0.0
 while _t < 10.0:
     _sr.see(_t, True)
     if round(_t * 30) % 2 == 0:
-        _sr.published(12.0 if round(_t * 30) % 4 == 0 else 20.0)
+        # A third at 12 ms, two thirds at 20: the median is 20 whichever way
+        # the floating-point ticks fall (half and half was a coin toss at 150).
+        _sr.published(12.0 if round(_t * 30) % 6 == 0 else 20.0)
     _t += CAMERA_TICK
 _srt = _sr.take()
 eq('ten seconds viewed at fifteen a second is a rate of fifteen, beside the loop\'s thirty passes '
