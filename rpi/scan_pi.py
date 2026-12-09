@@ -1503,6 +1503,7 @@ def screen_period(cool, calm, cap=None, rise=True, cold=False):
 
 SCREEN_RATE_MIN_S = 2.0
 SCREEN_RATE_GAP_S = 0.5
+SCREEN_RATE_MS_KEEP = 4000   # compose times kept a window: about two minutes at thirty
 
 
 class ScreenRate(object):
@@ -1518,20 +1519,38 @@ class ScreenRate(object):
 
     def __init__(self):
         self.frames, self.viewed, self._at = 0, 0.0, None
+        self.passes, self.ms = 0, []
 
     def see(self, now, viewing):
         if viewing and self._at is not None and 0.0 < now - self._at <= SCREEN_RATE_GAP_S:
             self.viewed += now - self._at
+            self.passes += 1
         self._at = now if viewing else None
 
-    def published(self):
+    def published(self, ms=None):
         self.frames += 1
+        if isinstance(ms, (int, float)) and len(self.ms) < SCREEN_RATE_MS_KEEP:
+            self.ms.append(ms)
 
+    # WHERE THE CEILING IS (the owner's rig, 9 Dec 2026: 57 windows watched
+    # since thirty through reads at under 50°C, screenFps median 18.4, cpuC
+    # at most 42.4 — the rate asked for was not the limit). Two figures beside
+    # the rate say which is: `screenPasses`, the loop's own passes a second
+    # while the view was open (the camera's frames as the loop got them — a
+    # sensor mode or an exposure that gives eighteen caps everything), and
+    # `screenMs`, the median milliseconds one phone-view frame took to compose
+    # and write (the warp, the JPEG, the file) — thirty a second needs it well
+    # under 33. Null when nobody watched, as screenFps.
     def take(self):
-        rate = (round(self.frames / self.viewed, 1)
-                if self.viewed >= SCREEN_RATE_MIN_S else None)
-        self.frames, self.viewed = 0, 0.0
-        return rate
+        if self.viewed >= SCREEN_RATE_MIN_S:
+            rate = round(self.frames / self.viewed, 1)
+            passes = round(self.passes / self.viewed, 1)
+            ms = sorted(self.ms)[len(self.ms) // 2] if self.ms else None
+            ms = round(ms, 1) if ms is not None else None
+        else:
+            rate = passes = ms = None
+        self.frames, self.viewed, self.passes, self.ms = 0, 0.0, 0, []
+        return rate, passes, ms
 
 
 def load_config(path):
@@ -8008,7 +8027,7 @@ def main():
             return
         # The phone view's rate over this window, taken whether or not the row
         # is written, so the next row's figure is its own window's.
-        screen_fps = screen_rate.take()
+        screen_fps, screen_passes, screen_ms = screen_rate.take()
         if offer_log is None or not worth_recording(tally):
             return
         at = JR.now_ms()
@@ -8091,6 +8110,10 @@ def main():
             # medianMs and cpuC, so a shift says what thirty a second on a
             # cool Pi cost the reads, or that it did not (SCREEN_FPS_COOL).
             'screenFps': screen_fps,
+            # ...and where its ceiling is (ScreenRate.take): the loop's passes
+            # a second while it was open, and one frame's compose time.
+            'screenPasses': screen_passes,
+            'screenMs': screen_ms,
         })
 
     def collect():
@@ -9197,6 +9220,7 @@ def main():
             # same either way; it just arrives at the start of that stretch
             # instead of at the end of it.
             if args.snapshot and (due or do_read):
+                composed_at = time.monotonic()
                 write_snapshot(frame, cfg, args.snapshot, quad=scanner.quad,
                                roi=scanner.crop_box, card=previous_card,
                                scale=preview_scale, found=found_box,
@@ -9210,7 +9234,7 @@ def main():
                 # Every frame published while the phone view was asked for,
                 # whichever picture it fell back to: the rate that viewer got.
                 if viewing_phone:
-                    screen_rate.published()
+                    screen_rate.published((time.monotonic() - composed_at) * 1000.0)
                 # The frame's own clock, not the clock after composing it.
                 # Composing costs a few milliseconds and charging them to the
                 # next interval makes every period that much longer than asked.

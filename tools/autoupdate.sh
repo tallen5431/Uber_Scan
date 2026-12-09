@@ -110,6 +110,11 @@ KEYS=" ROLE ENABLED BRANCH REMOTE PORT RESTART_CMD ALSO_RESTART QUIET_MIN UPDATE
 load_env() {
     local file="${AUTOUPDATE_ENV:-/etc/uberscan/autoupdate.env}" line key val
     [ -f "$file" ] || return 0
+    # Readable by the update's own account alone (it can carry the manager's
+    # token): `--status` run by the driver, not root, is answered from the
+    # status file without it, and says nothing about a file it was never
+    # meant to read (the owner's rig, 9 Dec 2026: "Permission denied").
+    [ -r "$file" ] || return 0
     # KEY=value lines only, one level of quotes taken off; the environment
     # wins. One reader for the file, rather than systemd's EnvironmentFile=
     # beside this one: the two disagree about quotes and backslashes, and

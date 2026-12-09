@@ -956,8 +956,9 @@ ok_('...a null always beside a reason (%r)' % ((_first.get('cpuC'), _first.get('
     and (_first.get('throttled') is not None) != bool(_first.get('throttledWhy')))
 # ...and the phone view's delivered rate, null on a run nobody watched (no
 # snapshot at all here). The watched runs are under "the phone view's rate".
-eq('...and screenFps, null when nobody had the phone view open',
-   _first.get('screenFps', 'not on the row'), None)
+eq('...and screenFps, null when nobody had the phone view open, and its ceiling\'s two figures '
+   'null beside it', [_first.get(k, 'not on the row') for k in ('screenFps', 'screenPasses', 'screenMs')],
+   [None, None, None])
 
 # --- a glare frame is not a card either --------------------------------------
 #
@@ -4869,6 +4870,8 @@ def _screen_run(cpu, seconds=7.0, **kw):
         SP.WATCH_PATHS, SP.SCREEN_CALM_S, SP.screen_period = was
     got['asked'] = asked
     got['screenFps'] = [x.get('screenFps') for x in got['rows'] if x.get('kind') == 'seen']
+    got['screenMs'] = [x.get('screenMs') for x in got['rows'] if x.get('kind') == 'seen']
+    got['screenPasses'] = [x.get('screenPasses') for x in got['rows'] if x.get('kind') == 'seen']
     return got
 
 
@@ -4880,6 +4883,10 @@ ok_('[screen] the premise: both runs wrote a seen row with the phone view open (
 ok_('[screen] at 40°C the seen row says the phone view went out faster than fifteen '
     '(%r a second), at 70°C at fifteen (%r)' % (_cf, _hf),
     _cf and _hf and _cf[0] >= 20.0 and _hf[0] <= 18.0)
+ok_('[screen] ...and the row says where the ceiling is: the loop\'s passes a second and one frame\'s '
+    'compose time, both positive (%r, %r)' % (_scool['screenPasses'][:1], _scool['screenMs'][:1]),
+    _scool['screenPasses'][:1] and _scool['screenMs'][:1]
+    and (_scool['screenPasses'][0] or 0) > 0 and (_scool['screenMs'][0] or 0) > 0)
 ok_('[screen] ...the loop asked for thirty on the cool Pi once its sample was in, and '
     'never on the hot one (%d cool asks, %d hot)'
     % (sum(1 for a in _scool['asked'] if a[0]), sum(1 for a in _shot['asked'] if a[0])),

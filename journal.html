@@ -5879,6 +5879,9 @@
       el.earningsReread.disabled = false;
       earningsSaid = !ans || !ans.ok ? 'Could not read again: ' + ((ans && ans.error) || 'no answer') + '.'
         : (ans.read ? 'Read ' + ans.read + (ans.read === 1 ? ' screenshot' : ' screenshots') + ' that were waiting. ' : '')
+          // ...and the kept readings parsed again by the reader as it is now.
+          + (ans.reparsed ? 'Read ' + ans.reparsed + (ans.reparsed === 1 ? ' kept reading' : ' kept readings')
+             + ' again with the current reader. ' : '')
           + (ans.install ? 'Still no tesseract on this machine. ' : '')
           + 'Matched again: ' + ((ans.added || 0) + (ans.changed || 0)) + ' changed.';
       load();

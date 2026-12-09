@@ -17145,6 +17145,35 @@ function earningsRead(id, again, now, done0) {
   });
 }
 
+/* A kept reading parsed again from its own text by earnings.js as it stands
+ * now, and kept so: `done(rec)`, or `done(null)` for one with no text (an
+ * older form) or that will not parse. Its day: the text's own, else the one
+ * it was filed under before (a batch's, which the text cannot say again),
+ * and the day picked on the page still wins (`<id>.day`, as earningsRead). */
+function earningsReparse(id, done) {
+  var ocrFile = earningsPath(id, '.ocr');
+  fs.readFile(ocrFile, 'utf8', function (readErr, text) {
+    var old = null;
+    try { old = readErr ? null : JSON.parse(text); } catch (e) { old = null; }
+    if (!old || typeof old.text !== 'string') return done(null);
+    var p;
+    try { p = Earnings.parse(old.text, { now: old.at }); } catch (e) { return done(null); }
+    var rec = { v: EARNINGS_ROW_V, shot: id, at: old.at, app: p.app || old.app,
+                day: p.day ? p.day.iso : old.day || null,
+                dayFrom: p.day ? p.day.from : old.dayFrom || null,
+                entries: p.entries, others: p.others, notes: p.notes, tally: p.tally || null,
+                text: old.text };
+    earningsWrite(ocrFile, JSON.stringify(rec), function (writeErr) {
+      if (writeErr) console.error('earnings: could not keep the new reading of ' + id + ': ' + writeErr.message);
+      fs.readFile(earningsPath(id, '.day'), 'utf8', function (dayErr, day) {
+        var d = dayErr ? '' : String(day).trim();
+        if (EARNINGS_DAY.test(d)) rec.picked = d;
+        done(rec);
+      });
+    });
+  });
+}
+
 /* WAS A SCREENSHOT READ WHOLE (the owner's 17 Nov screenshot: seven
  * entries, four read, one of them wrong, and nothing said so). A reading's
  * tally (earnings.js parseUber) in a form the page shows: what was seen and
@@ -17685,8 +17714,22 @@ function earningsRoute(req, res, pathname) {
         var reply = function (code, b) { release(); answer(code, b); };
         earningsShots(function (shots) {
           var ids = Object.keys(shots).filter(function (i) { return shots[i].shot && !shots[i].ocr; }).sort();
+          // ...and every reading already kept, parsed again from its own text
+          // by the reader as it stands now (earningsReparse): a fix to the
+          // reader reached only screenshots uploaded after it (the owner's
+          // 3 Dec long screenshot: read again after the Courier and
+          // time-unread fixes, still five trips of seven), since this asked
+          // tesseract only of pictures never read. No picture is opened.
+          var kept = Object.keys(shots).filter(function (i) { return shots[i].ocr; }).sort();
           var now = Date.now();
-          var parses = [], failed = [];
+          var parses = [], failed = [], reparsed = 0;
+          var again = function (k) {
+            if (k >= kept.length) return next(0);
+            earningsReparse(kept[k], function (rec) {
+              if (rec) { parses.push(rec); reparsed += 1; }
+              again(k + 1);
+            });
+          };
           var next = function (k) {
             if (k >= ids.length) return filed();
             earningsRead(ids[k], false, now, function (e2, p) {
@@ -17706,14 +17749,14 @@ function earningsRoute(req, res, pathname) {
               });
               earningsFile(parses, Object.keys(days), null, now, function (fileErr, summary) {
                 if (fileErr) return reply(500, { ok: false, error: fileErr.message });
-                reply(200, { ok: true, read: parses.length, failed: failed,
+                reply(200, { ok: true, read: parses.length - reparsed, reparsed: reparsed, failed: failed,
                              install: earningsTesseract() ? null : EARNINGS_INSTALL,
                              undated: parses.filter(function (p) { return !(p.picked || p.day); }).length,
                              added: summary.added, changed: summary.changed });
               });
             }, failedRequest(req, res, release), { fresh: true });
           };
-          next(0);
+          again(0);
         });
       });
     });

@@ -2418,13 +2418,16 @@ _t = 0.0
 while _t < 10.0:
     _sr.see(_t, True)
     if round(_t * 30) % 2 == 0:
-        _sr.published()
+        _sr.published(12.0 if round(_t * 30) % 4 == 0 else 20.0)
     _t += CAMERA_TICK
-eq('ten seconds viewed at fifteen a second is a rate of fifteen', round(_sr.take()), 15)
+_srt = _sr.take()
+eq('ten seconds viewed at fifteen a second is a rate of fifteen, beside the loop\'s thirty passes '
+   'a second and the median compose time (%r)' % (_srt,),
+   (round(_srt[0]), round(_srt[1]), _srt[2]), (15, 30, 20.0))
 _sr.see(20.0, True)
-_sr.published()
+_sr.published(9.0)
 _sr.see(21.0, True)
-eq('...a glance is no rate at all, and the window starts again', _sr.take(), None)
+eq('...a glance is no rate at all, and the window starts again', _sr.take(), (None, None, None))
 for _t in (30.0, 30.4, 90.0, 90.4):
     _sr.see(_t, True)
 eq('a stall or a backgrounded tab is not counted as viewing', round(_sr.viewed, 6), 0.8)

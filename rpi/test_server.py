@@ -16155,6 +16155,27 @@ try:
     _s, _a = post(_eb, '/api/earnings/reread', {})
     eq('[earnings] "read again" with nothing waiting: matched again, nothing changed',
        (_s, _a.get('read'), _a.get('added'), _a.get('changed')), (200, 0, 0, 0))
+    # A reading kept by an older reader, which lost a trip its text holds (the
+    # owner's 3 Dec long screenshot: a Courier trip behind its icon's noise,
+    # five of seven read): "read again" parses every kept reading again from
+    # its own text with the reader as it is now, and the trip is filed.
+    _old_txt = ('Thu, Nov 5\n6 $35.59 T Increased\noOo\nCourier -55 min 36 sec - 38.22 mi\n\n3:56 PM\n\n'
+                '« $11.00 Tip\n\n» Sample International Blvd NW, Faketown, GA, USA\n'
+                'North Example Road, Inventon, GA, USA\n\nEnd of activities during Nov 5, 2026\n')
+    with open(os.path.join(_edir, '20261106-101010-abcdef.ocr'), 'w') as _fh:
+        json.dump({'v': 1, 'shot': '20261106-101010-abcdef', 'at': int(time.time() * 1000), 'app': 'uber',
+                   'day': '2026-11-05', 'dayFrom': 'end', 'entries': [], 'others': [], 'notes': [],
+                   'tally': None, 'text': _old_txt}, _fh)
+    _s, _a = post(_eb, '/api/earnings/reread', {})
+    _r05 = get(_eb, '/api/earnings?day=2026-11-05').get('entries') or []
+    eq('[earnings] "read again" parses kept readings again with the reader as it is now: the trip an '
+       'older reader lost is filed, no picture needed',
+       (_s, _a.get('read'), _a.get('reparsed', 0) >= 1, _a.get('added'),
+        [(r.get('startedAt'), r.get('amount'), r.get('type')) for r in _r05]),
+       (200, 0, True, 1, [('15:56', 35.59, 'Courier')]))
+    _s, _a = post(_eb, '/api/earnings/reread', {})
+    eq('[earnings] ...and pressed again, nothing more is added or changed',
+       (_a.get('added'), _a.get('changed')), (0, 0))
 
     # --- rides, and a canceled trip whose time cannot be read (17 Nov) ---------
     _s, _a = _eraw(_eb, '/api/earnings/shot', _epng(_ET.screen17()), 'image/png')
