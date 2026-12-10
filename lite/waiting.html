@@ -64,7 +64,10 @@ tesseract beside it.
   }
   // Only a web address: anything else in the fragment is no card to go to.
   if (!/^https?:\/\//i.test(to)) to = DEFAULT;
-  if (to.charAt(to.length - 1) !== '/') to += '/';
+  // The card may be a page (rpi/install-kiosk.sh opens .../live.html), so
+  // the server is asked at its root and the card opened exactly as given.
+  // A "/" on the end of a page's address was a 404 at boot (9 Dec 2026).
+  var root = (/^(https?:\/\/[^\/]+)/i.exec(to) || [, DEFAULT.slice(0, -1)])[1] + '/';
   var started = Date.now();
   var going = false;
 
@@ -88,7 +91,7 @@ tesseract beside it.
     say();
     var ctl = typeof AbortController === 'function' ? new AbortController() : null;
     var stop = ctl ? setTimeout(function () { ctl.abort(); }, EVERY - 500) : 0;
-    fetch(to + 'api/lite', { mode: 'no-cors', cache: 'no-store', signal: ctl ? ctl.signal : undefined })
+    fetch(root + 'api/lite', { mode: 'no-cors', cache: 'no-store', signal: ctl ? ctl.signal : undefined })
       .then(go, function () { /* not there yet; asked again below */ })
       .then(function () { clearTimeout(stop); });
   }

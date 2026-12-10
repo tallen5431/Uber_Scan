@@ -275,7 +275,14 @@ import threading                                              # noqa: E402
 
 
 class _Up(http.server.BaseHTTPRequestHandler):
+    # Like the server: /api/lite is at the root, and live.html/api/lite is no
+    # address at all. The 9 Dec 2026 boot asked that one, a 404, and opened
+    # "not found" in place of the panel.
     def do_GET(self):
+        if self.path != '/api/lite':
+            self.send_response(404)
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header('Content-Type', 'application/json')
         self.end_headers()
@@ -290,6 +297,8 @@ threading.Thread(target=_up.serve_forever, daemon=True).start()
 try:
     _live = 'http://127.0.0.1:%d/' % _up.server_address[1]
     eq('...and with the server up, the card\'s own address, as before', kiosk_opens(_live), (0, _live))
+    eq('...and a page (install-kiosk.sh opens live.html) is asked at the server\'s root, '
+       'and opened as given', kiosk_opens(_live + 'live.html'), (0, _live + 'live.html'))
 finally:
     _up.shutdown()
     _up.server_close()

@@ -63,7 +63,13 @@ if [ -z "$BROWSER" ]; then
 fi
 
 # The server answers /api/lite in either mode; anything at all back is "up".
-probe="${URL%/}/api/lite"
+# Asked at the server's root, not under the page: rpi/install-kiosk.sh opens
+# .../live.html, and "${URL%/}/api/lite" made that live.html/api/lite, a 404
+# every second for WAIT seconds, then the waiting page, which went on to the
+# same address with a "/" on the end: the owner's panel at boot said only
+# "not found" (9 Dec 2026).
+origin="${URL#*://}"; origin="${URL%%://*}://${origin%%/*}"
+probe="$origin/api/lite"
 up=0
 i=0
 while [ "$i" -lt "$WAIT" ]; do
