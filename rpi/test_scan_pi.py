@@ -1937,6 +1937,8 @@ eq('the scene view is the width it has always been', scene_img.shape[1], SP.SNAP
 SP.write_snapshot(big, cfg_min, shot, quad=phone, roi=None, view=SP.VIEW_SCREEN)
 phone_img = cv2.imread(shot)
 eq('the phone view is the height asked for', phone_img.shape[0], SP.SCREEN_HEIGHT)
+ok_('...800 or more: under that the card\'s small print goes first, and this picture '
+    'is how the driver reads the phone', SP.SCREEN_HEIGHT >= 800)
 ok_('...and holds a great deal more of the phone than the scene did',
     phone_img.shape[0] * phone_img.shape[1] > 8 * scene_img.shape[0] * scene_img.shape[1]
     * ((1400 - 700) * (1500 - 300)) / float(2328 * 1748))
@@ -2306,23 +2308,43 @@ ok_('an unachievable rate lands on the nearest achievable one',
 # The owner, Dec 2026, with the cooler holding cpuC at 28-38: thirty a second
 # while nothing else wants the core, fifteen when it is warm, throttling or a
 # read is in flight, and never above a rate somebody typed. Each through the
-# shipped screen_period on the same simulated 30fps sensor as the table above.
-def phone_view_fps(cool, calm, cap=None, rise=True):
-    return round(publishes_at(1.0 / SP.screen_period(cool, calm, cap=cap, rise=rise)))
+# shipped screen_period on the same simulated 30fps sensor as the table above,
+# with a frame that composes in 5ms (a development machine's) unless it says.
+def phone_view_fps(cool, calm, cap=None, rise=True, compose_ms=5.0):
+    return round(publishes_at(1.0 / SP.screen_period(cool, calm, cap=cap, rise=rise,
+                                                     compose_ms=compose_ms)))
 
 
 eq('cool and idle: the phone view is delivered at the sensor\'s thirty',
    phone_view_fps(True, True), 30)
 eq('warm: fifteen, as it always was', phone_view_fps(False, True), 15)
 eq('a read in flight on a cool Pi: fifteen', phone_view_fps(True, False), 15)
-eq('...but under SCREEN_READS_C (cold) a read in flight keeps thirty',
-   round(publishes_at(1.0 / SP.screen_period(True, False, cold=True))), 30)
-eq('...and cold never rises past lite or a cap',
-   (round(publishes_at(1.0 / SP.screen_period(True, False, rise=False, cold=True))),
-    round(1.0 / SP.screen_period(True, False, cap=12.0, cold=True))), (15, 12))
+# Reads come first at any temperature (10 Dec 2026: thirty through reads on a
+# Pi at 38°C cost screenMs 23.3, 19.3 passes a second and reads of 2400ms
+# against 1500). There is no cold exception left to pass.
+ok_('...at any temperature: screen_period has no word for a cold Pi, and ScreenWarmth no cold',
+    'cold' not in SP.screen_period.__code__.co_varnames
+    and not hasattr(SP.ScreenWarmth(), 'cold') and not hasattr(SP, 'SCREEN_READS_C'))
+eq('...however cheap a frame is', phone_view_fps(True, False, compose_ms=0.5), 15)
+# The compose-time floor: no faster than one frame per 2.5 median composes.
+eq('the rise is held to SCREEN_COMPOSE_ROOM times the median compose time: '
+   '23.3ms (the rig, 1000px) asks about seventeen',
+   round(1.0 / SP.screen_period(True, True, compose_ms=23.3), 1),
+   round(1000.0 / (SP.SCREEN_COMPOSE_ROOM * 23.3), 1))
+ok_('...never a period shorter than 2.5 compose times, over a range of costs',
+    all(SP.screen_period(True, True, compose_ms=m) >= SP.SCREEN_COMPOSE_ROOM * m / 1000.0 - 1e-12
+        for m in (14.0, 16.0, 20.0, 23.3, 26.0)))
+eq('...which a thirty-a-second sensor delivers as fifteen at 23.3ms, and thirty at 13ms',
+   (phone_view_fps(True, True, compose_ms=23.3), phone_view_fps(True, True, compose_ms=13.0)),
+   (15, 30))
+eq('...and never below fifteen, however dear a frame: the floor bounds the rise only',
+   [round(1.0 / SP.screen_period(c, True, compose_ms=80.0)) for c in (True, False)], [15, 15])
+eq('nothing measured yet is no rise: the rise wants evidence',
+   [round(1.0 / SP.screen_period(True, True, compose_ms=m)) for m in (None, 0, -1.0, 'fast')],
+   [15] * 4)
 eq('the lite edition never rises', phone_view_fps(True, True, rise=False), 15)
 eq('an explicit rate is a cap: 20 asked, cool and idle, is not thirty',
-   round(1.0 / SP.screen_period(True, True, cap=20.0)), 20)
+   round(1.0 / SP.screen_period(True, True, cap=20.0, compose_ms=5.0)), 20)
 eq('...10 asked is 10 warm or cool',
    (phone_view_fps(True, True, cap=10.0), phone_view_fps(False, True, cap=10.0)), (10, 10))
 eq('...and 30 asked is a cap, not a floor: warm is still fifteen',
@@ -2340,15 +2362,6 @@ eq('...a since-boot word is not', _sw.see({'cpuC': 35.0, 'throttled': {
     'now': [], 'sinceBoot': ['under-voltage']}}), True)
 eq('a temperature that cannot be read is not cool: the rise wants evidence',
    _sw.see({'cpuC': None, 'throttled': None}), False)
-# Thirty through reads: cold below 50, kept to 54.9, off at 55, back below 50.
-_sc = SP.ScreenWarmth()
-_cwalk = [(c, (_sc.see({'cpuC': c, 'throttled': {'now': [], 'sinceBoot': []}}), _sc.cold)[1])
-          for c in (40.0, 52.0, 54.9, 55.0, 52.0, 49.9)]
-eq('cold below 50, kept to 54.9, off at 55, kept off back down to 50 (%r)' % (_cwalk,),
-   [w for _, w in _cwalk], [True, True, True, False, False, True])
-eq('...a throttle word now is never cold', (_sc.see({'cpuC': 35.0, 'throttled': {
-    'now': ['under-voltage'], 'sinceBoot': []}}), _sc.cold), (False, False))
-ok_('the reads band sits under the cool band', SP.SCREEN_READS_C < SP.SCREEN_READS_OFF_C <= SP.SCREEN_COOL_C)
 ok_('the band sits under the heat guard\'s, so the rise is never what turns it on',
     SP.SCREEN_COOL_C < SP.SCREEN_WARM_C < SP.HEAT_OFF_C < SP.HEAT_ON_C)
 # ...and on PiHealth's own sample, the one the row carries — no second reader.
@@ -2371,7 +2384,7 @@ def _paced(seconds=9.0, read=(3.0, 5.0)):
         if read[0] <= t < read[1]:
             read_at = t
         calm = read_at is None or t - read_at >= SP.SCREEN_CALM_S
-        if SP.snapshot_due(t, last, SP.screen_period(True, calm), CAMERA_TICK):
+        if SP.snapshot_due(t, last, SP.screen_period(True, calm, compose_ms=5.0), CAMERA_TICK):
             last = t
             got[0 if t < read[0] else 1 if t < read[1] + SP.SCREEN_CALM_S else 2] += 1
         t += CAMERA_TICK
@@ -2433,6 +2446,54 @@ eq('...a glance is no rate at all, and the window starts again', _sr.take(), (No
 for _t in (30.0, 30.4, 90.0, 90.4):
     _sr.see(_t, True)
 eq('a stall or a backgrounded tab is not counted as viewing', round(_sr.viewed, 6), 0.8)
+
+# The running median screen_period's floor reads: kept across take(), the last
+# SCREEN_COMPOSE_KEEP frames only.
+_rm = SP.ScreenRate()
+eq('no compose time yet is None', _rm.recent_ms, None)
+for _m in [5.0] * 20 + [23.3] * 11:
+    _rm.published(_m)
+eq('the median of the last frames, with eleven dear among twenty cheap', _rm.recent_ms, 5.0)
+_rm.take()
+for _m in [23.3] * 6:
+    _rm.published(_m)
+eq('...kept across a health window, and moved by the newest frames (the oldest dropped)',
+   (_rm.recent_ms, len(_rm._recent)), (23.3, SP.SCREEN_COMPOSE_KEEP))
+_rm.published(None)
+eq('...a frame with no time leaves it as it was', _rm.recent_ms, 23.3)
+
+# --- the scene view's inset is held, not blinked ----------------------------
+#
+# The owner, 10 Dec 2026: the reader's inset flashed on and off because every
+# read that found no card replaced it with None. Held INSET_HOLD_S unless a
+# newer card arrives, and gone after.
+_ih = SP.InsetHold()
+_card_a, _card_b = np.zeros((40, 80), np.uint8), np.full((40, 80), 255, np.uint8)
+_ih.see(_card_a, 10.0)
+_ih.see(None, 10.8)
+_ih.see(None, 12.1)
+ok_('a read with no card keeps the last real one in the inset',
+    _ih.get(12.2) is _card_a and _ih.get(10.0 + SP.INSET_HOLD_S) is _card_a)
+_ih.see(_card_b, 12.5)
+ok_('...a newer card replaces it at once', _ih.get(12.6) is _card_b)
+ok_('...and it is gone once older than the hold, not left as if being read',
+    _ih.get(12.5 + SP.INSET_HOLD_S + 0.01) is None and _ih.get(12.6) is None)
+ok_('the hold outlasts a read gap on the rig (2.6s) and is seconds, not minutes',
+    2.6 < SP.INSET_HOLD_S <= 5.0)
+# Through write_snapshot's scene view: a frame from the preview stream (scale
+# set) gets an inset only when one is handed over, so the held card is what
+# keeps the corner from going dark between reads.
+_ishot = os.path.join(shot_dir, 'inset.jpg')
+_prev = cv2.resize(big, (640, 480))
+SP.write_snapshot(_prev, cfg_min, _ishot, quad=phone, roi=None, card=_card_b,
+                  scale=2328 / 640.0, view=SP.VIEW_SCENE)
+_with = cv2.imread(_ishot)
+SP.write_snapshot(_prev, cfg_min, _ishot, quad=phone, roi=None, card=None,
+                  scale=2328 / 640.0, view=SP.VIEW_SCENE)
+_without = cv2.imread(_ishot)
+ok_('...and the card handed over is what puts the inset in the corner of a preview frame',
+    _with is not None and _without is not None
+    and np.abs(_with[-30:-10, -60:-10].astype(int) - _without[-30:-10, -60:-10].astype(int)).mean() > 20)
 
 # --- running out of light, in both directions -------------------------------
 #

@@ -2188,7 +2188,7 @@ The information is not in the file.
 
 So `⛶ Phone` publishes a different picture rather than a bigger one — the same
 perspective warp the reader uses, from the sensor frame, filling the frame at
-1000px tall:
+1000px tall (800 since Dec 2026, for the Pi's time; the table is the 1000px):
 
 | | scene | phone |
 |---|---|---|
@@ -2281,6 +2281,15 @@ edition never rises. The phone view goes to the rig's screen over loopback, so
 thirty costs Pi CPU and no wifi; the scene view, watched on a phone over the
 car's wifi, stays at 480px and quality 60.
 
+**Only as fast as the Pi can make a frame** (10 Dec 2026). The owner's rig
+said a 1000px frame took 23.3 ms to compose on the Pi (`screenMs`), three to
+four times the development machine's figure, with the loop at 19 passes a
+second and reads slower by about half. So the rise is held to one frame per
+2.5 median compose times (about seventeen a second at 23.3 ms, which the
+camera's thirty delivers as fifteen), the phone view is 800px tall rather
+than 1000 (a third less to warp and encode), and a read in flight holds it at
+fifteen at any temperature.
+
 `--screen-fps` is now a **cap** over that, never a floor: 20 is 20 cool and 15
 warm, 10 is 10 always. Two settings in `rpi/config.json`, read at boot (a
 restart applies them):
@@ -2291,7 +2300,7 @@ restart applies them):
 
 | setting | | default |
 |---|---|---|
-| `screenFps` | the same cap as `--screen-fps`, clamped to 2-30; the flag wins when both are given | none: thirty cool and idle, fifteen otherwise |
+| `screenFps` | the same cap as `--screen-fps`, clamped to 2-30; the flag wins when both are given | none: up to thirty cool and idle, as the compose time allows; fifteen otherwise |
 | `screenQuality` | the phone view's JPEG quality, clamped to 60-92; the scene view's 60 never moves | 85 |
 
 What was delivered is on the journal's `seen` rows as `screenFps`: frames
