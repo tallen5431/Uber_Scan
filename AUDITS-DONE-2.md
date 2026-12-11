@@ -387,6 +387,8 @@ memory pressure, not swiping away from the app.
 
 ### The aiming
 
+**The scene view's inset flashed on and off between offers (the owner, 10 Dec 2026), because each read that found no card handed the snapshot None in place of the card picture.** A preview frame then went out with no inset and a sensor frame with one warped afresh, until the next whole read put the reader's own back. **Changed:** the inset is an `InsetHold` apart from `previous_card` — the last real card picture, kept `INSET_HOLD_S` (3 s, longer than the rig's 1.2-2.6 s between reads) unless a newer one arrives, and dropped after so an old card never sits there as if being read; health.add still compares each read's own card with the one before. Checks: rpi/test_scan_pi.py (a read with no card keeps the inset; a newer card replaces it; gone past the hold; the handed card is what puts the inset on a preview frame).
+
 **`FULL_FOV_MODES` had a second copy that nothing read, and a card-height floor
 was argued for with a number the code has never used.** Two documentation
 faults in the files that decide where the camera points.
@@ -509,6 +511,8 @@ after a remembered re-seat is now the one refused until a recovery, the same 30 
 or a couple of checks on the centre, until the box is redrawn.
 
 ### The camera
+
+**A screenMs of 23.3 on the owner's rig (10 Dec 2026, cpuC 38: screenPasses 19.3, reads' medianMs about 2400 against about 1500 on earlier shifts, the scanner at up to 197% of a core) put the phone view at three to four times what its comments had estimated from a development machine.** Thirty through reads on a cold Pi (`SCREEN_READS_C`, 5 Dec) was spending most of a core on the cores tesseract uses, and the loop never reached thirty anyway. **Changed:** reads come first again at any temperature — the `cold` exception is gone from ScreenWarmth and screen_period; the rise above fifteen, cool and calm only, is held to one frame per `SCREEN_COMPOSE_ROOM` (2.5) times the running median compose time (`ScreenRate.recent_ms`, the last 31 frames, kept across windows), nothing measured is no rise, and it never takes the view below fifteen. `SCREEN_HEIGHT` 1000 → 800: measured on one thread, 5.11 → 3.24 ms a frame (the warp 3.66 → 2.34), 64.6 → 42.3 kB, with the JPEG's error at the letters about the same; quality stays 85, because 78 saved 0.08 ms for 17% more error at the letters. Checks: rpi/test_scan_pi.py (fifteen through a read however cheap a frame; the floor at 23.3 and 13 ms; none measured is fifteen; never below fifteen; the running median across a window; the height at least 800); rpi/test_loop.py (a read that never returns holds the view at fifteen at 52°C and at 40°C, and the cool run's decisions carry the median and respect the floor).
 
 **The phone view ran at a median 18.4 a second after thirty was allowed through reads, the Pi at 34-42°C (the owner's rig, 9 Dec 2026: 57 windows), and nothing said why.** The rate asked for is no longer the limit: either the loop gets fewer camera frames than that, or one frame takes too long to compose. **Changed:** the `seen` row carries `screenPasses`, the loop's passes a second while the phone view was open, and `screenMs`, the median milliseconds one phone-view frame took to compose and write, both null when nobody watched (ScreenRate.take). The next shift says which ceiling it is. Checks: rpi/test_scan_pi.py's rate test with compose times; rpi/test_loop.py, both figures on the watched run's row and null on an unwatched one.
 

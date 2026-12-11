@@ -132,7 +132,29 @@ SNAPSHOT_QUALITY = 60
 # 1000px tall against a phone occupying maybe 900 of the sensor's 1748 rows is
 # roughly one-for-one — no invented detail, and about six times the linear
 # resolution the scene view gives the same screen.
-SCREEN_HEIGHT = 1000
+#
+# 800 since 10 Dec 2026, from 1000. The owner's rig said what a phone-view
+# frame costs on a Pi (the `seen` row: screenMs 23.3 median to warp, encode
+# and write one 1000px frame at 85, screenPasses 19.3, reads' medianMs about
+# 2400 against about 1500 on earlier shifts, the scanner's cpuPct up to 197):
+# three to four times the 5-9ms estimated below from a development machine.
+# Measured again on one (testcards' UberX card mounted 415px wide, the phone
+# about 900 sensor rows, ±12 levels of noise, 80 runs, median, OpenCV on one
+# thread — what the view gets while the reader has the others):
+#
+#   height  warp     JPEG at 85  together  bytes (light / dark)
+#   1000    3.66ms   1.45ms      5.11ms    64.6kB / 73.1kB
+#    900    3.02ms   1.17ms      4.19ms    58.4kB / 67.6kB
+#    800    2.34ms   0.90ms      3.24ms    42.3kB / 48.0kB
+#
+# The warp is most of it and goes with the pixels: 800 is 0.64 of 1000's area
+# and 0.63 of its time, so the Pi's 23.3ms should come to about 15. The JPEG's
+# error at the letters is no worse at 800 (5.99 levels against 5.76, light;
+# 5.56 against 5.32, dark). What 800 gives up is the last ninth of one-for-one
+# against those ~900 sensor rows — a 15-pixel line of text becomes 13 — and
+# it goes no lower: under 800 the card's small print is what goes first, and
+# this picture is how the driver reads the phone.
+SCREEN_HEIGHT = 800
 # Higher than the scene's 60. Text at the size a phone draws it is exactly what
 # JPEG's chroma subsampling and ringing damage first, and this picture exists to
 # be read rather than glanced at.
@@ -151,10 +173,17 @@ SCREEN_HEIGHT = 1000
 # flat screen round them — the damage was in the text, as above — for 0.1ms
 # an encode and a third more bytes, which go over loopback to the car's
 # screen, not over the wifi. 92 buys another 14% of edge for 70% more bytes
-# and twice 85's extra encode time, at up to thirty a second. The 1000px stays:
-# it is already roughly one-for-one with the sensor's view of the phone (see
-# SCREEN_HEIGHT), and a taller picture would invent pixels, not show them.
+# and twice 85's extra encode time, at up to thirty a second. The 1000px stayed
+# then: it is already roughly one-for-one with the sensor's view of the phone,
+# and a taller picture would invent pixels, not show them (800 since, for the
+# Pi's time: see SCREEN_HEIGHT).
 # `screenQuality` in the settings moves it, 60-92 (screen_settings).
+#
+# Kept at 85 when the height went to 800 (10 Dec 2026), not taken back to 78:
+# at 800 on one thread 78 saves 0.08ms an encode (0.90 to 0.82, light) and a
+# quarter of the bytes, which go over loopback, for 17% more error at the
+# letters (7.01 levels against 5.99). The time was in the warp, and the height
+# above is what took it.
 SCREEN_QUALITY = 85
 
 # The phone view costs what the scene view was written to avoid: it needs the
@@ -238,21 +267,37 @@ SCREEN_COOL_C = 60.0
 SCREEN_WARM_C = 65.0
 SCREEN_CALM_S = 1.0
 
-# ...and THROUGH READS when the Pi is well under that (the owner's first night
-# on it, 4 Dec 2026: 32 windows watched, the view delivering 16.3-18.7 fps, not
-# thirty, because between offers the reader is busy most of the time — 1.2-2.6s
-# reads, 18-54 a window — so "no read" held it at fifteen nearly throughout;
-# cpuC 35.0-41.4 the whole night, and read times 709-2573ms, in the range they
-# kept before the change). Below SCREEN_READS_C the read in flight no longer
-# holds it down; back to the reads-first rule at SCREEN_READS_OFF_C, the same
-# five-degree band. The `seen` rows' medianMs beside screenFps say whether
-# reads pay for it; if they slow, this is the number to lower.
-SCREEN_READS_C = 50.0
-SCREEN_READS_OFF_C = 55.0
+# THROUGH READS, from 5 Dec 2026, under 50°C (SCREEN_READS_C): the owner's
+# first night gave 16-19 fps delivered because the reader is busy most of the
+# time between offers, so the read in flight stopped holding the view down on
+# a cold Pi. Taken out 10 Dec 2026 on the rig's own figures: with it on, the
+# `seen` row said screenMs 23.3 a frame, screenPasses 19.3 (the loop never
+# reached the thirty it was asked for), reads' medianMs about 2400 against
+# about 1500 before, and the scanner at up to 197% of a core, at cpuC 38. The
+# cold Pi had the heat to spare and not the CPU: thirty composes at 23ms is
+# 70% of a core, on the cores tesseract was using. Reads come first again, at
+# any temperature: fifteen while one is in flight or held, and SCREEN_CALM_S
+# after.
+#
+# ...AND ONLY AS FAST AS A FRAME CAN BE MADE. The rise is also held to a
+# period of at least SCREEN_COMPOSE_ROOM times the recent median compose time
+# (ScreenRate.recent_ms): 2.5 means the view takes at most 40% of the loop's
+# time, the rest left to the camera's own frames, the card finder and the
+# reader's hand-over. At the 23.3ms above that is about seventeen a second,
+# not thirty; at the 15ms the 800px picture should come to, about
+# twenty-six; at a development machine's 5ms, thirty. The camera can only
+# deliver its own rate divided by whole numbers, and snapshot_due takes the
+# nearest, so seventeen asked of a thirty-a-second sensor is fifteen and
+# twenty-six is thirty. Nothing measured yet is no rise — fifteen is what ran
+# before and the rise wants evidence, as the warmth does. It never takes the
+# view below fifteen: the floor bounds what the cool Pi spends on top, and
+# fifteen is the rate this view was built at.
+SCREEN_COMPOSE_ROOM = 2.5
+SCREEN_COMPOSE_KEEP = 31   # frames in the running median: about a second at thirty
 
 # The `screenQuality` setting's range. Under 60 is worse than the scene view
 # this picture exists to beat at reading; above 92 a JPEG grows fast for detail
-# a 1000px picture of a screen does not have (q92 measured below).
+# a picture of a screen this size does not have (q92 measured above).
 SCREEN_QUALITY_LIMITS = (60, 92)
 
 # What the browser asked to look at. Anything else is the scene, so a truncated
@@ -1487,15 +1532,18 @@ def screen_settings(settings, flag_fps=None):
     return cap, int(round(min(high, max(low, quality))))
 
 
-def screen_period(cool, calm, cap=None, rise=True, cold=False):
+def screen_period(cool, calm, cap=None, rise=True, compose_ms=None):
     """Seconds between phone-view frames, this camera frame. See SCREEN_FPS_COOL.
 
-    Thirty when the Pi is `cool` (ScreenWarmth) and the reader `calm` (no read
-    in flight, held, or within SCREEN_CALM_S) — or `cold` (under
-    SCREEN_READS_C, reads or not) — and `rise` (not lite); fifteen otherwise;
-    never above `cap`, an explicit rate, when there is one.
+    Above fifteen only when the Pi is `cool` (ScreenWarmth), the reader `calm`
+    (no read in flight, held, or within SCREEN_CALM_S) and `rise` (not lite),
+    and then no faster than one frame per SCREEN_COMPOSE_ROOM times
+    `compose_ms`, the recent median compose time — none known is no rise.
+    Fifteen otherwise; never above `cap`, an explicit rate, when there is one.
     """
-    fps = SCREEN_FPS_COOL if (rise and cool and (calm or cold)) else 1.0 / SNAPSHOT_SCREEN
+    fps = 1.0 / SNAPSHOT_SCREEN
+    if rise and cool and calm and isinstance(compose_ms, (int, float)) and compose_ms > 0:
+        fps = max(fps, min(SCREEN_FPS_COOL, 1000.0 / (SCREEN_COMPOSE_ROOM * compose_ms)))
     if cap is not None:
         fps = min(fps, cap)
     return 1.0 / fps
@@ -1520,6 +1568,12 @@ class ScreenRate(object):
     def __init__(self):
         self.frames, self.viewed, self._at = 0, 0.0, None
         self.passes, self.ms = 0, []
+        # The last SCREEN_COMPOSE_KEEP compose times, across windows, for
+        # screen_period's floor: take() empties `ms` every health window, and
+        # the floor must not forget the Pi's cost each time it does. The median
+        # is kept, not worked out per camera frame: 31 sorted once a published
+        # frame, fifteen to thirty times a second.
+        self._recent, self.recent_ms = [], None
 
     def see(self, now, viewing):
         if viewing and self._at is not None and 0.0 < now - self._at <= SCREEN_RATE_GAP_S:
@@ -1531,6 +1585,10 @@ class ScreenRate(object):
         self.frames += 1
         if isinstance(ms, (int, float)) and len(self.ms) < SCREEN_RATE_MS_KEEP:
             self.ms.append(ms)
+        if isinstance(ms, (int, float)) and ms >= 0:
+            self._recent.append(ms)
+            del self._recent[:-SCREEN_COMPOSE_KEEP]
+            self.recent_ms = sorted(self._recent)[len(self._recent) // 2]
 
     # WHERE THE CEILING IS (the owner's rig, 9 Dec 2026: 57 windows watched
     # since thirty through reads at under 50°C, screenFps median 18.4, cpuC
@@ -1730,6 +1788,38 @@ def _read_ok():
 
 
 _snapshot_error = None
+
+
+# The scene view's inset blinked (the owner, 10 Dec 2026). It was the card of
+# the last read and nothing else: a read that found no card handed back None,
+# the next picture went out without an inset — or, on a sensor frame, with one
+# warped afresh, a second warp the reader had not asked for — and the next
+# whole read put it back, so between offers the corner of the picture flashed
+# on and off at the reader's own pace. The inset now keeps the last card a read
+# really made for INSET_HOLD_S unless a newer one arrives, and is gone after:
+# three seconds outlasts the gaps between reads (1.2-2.6s on the rig) without
+# letting a card from a minute ago sit there as if it were being read now.
+# Only the picture: health.add still compares each read's own card with the
+# one before (`previous_card`), whatever the inset shows.
+INSET_HOLD_S = 3.0
+
+
+class InsetHold(object):
+    """The reader's last real card picture, for the scene view's inset, kept
+    INSET_HOLD_S. `see` a read's card (None is no card and changes nothing);
+    `get` it at `now`, None once it is older than the hold."""
+
+    def __init__(self, hold=INSET_HOLD_S):
+        self.hold, self.card, self.at = hold, None, None
+
+    def see(self, card, now):
+        if card is not None:
+            self.card, self.at = card, now
+
+    def get(self, now):
+        if self.card is not None and now - self.at > self.hold:
+            self.card, self.at = None, None
+        return self.card
 
 
 def write_snapshot(frame, cfg, path, quad=None, roi=None, card=None, scale=None,
@@ -3796,7 +3886,6 @@ class ScreenWarmth(object):
 
     def __init__(self):
         self.cool = False
-        self.cold = False   # under SCREEN_READS_C: thirty through reads too
 
     def see(self, pi):
         cpu = pi.get('cpuC')
@@ -3805,10 +3894,6 @@ class ScreenWarmth(object):
             self.cool = False
         elif cpu < SCREEN_COOL_C:
             self.cool = True
-        if now or cpu is None or cpu >= SCREEN_READS_OFF_C:
-            self.cold = False
-        elif cpu < SCREEN_READS_C:
-            self.cold = True
         return self.cool
 
 
@@ -6404,6 +6489,10 @@ def main():
     accumulator = OfferAccumulator()
     last_sample = 0.0
     previous_card = None
+    # The scene view's inset, kept a few seconds past a read with no card so it
+    # does not blink (INSET_HOLD_S). Apart from previous_card, which is the
+    # health tally's and must stay exactly the last read's.
+    inset = InsetHold()
     failures = 0
     spoke_for = None
     # The offer the driving screen has already been told about. Once per card,
@@ -7676,6 +7765,7 @@ def main():
         settled_on = signature
         health.add(out, parsed, out.get('card'), previous_card)
         previous_card = out.get('card')
+        inset.see(previous_card, time.monotonic())
         return whole, stable
 
     def tell_offer(out, frame, parsed, rate, shown, shown_rate, pay_from, whole):
@@ -9165,7 +9255,7 @@ def main():
                     pi.screen.cool,
                     not reading and (screen_read_at is None
                                      or now - screen_read_at >= SCREEN_CALM_S),
-                    cap=screen_cap, rise=not lite, cold=pi.screen.cold)
+                    cap=screen_cap, rise=not lite, compose_ms=screen_rate.recent_ms)
                 viewing_phone = bool(args.snapshot) and seen_by and want_view == VIEW_SCREEN
                 screen_rate.see(now, viewing_phone)
                 due = args.snapshot and snapshot_due(
@@ -9185,8 +9275,8 @@ def main():
                 #
                 # ...and the phone view is the case that needs it back. It is a
                 # picture of the phone's screen made to be read, and the preview
-                # stream does not contain the text: warping 640x480 luma up to a
-                # 1000px screen invents every pixel of it. So that view buys the
+                # stream does not contain the text: warping 640x480 luma up to an
+                # 800px screen invents every pixel of it. So that view buys the
                 # sensor frame, and pays for it by composing fifteen times a
                 # second instead of the scene view's thirty — SNAPSHOT_SCREEN,
                 # or what --screen-fps asks, against SNAPSHOT_FAST — unless the
@@ -9222,7 +9312,7 @@ def main():
             if args.snapshot and (due or do_read):
                 composed_at = time.monotonic()
                 write_snapshot(frame, cfg, args.snapshot, quad=scanner.quad,
-                               roi=scanner.crop_box, card=previous_card,
+                               roi=scanner.crop_box, card=inset.get(now),
                                scale=preview_scale, found=found_box,
                                # The phone view only when somebody is asking for
                                # it. A read composes a snapshot too, and one
