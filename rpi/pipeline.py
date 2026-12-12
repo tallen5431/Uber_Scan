@@ -56,6 +56,51 @@ import numpy as np
 # setdefault, so an explicit setting still wins.
 OMP_THREAD_LIMIT = os.environ.setdefault('OMP_THREAD_LIMIT', '1')
 
+# ...AND OPENCV'S OWN POOL HELD TO TWO, for the same reason from the other side.
+#
+# Left alone, OpenCV sizes its pool to every core and splits each warp, resize
+# and cvtColor across all of them — on the camera loop, the phone view's
+# 12-megabyte warp up to thirty times a second, and on the reader threads every
+# card's warp and preprocess. On the owner's Pi (10 Dec 2026) the scanner went
+# up to ~200% CPU with four tesseracts reading at once (OCR_SLOTS), Chromium
+# and node beside it, and composing one phone-view frame took 23 ms where this
+# development box says 5-9: a call split four ways finishes when its last
+# quarter does, and on a machine whose four cores are all taken that quarter
+# waits behind a tesseract's time slice.
+#
+# Two, not one. Measured here (4 cores, the phone view's warp to 1000 px, the
+# 800 px resize and the JPEG of a 2328x1748 frame, 60 frames): 10.7 ms a frame
+# on one thread, 6.4 on two, 4.6 on four, idle; CPU spent per frame 14.3,
+# 14.9 and 16.6 ms. One would roughly double the loop's compose on the Pi,
+# where 23 ms is already most of the 33 ms a thirty-a-second view has; two
+# keeps most of the speed and takes at most one core besides the caller's
+# from whatever else is running. What this box could NOT show is the Pi's
+# contention — four busy loops beside it left four threads still the fastest
+# (8.1 ms against 11.1 on two) — so the Pi's own numbers decide, and the
+# health line's phone-view compose time is where they will show.
+#
+# Process-wide: OpenCV has one pool, and a parallel call made while it is busy
+# runs on its caller's thread alone, so the reader's warps — already one per
+# reader thread — lose nothing they were getting.
+#
+# UBERSCAN_CV_THREADS in the environment sets another count, in the spirit of
+# UBERSCAN_OCR_SLOTS; 0 is OpenCV's own meaning, everything on the caller's
+# thread. A value that is not a whole number at or above 0 is ignored.
+CV_THREADS = 2
+
+
+def _cv_threads_from_env(default=CV_THREADS, env=None):
+    """The OpenCV threads asked for by UBERSCAN_CV_THREADS, else `default`."""
+    raw = str((os.environ if env is None else env).get('UBERSCAN_CV_THREADS', '')).strip()
+    try:
+        n = int(raw)
+    except ValueError:
+        return default
+    return n if n >= 0 else default
+
+
+cv2.setNumThreads(_cv_threads_from_env())
+
 import pytesseract                                            # noqa: E402
 
 try:
