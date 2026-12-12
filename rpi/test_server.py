@@ -11448,6 +11448,103 @@ finally:
     stop(_hp)
     _hf.kill()
 
+
+# ...and ONE SLOW ANSWER, the owner's snap of 10 Dec 2026: search and streets
+# each missed one 3 s timeout while route had answered three seconds before,
+# and the panel said "NucBox: search, streets down" for up to a minute, because
+# a probe's single failure was down at once. Now probe and question count
+# alike: two in a row are down, one answer between starts again. A search
+# service of its own here that answers, or sits past NUCBOX_TIMEOUT_MS on the
+# next `slow` requests it is sent, probe or question, as the busy path did.
+import http.server                                            # noqa: E402
+
+
+class _Slow(http.server.BaseHTTPRequestHandler):
+    slow = [0]
+    seen = []
+
+    def do_GET(self):
+        _Slow.seen.append(self.path)
+        if _Slow.slow[0] > 0:
+            _Slow.slow[0] -= 1
+            time.sleep(0.7)
+        body = b'{"status": 0, "message": "OK"}' if self.path.startswith('/status') else b'[]'
+        try:
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except OSError:
+            pass                  # the server gave up on it: the timeout itself
+
+    def log_message(self, *a):
+        pass
+
+
+_slowsrv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), _Slow)
+threading.Thread(target=_slowsrv.serve_forever, daemon=True).start()
+_slowbase = 'http://127.0.0.1:%d' % _slowsrv.server_address[1]
+
+
+def _search_state(base):
+    s = (get(base, '/api/status').get('nucbox') or {}).get('search') or {}
+    return s.get('up'), s.get('fails')
+
+
+# The questions alone (no probe): one asked per step, a new term each so the
+# cache never answers in the service's place.
+_hf, _hnb, _hp, _hb = _nbxhealth('nbx-health-slow-asked', NUCBOX_SEARCH=_slowbase,
+                                  NUCBOX_ROUTER='', NUCBOX_STREETS='',
+                                  NUCBOX_TIMEOUT_MS='300')
+try:
+    _steps = []
+    for _i, _slowly in enumerate((0, 1, 0, 1, 1, 0)):
+        _Slow.slow[0] = _slowly
+        _n = len(_Slow.seen)
+        _nbx(_hb, '/api/nbx/search?q=Kestrel%%20Bakery%%20%d' % _i)
+        _steps.append((len(_Slow.seen) - _n, _search_state(_hb)))
+    eq('[nucbox health] one question each, answered / slow / answered / slow / slow / answered: '
+       'up, still up after ONE slow answer (counted), up again, up, down at the second in a '
+       'row, up',
+       _steps, [(1, (True, 0)), (1, (True, 1)), (1, (True, 0)), (1, (True, 1)),
+                (1, (False, 2)), (1, (True, 0))])
+finally:
+    stop(_hp)
+    _hf.kill()
+
+# The probe alone, every second (a slow answer is timed out at 0.3 s, so each
+# state is there to be seen for most of a second): one slow probe answer is
+# counted and never down, watched over the next four probes, and two slow in
+# a row are.
+_hf, _hnb, _hp, _hb = _nbxhealth('nbx-health-slow-probe', NUCBOX_SEARCH=_slowbase,
+                                  NUCBOX_ROUTER='', NUCBOX_STREETS='',
+                                  NUCBOX_TIMEOUT_MS='300', NUCBOX_PROBE_MS='1000')
+try:
+    _Slow.slow[0] = 0
+    time.sleep(2.5)
+    _seen1 = set()
+    _Slow.slow[0] = 1
+    _t = time.time()
+    while time.time() - _t < 4.5:
+        _seen1.add(_search_state(_hb))
+        time.sleep(0.05)
+    _Slow.slow[0] = 2
+    _seen2 = set()
+    _t = time.time()
+    while time.time() - _t < 4.5:
+        _seen2.add(_search_state(_hb))
+        time.sleep(0.05)
+    eq('[nucbox health] the probe answered slowly once: counted (one failure) and never down',
+       sorted(_seen1, key=repr), [(True, 0), (True, 1)])
+    ok_('[nucbox health] ...and slowly twice in a row: down (got %r)' % (sorted(_seen2, key=repr),),
+        (False, 2) in _seen2)
+finally:
+    stop(_hp)
+    _hf.kill()
+    _slowsrv.shutdown()
+    _slowsrv.server_close()
+
 # ...and THE CLOCK STEPPING under it (the owner, after 26 Oct: the Pi runs from
 # the time saved at shutdown until NTP answers, then steps). Staged by a server
 # whose Date.now runs an hour behind until a file appears, then right: the

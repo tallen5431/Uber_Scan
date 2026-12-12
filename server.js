@@ -11614,6 +11614,15 @@ function statusNow() {
       return b;
     }()),
     status: scanner.status,
+    // How many phone-view streams this server is sending now (mjpegClients):
+    // on the car's one display, more than one is a second panel. The owner's
+    // rig, 10 Dec 2026: the kiosk and the usual Chromium both showed
+    // live.html, both decoded the 30 fps view, and reads slowed from about
+    // 1.5 s to about 2.4 s with nothing anywhere saying a second browser was
+    // open. lite/kiosk.sh now stays shut when it sees one at boot; this is
+    // what shows one opened after it. A count, not who: a phone aiming the
+    // camera is one too, and the panel's fallback to single frames is none.
+    viewers: mjpegClients,
     // How long this server process has been up. tools/autoupdate.sh holds a
     // restart to it: an answer from a process older than the restart is the
     // old code still answering, not the new code saying it is well, and one
@@ -13728,7 +13737,8 @@ var NBX_BODY_MAX = 256 * 1024;
  *     costs it nothing: Nominatim's /status, the street index's /api/streets
  *     (which also says whether an index is LOADED: a server up with none is
  *     down for this), and the router's /health (no such route on OSRM: its
- *     JSON refusal is the answer). A probe's failure is down at once.
+ *     JSON refusal is the answer). A probe's failure counts the same as a
+ *     question's: two in a row, whichever asked, are down (10 Dec 2026).
  * Said on the heartbeat (`nucboxDown`, the services down by name) and in
  * /api/status (`nucbox`, the whole state). Nothing about any address. */
 var NBX_PROBE_MS = process.env.NUCBOX_PROBE_MS !== undefined
@@ -13793,11 +13803,24 @@ function nbxNote(service, err, probe) {
                                                         at: now, fails: 0 });
   h.at = now;
   h.fails = err ? h.fails + 1 : 0;
-  var up = err ? (probe || h.fails >= 2 ? false : h.up) : true;
+  /* Two failures in a row, probe or question alike, before a service reads
+   * down. A probe's one failure used to be down at once, and the owner's snap
+   * of 10 Dec 2026 is what that cost: search and streets each missed one 3 s
+   * timeout while route had answered three seconds before, and the panel
+   * said "NucBox: search, streets down" until the next probe a minute later,
+   * about services that were up. The second failure comes from whichever
+   * asks next, a question or the probe; one answer between the two starts
+   * the count again. (`probe` is kept in the signature for the callers; it
+   * no longer changes how many failures make down.) */
+  var up = err ? (h.fails >= 2 ? false : h.up) : true;
   var was = h.up;
   if (up !== h.up) h.since = now;
   h.up = up;
-  h.why = up === false ? String(err) : null;
+  // Why the LAST failure failed, kept from the first one on rather than only
+  // once down: /api/status says what the first slow answer was while the
+  // service still reads up, so a second one that makes it down is not the
+  // only trace (`fails` and `failSince` beside it, nbxHealthOut).
+  h.why = err ? String(err) : null;
   // ...and, for the whole NucBox out of reach (nbxOffStep), when this run of
   // failures began and what kind each was. Kept apart from `since` and
   // `up`: one failed question is not "down" (two in a row are), but it IS
@@ -13986,7 +14009,11 @@ function nbxHealthOut() {
   ['search', 'route', 'streets'].forEach(function (s) {
     var h = nbxHealth[s];
     out[s] = !NBX[s] ? null
-      : h ? { up: h.up, why: h.why, since: h.since, at: h.at } : { up: null };
+      : h ? { up: h.up, why: h.why, since: h.since, at: h.at,
+              // ...and the run of failures it is in: how many (two is down)
+              // and since when, null with none (nbxNote).
+              fails: h.fails, failSince: typeof h.failSince === 'number' ? h.failSince : null }
+        : { up: null };
   });
   return out;
 }

@@ -162,6 +162,12 @@ try:
     for round_number in range(3):
         held = [open_stream() for _ in range(6)]
         time.sleep(0.4)
+        # /api/status counts them (`viewers`): a second panel on the car's one
+        # display is visible there (the kiosk and the usual Chromium, 10 Dec
+        # 2026, two streams and every read slower).
+        eq('round %d: /api/status counts the six streams' % (round_number + 1),
+           json.loads(urllib.request.urlopen(base + '/api/status', timeout=3).read())
+           .get('viewers'), 6)
         spare = open_stream()
         eq('round %d: past the cap is refused, not starved' % (round_number + 1),
            first_line(spare, 0.3), 'HTTP/1.1 503 Service Unavailable')
@@ -175,6 +181,8 @@ try:
        first_line(after, 0.4), 'HTTP/1.1 200 OK')
     after.close()
     time.sleep(0.4)
+    eq('...and with every stream closed, /api/status counts none',
+       json.loads(urllib.request.urlopen(base + '/api/status', timeout=3).read()).get('viewers'), 0)
 
     # --- the server is still a server -------------------------------------
     eq('nothing else was harmed',

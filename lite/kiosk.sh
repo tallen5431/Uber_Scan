@@ -99,6 +99,61 @@ if [ "$up" = 0 ] && [ -f "$HERE/waiting.html" ]; then
 fi
 
 PROFILE="${XDG_RUNTIME_DIR:-/tmp}/uberscan-kiosk-profile"
+
+# Never a second panel. On the owner's rig (10 Dec 2026) the kiosk opened its
+# browser while the usual Chromium — started by the HTTP server manager, on a
+# profile of its own — already showed live.html: two browsers each decoding
+# the phone's 30 fps view on four cores the reader needs, and a read went from
+# about 1.5 s to about 2.4 s for the evening. The lock above cannot see that
+# browser (it is not this script), so the running ones are asked here, last,
+# once the server has had its WAIT and the desktop's own autostarts theirs: a
+# Chromium other than this kiosk's profile whose command line names this
+# server (this port over http, HTTPS_PORT over https, on this machine by
+# localhost, 127.0.0.1 or one of its own names or addresses) at this page,
+# live.html or the lite card is already the panel, and this one stays shut.
+# Exit 0, said on stderr (the session's log), never a failure: a desktop that
+# retries a failed autostart would only try again. Only the address it was
+# STARTED on is seen — a browser navigated to the panel later is not, and nor
+# is one opened after this — which is what /api/status's `viewers` (the
+# phone-view streams the server is sending) is there to show.
+alone_check() {
+  command -v pgrep >/dev/null 2>&1 || return 0
+  local rest hostport mine port page here w line u uhost uport upath scheme
+  rest="${URL#*://}"; hostport="${rest%%/*}"
+  page="${rest#"$hostport"}"; page="${page%%[?#]*}"; [ -n "$page" ] || page=/
+  port="${hostport##*:}"; [ "$port" = "$hostport" ] && port=80
+  mine="${hostport%:*}"
+  here=" localhost 127.0.0.1 [::1] $mine $(hostname 2>/dev/null) $(hostname 2>/dev/null).local $(hostname -I 2>/dev/null) "
+  while IFS= read -r line; do
+    case "$line" in *uberscan-kiosk-profile*|*--type=*) continue ;; esac
+    set -f
+    # shellcheck disable=SC2086  # split into its words on purpose
+    for w in $line; do
+      case "$w" in http://*|https://*) : ;; *) continue ;; esac
+      scheme="${w%%://*}"; u="${w#*://}"
+      uhost="${u%%/*}"; upath="${u#"$uhost"}"; upath="${upath%%[?#]*}"
+      [ -n "$upath" ] || upath=/
+      uport="${uhost##*:}"
+      if [ "$uport" = "$uhost" ]; then
+        if [ "$scheme" = https ]; then uport=443; else uport=80; fi
+      fi
+      uhost="${uhost%:*}"
+      case "$here" in *" $uhost "*) : ;; *) continue ;; esac
+      if [ "$scheme" = http ]; then [ "$uport" = "$port" ] || continue
+      else [ "$uport" = "${HTTPS_PORT:-8443}" ] || continue; fi
+      case "$upath" in "$page"|/live.html|/lite/lite.html) : ;; *) continue ;; esac
+      set +f
+      echo "the panel is already open in another browser ($w) — not opening a second one:" \
+           "two browsers decoding the phone view slow every read. Close that one and start" \
+           "this again, or keep it and turn the kiosk off." >&2
+      return 1
+    done
+    set +f
+  done < <(pgrep -af chromium 2>/dev/null)
+  return 0
+}
+alone_check || exit 0
+
 exec "$BROWSER" --kiosk --incognito --user-data-dir="$PROFILE" --noerrdialogs --disable-infobars \
   --no-first-run --disable-session-crashed-bubble --password-store=basic \
   --disable-translate --disable-features=Translate \
