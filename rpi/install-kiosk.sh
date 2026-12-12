@@ -23,6 +23,14 @@
 # has no keyboard to log in with, and a screen that sleeps mid-shift looks
 # exactly like a dead rig. The rest of the desktop is untouched; the HTTP
 # manager is still reached from a phone or a laptop.
+#
+# ...and the desktop's usual browser must not show the panel too. On the
+# owner's rig (10 Dec 2026) the HTTP manager's Chromium already had live.html
+# open when the kiosk opened its own: two browsers decoding the phone view,
+# and every read about 0.9 s slower. lite/kiosk.sh now stays shut when it sees
+# one already there at boot (and says so in the session's log), and
+# /api/status's `viewers` counts the streams; the closing lines below say it
+# where the owner reads it, so the usual browser goes back to the manager.
 
 set -euo pipefail
 
@@ -93,4 +101,7 @@ the panel opens full screen at the next boot: http://localhost:$PORT/live.html
   to try it now:  env URL=http://localhost:$PORT/live.html bash "$PROJECT/lite/kiosk.sh" &
   to leave it:    Alt+F4 with a keyboard, or ssh in and: pkill -f uberscan-kiosk-profile
   to turn it off: sudo bash rpi/install-kiosk.sh off
+the usual browser should not also show live.html: two panels decoding the phone
+view slow every read. The kiosk stays shut if one is already open at boot, and
+http://localhost:$PORT/api/status says how many are watching ("viewers").
 EOF

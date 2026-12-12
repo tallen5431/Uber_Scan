@@ -235,11 +235,20 @@ ok_('...and opens full screen with no prompt after a power cut',
 # than WAIT the glass showed that page for the shift. Now a server that did not
 # answer gets lite/waiting.html, which asks again by itself (checked in a
 # browser further down); one that answered gets the card, as before.
-def kiosk_opens(url):
+#
+# `running` is what pgrep -af chromium says is running (its "pid command line"
+# lines; none by default), from a pgrep of its own on PATH, so a Chromium on
+# the machine running the suite is never the one seen either.
+def kiosk_opens(url, running=()):
     work = tempfile.mkdtemp()
     try:
         stub = os.path.join(work, 'bin')
         os.makedirs(stub)
+        with open(os.path.join(work, 'running'), 'w') as fh:
+            fh.write(''.join(line + '\n' for line in running))
+        with open(os.path.join(stub, 'pgrep'), 'w') as fh:
+            fh.write('#!/bin/sh\ncat "%s"\n' % os.path.join(work, 'running'))
+        os.chmod(os.path.join(stub, 'pgrep'), 0o755)
         for name in ('chromium-browser', 'chromium'):
             with open(os.path.join(stub, name), 'w') as fh:
                 fh.write('#!/bin/sh\nfor a in "$@"; do last="$a"; done\n'
@@ -250,6 +259,7 @@ def kiosk_opens(url):
         p = subprocess.run(['bash', os.path.join(ROOT, 'lite', 'kiosk.sh')], env=env,
                            capture_output=True, text=True, timeout=30)
         opened = os.path.join(work, 'opened')
+        kiosk_opens.stderr = p.stderr
         return p.returncode, (open(opened).read() if os.path.exists(opened) else None)
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -299,6 +309,44 @@ try:
     eq('...and with the server up, the card\'s own address, as before', kiosk_opens(_live), (0, _live))
     eq('...and a page (install-kiosk.sh opens live.html) is asked at the server\'s root, '
        'and opened as given', kiosk_opens(_live + 'live.html'), (0, _live + 'live.html'))
+
+    # Never a second panel (the owner's rig, 10 Dec 2026): the usual Chromium,
+    # on a profile of its own, already showed live.html when the kiosk opened
+    # another, and the two decoding the phone view slowed every read from
+    # about 1.5 s to about 2.4 s. A Chromium already on this server's panel:
+    # no browser, exit 0, and a line saying why.
+    _port = _up.server_address[1]
+    _usual = '1234 /usr/lib/chromium/chromium --user-data-dir=/home/driver/.config/manager '
+    eq('a Chromium already on the panel (live.html, by localhost): the kiosk opens nothing, '
+       'and exits 0', kiosk_opens(_live + 'live.html',
+                                  [_usual + 'http://localhost:%d/live.html' % _port]), (0, None))
+    ok_('...and says so on stderr (got %r)' % kiosk_opens.stderr.strip()[-160:],
+        'already open in another browser' in kiosk_opens.stderr)
+    eq('...the same by 127.0.0.1, with a query after the page',
+       kiosk_opens(_live + 'live.html', [_usual + 'http://127.0.0.1:%d/live.html?view=screen' % _port]),
+       (0, None))
+    eq('...and the lite card: a Chromium on /lite/lite.html keeps the card\'s kiosk shut',
+       kiosk_opens(_live, [_usual + 'http://localhost:%d/lite/lite.html' % _port]), (0, None))
+    eq('...and one at the card\'s own address keeps it shut too',
+       kiosk_opens(_live, [_usual + '--app=http://127.0.0.1:%d/' % _port,
+                           _usual + 'http://127.0.0.1:%d/' % _port]), (0, None))
+    # ...and what is NOT the panel opens it, as before: the kiosk's own
+    # profile (a browser of its own from an earlier start, which the lock is
+    # for), Chromium's child processes, another page or another port on this
+    # machine, the same page on another machine, and nothing running at all.
+    for _why, _lines in (
+            ('the kiosk\'s own profile',
+             ['77 chromium --kiosk --user-data-dir=/run/user/1000/uberscan-kiosk-profile '
+              'http://localhost:%d/live.html' % _port]),
+            ('a renderer of the usual browser',
+             ['78 /usr/lib/chromium/chromium --type=renderer http://localhost:%d/live.html' % _port]),
+            ('the usual browser at the keypad', [_usual + 'http://localhost:%d/index.html' % _port]),
+            ('the usual browser at the HTTP manager', [_usual + 'http://localhost:9090/']),
+            ('live.html of another port', [_usual + 'http://localhost:%d/live.html' % (_port + 1)]),
+            ('live.html of another machine', [_usual + 'http://192.0.2.7:%d/live.html' % _port]),
+            ('a Chromium with no address', [_usual.strip()])):
+        eq('...not the panel, so the kiosk opens: %s' % _why,
+           kiosk_opens(_live + 'live.html', _lines), (0, _live + 'live.html'))
 finally:
     _up.shutdown()
     _up.server_close()

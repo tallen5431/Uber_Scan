@@ -204,6 +204,11 @@ try:
        shlex.split(value(open(pentry).read(), 'Exec') or ''),
        ['env', 'URL=http://localhost:8080/live.html', 'bash', pkiosk])
     raspi = open(os.path.join(work, 'raspi.log')).read().splitlines()
+    # The owner's rig, 10 Dec 2026: the usual browser already on live.html
+    # when the kiosk opened another, and every read slower. Said at install.
+    ok_('[panel kiosk] ...and says the usual browser should not also show the panel (%r)'
+        % got.stdout[-200:],
+        'should not also show live.html' in got.stdout and '/api/status' in got.stdout)
     eq('[panel kiosk] ...desktop autologin on and blanking off', raspi,
        ['nonint do_boot_behaviour B4', 'nonint do_blanking 1'])
     kiosk_run(PORT='8081')
