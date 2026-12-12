@@ -2747,27 +2747,27 @@ class _Ran(object):
 
 
 eq('under-voltage and throttling, now and since boot',
-   SP.throttling(run=lambda *a, **k: _Ran('throttled=0x50005\n'))[0],
+   SP.throttling(path=None, run=lambda *a, **k: _Ran('throttled=0x50005\n'))[0],
    {'now': ['under-voltage', 'throttled'],
     'sinceBoot': ['under-voltage', 'throttled']})
 # The sticky half alone is the ordinary shape at the end of a shift — a dip at
 # 6pm that is over — and nothing about it is happening now, so the panel, which
 # reads `now`, says nothing.
 eq('a dip that is over is since-boot only',
-   SP.throttling(run=lambda *a, **k: _Ran('throttled=0x80000\n'))[0],
+   SP.throttling(path=None, run=lambda *a, **k: _Ran('throttled=0x80000\n'))[0],
    {'now': [], 'sinceBoot': ['temp limit']})
 eq('a healthy Pi says nothing, and is still an answer rather than a null',
-   SP.throttling(run=lambda *a, **k: _Ran('throttled=0x0\n')),
+   SP.throttling(path=None, run=lambda *a, **k: _Ran('throttled=0x0\n')),
    ({'now': [], 'sinceBoot': []}, None))
 # Cause first, because the panel has room for one word and takes the first:
 # a hot Pi says "temp limit" there, not "throttled", which is only what the
 # firmware did about it.
 eq('every bit has its word, the causes ahead of what was done about them '
-   '(0xf: %r)' % SP.throttling(run=lambda *a, **k: _Ran('throttled=0xf'))[0]['now'],
-   SP.throttling(run=lambda *a, **k: _Ran('throttled=0xf'))[0]['now'],
+   '(0xf: %r)' % SP.throttling(path=None, run=lambda *a, **k: _Ran('throttled=0xf'))[0]['now'],
+   SP.throttling(path=None, run=lambda *a, **k: _Ran('throttled=0xf'))[0]['now'],
    ['under-voltage', 'temp limit', 'throttled', 'capped'])
 eq('...so a Pi capped for heat names the heat first',
-   SP.throttling(run=lambda *a, **k: _Ran('throttled=0xe'))[0]['now'][0],
+   SP.throttling(path=None, run=lambda *a, **k: _Ran('throttled=0xe'))[0]['now'][0],
    'temp limit')
 
 
@@ -2781,15 +2781,65 @@ def _hung(*a, **k):
 
 
 eq('no vcgencmd at all is a null with that said',
-   SP.throttling(run=_missing), (None, 'no vcgencmd on this machine'))
+   SP.throttling(path=None, run=_missing), (None, 'no vcgencmd on this machine'))
 ok_('a vcgencmd that hangs is a null with that said (%r)'
-    % (SP.throttling(run=_hung)[1],),
-    SP.throttling(run=_hung)[0] is None
-    and 'timed out' in (SP.throttling(run=_hung)[1] or ''))
+    % (SP.throttling(path=None, run=_hung)[1],),
+    SP.throttling(path=None, run=_hung)[0] is None
+    and 'timed out' in (SP.throttling(path=None, run=_hung)[1] or ''))
 # A firmware that answers with something else, or fails: no bits invented.
 eq('an answer that is not the throttle word is a null, quoting it',
-   SP.throttling(run=lambda *a, **k: _Ran('error=1 error_msg="Command not registered"', 255)),
+   SP.throttling(path=None, run=lambda *a, **k: _Ran('error=1 error_msg="Command not registered"', 255)),
    (None, 'vcgencmd said \'error=1 error_msg="Command not registered"\''))
+
+# The firmware's file, where the kernel has one (SP.THROTTLED_FILE): the same
+# bits in hex with no "0x", read in place of starting vcgencmd, which was a
+# process started on the camera loop every PI_EVERY.
+_thd = tempfile.mkdtemp()
+_thf = os.path.join(_thd, 'get_throttled')
+with open(_thf, 'w') as _fh:
+    _fh.write('50005\n')
+_th_ran = []
+eq('[throttle] the firmware\'s file is read, and vcgencmd is not started beside it',
+   (SP.throttling(path=_thf, run=lambda *a, **k: _th_ran.append(a) or _Ran('throttled=0x0')),
+    _th_ran),
+   (({'now': ['under-voltage', 'throttled'], 'sinceBoot': ['under-voltage', 'throttled']},
+     None), []))
+with open(_thf, 'w') as _fh:
+    _fh.write('not hex\n')
+eq('[throttle] ...a file that is not a number, or none, leaves it to vcgencmd',
+   [SP.throttling(path=p, run=lambda *a, **k: _Ran('throttled=0x80000\n'))[0]
+    for p in (_thf, os.path.join(_thd, 'nope'))],
+   [{'now': [], 'sinceBoot': ['temp limit']}] * 2)
+# ...and vcgencmd, where it is the answer, never on the thread that asks: the
+# beat's, on the camera loop. Each ask answers with the last answer; the first
+# is a null with its reason.
+_th_threads = []
+_th_go = _threading.Event()
+
+
+def _th_slow(*a, **k):
+    _th_threads.append(_threading.current_thread().name)
+    _th_go.wait(5)
+    return _Ran('throttled=0x50000\n')
+
+
+_tht = SP.Throttling(path=os.path.join(_thd, 'nope'), run=_th_slow)
+_th_t0 = time.monotonic()
+_th_first = _tht()
+_th_took = time.monotonic() - _th_t0
+_th_go.set()
+for _ in range(100):
+    if _tht() != _th_first:
+        break
+    time.sleep(0.02)
+eq('[throttle] with no file, the first ask answers at once with a null and its reason, '
+   'vcgencmd running on a thread of its own',
+   (_th_first, _th_took < 0.5, _threading.current_thread().name not in _th_threads),
+   ((None, SP.Throttling.WAITING), True, True))
+eq('[throttle] ...and a later ask has the answer it brought back',
+   _tht()[0], {'now': [], 'sinceBoot': ['under-voltage', 'throttled']})
+ok_('[throttle] ...which is what PiHealth asks unless it is handed another',
+    isinstance(SP.PiHealth()._throttle, SP.Throttling))
 
 _tdir = tempfile.mkdtemp()
 _tz = os.path.join(_tdir, 'temp')
@@ -2914,7 +2964,7 @@ try:
     SP.log = lambda m: _pw_said.append(m)
     _pw_bits = {'v': '0x0'}
     _pw = SP.PiHealth(every=30.0, temp=lambda: (55.0, None),
-                      throttle=lambda: SP.throttling(run=_vc(_pw_bits['v'])))
+                      throttle=lambda: SP.throttling(path=None, run=_vc(_pw_bits['v'])))
     _pw.sample(0.0)
     _pw_quiet = list(_pw_said)
     _pw_bits['v'] = '0x50005'           # under-voltage and throttled, now and since boot
@@ -3376,6 +3426,50 @@ eq('pictures go beside the journal, not into the repo',
    os.path.dirname(_where), _scanwork)
 
 _card = _np.full((60, 40), 128, dtype=_np.uint8)
+# --- the card pictures, written off the camera loop (SP.ScanWriter) ----------
+#
+# save_scan's JPEG encode, SD write and prune ran on the loop, on the reads
+# that land a row. Handed to a thread now: the loop never waits, the order is
+# kept, a full queue drops the oldest waiting, and the stop writes the rest.
+_sw_go = _threading.Event()
+_sw_done = []
+
+
+def _sw_save(image, offer_id, where, at=None, keep=None, text=None):
+    _sw_go.wait(5)
+    _sw_done.append((offer_id, at, _threading.current_thread().name))
+    return 'path'
+
+
+_sw = SP.ScanWriter(waiting=3, save=_sw_save)
+eq('[scans] no thread until there is a picture to write', _sw._thread, None)
+_sw_took = [_sw.save(np.zeros((4, 4), np.uint8), 'o0', '/nowhere')]
+for _ in range(200):                   # the first taken up by the writer, and stuck
+    if not _sw._queue:
+        break
+    time.sleep(0.01)
+_sw_t0 = time.monotonic()
+_sw_took += [_sw.save(np.zeros((4, 4), np.uint8), 'o%d' % _i, '/nowhere') for _i in range(1, 6)]
+_sw_spent = time.monotonic() - _sw_t0
+ok_('[scans] six pictures handed over while the card is stuck, and the caller never waited '
+    '(%.3f s)' % _sw_spent, _sw_took == [True] * 6 and _sw_spent < 0.5)
+eq('[scans] ...no picture and no offer are not taken', (_sw.save(None, 'x', '/n'),
+                                                        _sw.save(np.zeros(1), '', '/n')),
+   (False, False))
+_sw_go.set()
+_sw.close()
+_sw_ids = [d[0] for d in _sw_done]
+# The first was already on the writer when the rest arrived; of the five that
+# waited behind it, three fit, so the two oldest waiting went.
+eq('[scans] full, the oldest waiting is dropped, the rest written in order, all by the stop '
+   '(%r)' % _sw_ids, (_sw_ids, _sw.dropped), (['o0', 'o3', 'o4', 'o5'], 2))
+eq('[scans] ...on the writer\'s own thread, stamped when each was handed over',
+   (sorted(set(d[2] for d in _sw_done)),
+    all(isinstance(d[1], float) and d[1] <= time.time() for d in _sw_done)),
+   (['scan-writer'], True))
+eq('[scans] ...and once stopped it takes nothing more', _sw.save(np.zeros(1), 'late', '/n'),
+   False)
+
 _first = SP.save_scan(_card, 'offer-a', _where, at=1_700_000_000.0)
 ok_('a card picture is written', bool(_first) and os.path.exists(_first))
 ok_('...named after the offer it belongs to, so the row can find it',
@@ -5011,8 +5105,60 @@ try:
     eq('...and again at the save after that',
        (_saved2['settings'].get('carryTwo'), _saved2['settings'].get('target'),
         _saved2.get('quad')), (True, 30, [[7, 7], [6, 6]]))
-    eq('...through a temporary that does not stay behind', sorted(os.listdir(_cdir)),
-       ['config.json'])
+    eq('...through a temporary that does not stay behind, beside the last good copy',
+       sorted(os.listdir(_cdir)), ['config.json', 'config.json' + SP.CONFIG_BACKUP])
+    with open(_cpath + SP.CONFIG_BACKUP) as _fh:
+        eq('[config] the copy kept is the file as it was before the save replaced it',
+           json.load(_fh).get('quad'), [[9, 9], [8, 8]])
+
+    # A power cut after an unsynced rename leaves the name on an empty or torn
+    # file, and load_config raised at every boot after. Synced now before the
+    # rename, and a file that will not parse is loaded from the copy, loudly.
+    _order = []
+    _real_fsync, _real_replace = SP.os.fsync, SP.os.replace
+    try:
+        SP.os.fsync = lambda fd: (_order.append('fsync'), _real_fsync(fd))[1]
+        SP.os.replace = lambda a, b: (_order.append('replace ' + os.path.basename(b)),
+                                      _real_replace(a, b))[1]
+        _cfg['quad'] = [[5, 5], [4, 4]]
+        SP.save_config(_cpath, _cfg)
+    finally:
+        SP.os.fsync, SP.os.replace = _real_fsync, _real_replace
+    eq('[config] each file is synced before it is renamed into place, and the directory after',
+       _order, ['fsync', 'replace config.json' + SP.CONFIG_BACKUP, 'fsync',
+                'fsync', 'replace config.json', 'fsync'])
+    with open(_cpath, 'w') as _fh:
+        _fh.write('{"quad": [[5, 5], [4')            # torn by the power cut
+    _said_cfg = []
+    _real_log = SP.log
+    try:
+        SP.log = _said_cfg.append
+        _back = SP.load_config(_cpath)
+    finally:
+        SP.log = _real_log
+    eq('[config] a config that will not parse is loaded from the last good copy, and the log '
+       'says so', (_back.get('quad'), len(_said_cfg), 'WARNING' in ''.join(_said_cfg)),
+       ([[7, 7], [6, 6]], 1, True))
+    # The broken file is not the one kept: the next save rewrites the config
+    # whole and leaves the good copy alone.
+    _back['quad'] = [[3, 3], [2, 2]]
+    SP.save_config(_cpath, _back)
+    with open(_cpath + SP.CONFIG_BACKUP) as _fh:
+        _kept = json.load(_fh)
+    with open(_cpath) as _fh:
+        _now_cfg = json.load(_fh)
+    eq('[config] ...a save over the broken file mends it and keeps the good copy as it was',
+       (_now_cfg.get('quad'), _kept.get('quad')), ([[3, 3], [2, 2]], [[7, 7], [6, 6]]))
+    with open(_cpath, 'w') as _fh:
+        _fh.write('')
+    with open(_cpath + SP.CONFIG_BACKUP, 'w') as _fh:
+        _fh.write('nor this')
+    try:
+        SP.load_config(_cpath)
+        _both = 'loaded'
+    except ValueError:
+        _both = 'raised'
+    eq('[config] ...and with neither readable it raises, as it always did', _both, 'raised')
 finally:
     shutil.rmtree(_cdir, ignore_errors=True)
 

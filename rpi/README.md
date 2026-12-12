@@ -10076,6 +10076,13 @@ part); a number sets the slots. `--no-parallel` and the heat guard are
 untouched: they stop the spare threads as before, and the gate has then
 fewer engines to rank.
 
+OpenCV's own pool is held to two threads at import (`pipeline.CV_THREADS`;
+the setup lines say `opencv threads 2`). Left alone it was every core, so
+the phone view's warp on the camera loop was split four ways across cores
+the tesseracts held — 23 ms a frame on the Pi on 10 Dec 2026 against 5–9 on
+the development box. `UBERSCAN_CV_THREADS=4` puts it back as it was; `0` runs
+every OpenCV call on its caller's thread alone.
+
 Accuracy, against cf10ded, over every rendered set this repo draws (the
 1,076 frames under "The rescue's next read is started early", read in pairs —
 two frames at once through `look_many`, each card's links ahead on the spare

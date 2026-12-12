@@ -1611,13 +1611,59 @@ class ScreenRate(object):
         return rate, passes, ms
 
 
+# The last good config beside the config, under this suffix: what the file held
+# the last time save_config replaced it with one that parsed. save_config wrote
+# a .part and renamed it with nothing synced, so a power cut after the rename —
+# the car switched off a minute after the tracker saved — could leave the name
+# pointing at an empty or half-written file once ext4's delayed allocation had
+# lost the data (the rename is a metadata change and can reach the card first).
+# load_config then raised at boot, and the scanner restarted into the same
+# exception until somebody ran calibrate.py again. Now the write is synced
+# before the rename, and a config that will not parse is loaded from this.
+CONFIG_BACKUP = '.bak'
+
+
+def _read_config(path):
+    with open(path) as fh:
+        return json.load(fh)
+
+
 def load_config(path):
     if not os.path.exists(path):
         sys.exit('no %s — run calibrate.py first' % path)
-    with open(path) as fh:
-        cfg = json.load(fh)
+    try:
+        cfg = _read_config(path)
+    except ValueError as e:
+        # Loudly, and every boot it happens: the file is still broken until the
+        # next save rewrites it (save_config writes the whole copy over a file
+        # it cannot parse), and the calibration in use may be one save old.
+        try:
+            cfg = _read_config(path + CONFIG_BACKUP)
+        except (OSError, ValueError):
+            raise e
+        log('WARNING: %s will not parse (%s) — loaded %s, the last good copy; '
+            'the newest saved corners may be missing' % (path, e, path + CONFIG_BACKUP))
     _config_base[path] = copy.deepcopy(cfg)
     return cfg
+
+
+def _write_synced(path, text):
+    """`text` at `path`, whole or not at all: a .part synced to the card, then
+    renamed over it, then the directory synced so the rename is too."""
+    tmp = path + '.part'
+    with open(tmp, 'w') as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    try:
+        fd = os.open(os.path.dirname(os.path.abspath(path)), os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass   # a directory that cannot be synced: the file itself already is
 
 
 _config_error = None
@@ -1673,16 +1719,22 @@ def save_config(path, cfg):
                 disk = json.load(fh)
         except (OSError, ValueError):
             disk = None
+        # The file as it was, taken before the merge below, which changes
+        # `disk` in place: kept as the last good copy (CONFIG_BACKUP).
+        was = json.dumps(disk, indent=2) if isinstance(disk, dict) else None
         if base is None or not isinstance(disk, dict):
             # Nothing to merge onto, or nothing known of what was read: the
             # whole copy, as before.
             out = cfg
         else:
             out = _changes_onto(disk, base, cfg)
-        tmp = path + '.part'
-        with open(tmp, 'w') as fh:
-            json.dump(out, fh, indent=2)
-        os.replace(tmp, path)
+        # The file as it was, kept before it is replaced — only when it
+        # parsed, so a broken one never overwrites the last good copy
+        # (CONFIG_BACKUP). Two small synced writes on the tracker's save, which
+        # comes minutes apart, not per frame.
+        if was is not None:
+            _write_synced(path + CONFIG_BACKUP, was)
+        _write_synced(path, json.dumps(out, indent=2))
         _config_base[path] = copy.deepcopy(cfg)
         _config_error = None
     except Exception as e:
@@ -1754,6 +1806,47 @@ def start_camera(cfg, exposure_us, gain, lens):
     cam.set_controls(ctrls)
     time.sleep(0.5)
     return cam
+
+
+def sensor_view(flat, size, stride):
+    """The sensor's BGR picture over `flat`, the request's buffer as bytes, as
+    a view and not a copy: `size` (w, h) pixels in rows `stride` bytes apart.
+
+    Done here rather than by MappedArray's own reshape, which works only when
+    the stride is a whole number of pixels and else raises: 2328 pixels are
+    6,984 bytes, and a stride padded out past that need not divide by three.
+    Rows `stride` apart with the padding left off the end is a picture OpenCV
+    reads as it is (a Mat with a step), and it is the same pixels make_array
+    copies out."""
+    w, h = int(size[0]), int(size[1])
+    rows = np.asarray(flat)[:h * int(stride)].reshape(h, int(stride))
+    return rows[:, :w * 3].reshape(h, w, 3)
+
+
+def sensor_mapper():
+    """A way onto a request's own sensor buffer, or None where picamera2 has
+    none to import.
+
+    mapper(request, 'main') is a `with` whose value is the frame as
+    sensor_view makes it, valid for as long as the `with` lasts: no copy, and
+    nothing valid after it, because the buffer goes back to the camera on the
+    request's release. The loop composes the phone view inside one (see the
+    call site); every other user of the sensor frame keeps make_array's copy.
+    A function, so the suites — which have no picamera2 — can hand the loop
+    one of their own.
+    """
+    try:
+        from picamera2 import MappedArray
+    except Exception:
+        return None
+    import contextlib
+
+    @contextlib.contextmanager
+    def mapper(request, name):
+        stream = request.config[name]
+        with MappedArray(request, name, reshape=False) as mapped:
+            yield sensor_view(mapped.array, stream['size'], stream['stride'])
+    return mapper
 
 
 _read_error = None
@@ -2360,6 +2453,108 @@ def save_scan(image, offer_id, where, at=None, keep=SCANS_KEEP, text=None):
         return path
     except Exception:
         return None
+
+
+# How many card pictures may wait for the writer below before the oldest
+# waiting is dropped. A card picture is the warped greyscale card, under a
+# megabyte; eight is more than a shift ever queues — one or two land per
+# offer, seconds apart — and few enough that a stuck card holds little memory.
+SCANS_WAITING = 8
+
+
+class ScanWriter(object):
+    """save_scan, off the camera loop, one picture after another.
+
+    Each kept picture was a JPEG encode, a write to the SD card and a listdir
+    and sort of up to SCANS_KEEP names (prune_scans), all on the loop that
+    holds the camera, in digest(), on the reads that land a row — exactly
+    when an offer is up and the live view is being watched. Now the loop hands
+    the picture over and goes on; this thread writes them in the order given,
+    stamped with the moment they were handed over, so the names sort as they
+    did.
+
+    The queue never makes the loop wait. Full, it drops the OLDEST waiting
+    picture, said in the log the first time in a run and counted at close:
+    these are evidence, not the job (save_scan), and a card writing slowly
+    enough to fill it is a card that is failing.
+
+    What it gives up: save() answers whether the picture was taken, not
+    whether it reached the disk, so the once-per-offer marks (`doubt_kept_for`,
+    `unparsed_kept_for`) are set when it is handed over, and a write that then
+    fails is not tried again on a later read of the same card.
+
+    Journal rows are NOT moved here, and that is a choice. The loop asks the
+    answer of every row it writes: `landed`, and OfferLog's `landed_id`, are
+    "this row is on the card", and the health line's "recorded", the offer
+    told to the panel and the pictures above are all decided off it. An append
+    answered later would make each of those a promise — the "8 cards seen, 8
+    recorded" with nothing on disk that `landed_id` was built to stop (digest,
+    the comment at `landed`). A row is a few hundred bytes, fsynced, once or
+    twice an offer: 0.2 ms median on the development box's disk (Journal.append),
+    the Pi's card not measured. The pictures were the larger cost, and the one
+    that could move without changing what any answer means.
+
+    Started on the first picture, so a rig that keeps none has no thread.
+    close() writes what is waiting, for up to `timeout` seconds.
+    """
+
+    def __init__(self, waiting=SCANS_WAITING, save=None):
+        self.waiting = waiting
+        self._save = save or save_scan
+        self._cond = threading.Condition(threading.Lock())
+        self._queue = []
+        self._thread = None
+        self._closing = False
+        self.dropped = 0
+        self.written = 0
+
+    def save(self, image, offer_id, where, keep=SCANS_KEEP, text=None):
+        """Hand one picture over; True when it was taken. Never blocks."""
+        if image is None or not offer_id:
+            return False
+        job = (image, offer_id, where, time.time(), keep, text)
+        said = False
+        with self._cond:
+            if self._closing:
+                return False
+            if len(self._queue) >= self.waiting:
+                self._queue.pop(0)
+                self.dropped += 1
+                said = self.dropped == 1
+            self._queue.append(job)
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name='scan-writer',
+                                                daemon=True)
+                self._thread.start()
+            self._cond.notify()
+        if said:
+            log('card pictures are arriving faster than the SD card takes them: '
+                'the oldest waiting is dropped (said once; counted at the stop)')
+        return True
+
+    def _run(self):
+        while True:
+            with self._cond:
+                while not self._queue and not self._closing:
+                    self._cond.wait()
+                if not self._queue:
+                    return
+                image, offer_id, where, at, keep, text = self._queue.pop(0)
+            if self._save(image, offer_id, where, at=at, keep=keep, text=text):
+                self.written += 1
+
+    def close(self, timeout=5.0):
+        """Write what is waiting, then stop; never longer than `timeout`."""
+        with self._cond:
+            self._closing = True
+            self._cond.notify()
+            thread = self._thread
+        if thread is not None:
+            thread.join(timeout)
+            if thread.is_alive():
+                log('card pictures: %d still unwritten at the stop' % len(self._queue))
+        if self.dropped:
+            log('card pictures: %d dropped this run, the writer behind' % self.dropped)
 
 
 def log(message):
@@ -3675,8 +3870,10 @@ STALL_AGAIN = 600.0
 
 
 # How often to ask the Pi how hot it is and whether it is throttling. The
-# temperature is a file read; the throttling is a process (vcgencmd), which is
-# not worth starting on every four-second beat — and need not be, because the
+# temperature is a file read; the throttling is a file read too where the
+# kernel has THROTTLED_FILE, and a process where it has not (vcgencmd, on a
+# thread of its own: Throttling), which is not worth starting on every
+# four-second beat — and need not be, because the
 # firmware's own since-boot bits remember a dip between two samples. Thirty
 # seconds can lose WHEN a supply sagged, never WHETHER it did.
 PI_EVERY = 30.0
@@ -3826,14 +4023,47 @@ def cpu_temp(path=THERMAL):
         return None, str(e) or e.__class__.__name__
 
 
-def throttling(run=subprocess.run):
+# Where the firmware's throttle word is a file, on the kernels that have it:
+# raspberrypi's firmware driver puts the same 32 bits vcgencmd prints there, in
+# hex with no "0x". Read in place of vcgencmd whenever it is there, because a
+# file is a read and vcgencmd is a process — and it was a process started on
+# the camera loop, from the beat, every PI_EVERY: a fork and exec of a few
+# milliseconds on a Pi with four tesseracts, Chromium and node already beside
+# it (the 10 Dec 2026 review), while the live view waited for it.
+THROTTLED_FILE = '/sys/devices/platform/soc/soc:firmware/get_throttled'
+
+
+def _throttle_words(bits):
+    return {'now': [w for b, w in THROTTLE_BITS if bits >> b & 1],
+            'sinceBoot': [w for b, w in THROTTLE_BITS if bits >> (b + 16) & 1]}
+
+
+def throttled_file(path=THROTTLED_FILE):
+    """(words, None) off the firmware's file, or None when it cannot be read:
+    no such file on this kernel, or one that does not hold a hex number. None
+    and not a null with a reason, because the answer then is vcgencmd's, and
+    that one says why when it has none either."""
+    if not path:
+        return None
+    try:
+        with open(path) as fh:
+            return _throttle_words(int(fh.read().strip(), 16)), None
+    except (OSError, ValueError):
+        return None
+
+
+def throttling(run=subprocess.run, path=THROTTLED_FILE):
     """({now, sinceBoot}, None) or (None, why).
 
-    `run` is injected so the suite can hand it what a real Pi answers. On
-    anything that is not a Pi there is no vcgencmd, and the answer is None
-    with that said rather than an empty list, which would read as "checked,
-    and fine".
+    The firmware's file first (THROTTLED_FILE), then vcgencmd. `run` is
+    injected so the suite can hand it what a real Pi answers, and `path` so it
+    can say there is no file. On anything that is not a Pi there is neither,
+    and the answer is None with that said rather than an empty list, which
+    would read as "checked, and fine".
     """
+    got = throttled_file(path)
+    if got is not None:
+        return got
     try:
         done = run(['vcgencmd', 'get_throttled'], capture_output=True,
                    text=True, timeout=1.0)
@@ -3845,9 +4075,45 @@ def throttling(run=subprocess.run):
     if done.returncode != 0 or not found:
         return None, 'vcgencmd said %r' % ((done.stdout or done.stderr or '')
                                            .strip()[:80])
-    bits = int(found.group(1), 16)
-    return {'now': [w for b, w in THROTTLE_BITS if bits >> b & 1],
-            'sinceBoot': [w for b, w in THROTTLE_BITS if bits >> (b + 16) & 1]}, None
+    return _throttle_words(int(found.group(1), 16)), None
+
+
+class Throttling(object):
+    """What PiHealth asks for the throttle word, off the camera loop.
+
+    The file is read in place, on whatever thread asks: it is a read of a few
+    bytes. With no file, vcgencmd runs on a thread of its own, one at a time,
+    and each ask answers with the last answer it gave — so a sample carries
+    the word from the sample before, PI_EVERY late. That costs nothing the
+    firmware does not already keep: its since-boot bits remember a sag between
+    two samples (PI_EVERY), and the guard and the phone view's rate move on a
+    thirty-second sample anyway. Before the first answer the word is a null
+    with that said, as it must be beside every null.
+    """
+
+    WAITING = 'vcgencmd asked, no answer yet'
+
+    def __init__(self, path=THROTTLED_FILE, run=subprocess.run):
+        self.path, self._run = path, run
+        self._lock = threading.Lock()
+        self._last = (None, self.WAITING)
+        self._asking = None
+
+    def __call__(self):
+        got = throttled_file(self.path)
+        if got is not None:
+            return got
+        with self._lock:
+            if self._asking is None or not self._asking.is_alive():
+                self._asking = threading.Thread(target=self._ask, name='vcgencmd',
+                                                daemon=True)
+                self._asking.start()
+            return self._last
+
+    def _ask(self):
+        got = throttling(run=self._run, path=None)
+        with self._lock:
+            self._last = got
 
 
 class HeatGuard(object):
@@ -3912,8 +4178,11 @@ class PiHealth(object):
     the phone view's rate rises and falls on the figure the row carries.
     """
 
-    def __init__(self, every=PI_EVERY, temp=cpu_temp, throttle=throttling):
-        self.every, self._temp, self._throttle = every, temp, throttle
+    def __init__(self, every=PI_EVERY, temp=cpu_temp, throttle=None):
+        # Its own Throttling unless one is given: vcgencmd, where it is the
+        # answer, runs off the loop that calls sample() (THROTTLED_FILE).
+        self.every, self._temp = every, temp
+        self._throttle = Throttling() if throttle is None else throttle
         self.at = None
         self.last = None
         self.guard = HeatGuard()
@@ -6461,6 +6730,9 @@ def main():
         % ('%d — at most that many tesseracts at once, a card read first, then the '
            'rescue\'s links, then the map label' % PL.ocr_slots() if PL.ocr_slots()
            else 'off (UBERSCAN_OCR_SLOTS=0) — every engine reads when its thread asks'))
+    # ...and how wide OpenCV splits a warp (PL.CV_THREADS), asked of OpenCV
+    # rather than of the constant, so an override in the environment shows.
+    log('setup: opencv threads %d (UBERSCAN_CV_THREADS sets another)' % cv2.getNumThreads())
     log('setup: exposure %dus (%s), gain %.2f (%s)'
         % (exposure_us,
            'a whole number of 60/120/240Hz cycles, so the screen should not band'
@@ -6751,6 +7023,8 @@ def main():
     # longer than a restart takes, so starting empty meant coming back to the
     # same offer and recording it twice.
     scans_where = scan_dir(args.journal)
+    # ...written off the loop, one after another (ScanWriter).
+    scan_writer = ScanWriter()
     offer_log = None
     if not args.no_journal:
         offer_log = JR.OfferLog(
@@ -7797,9 +8071,9 @@ def main():
         if why == NO_JOURNEY and offer_log is not None \
                 and parsed.get('episode') is not None \
                 and parsed.get('episode') != unparsed_kept_for:
-            if save_scan(out.get('fitted'), 'ep%d' % parsed['episode'],
-                         os.path.join(scans_where, UNPARSED_DIR),
-                         text=out.get('text') or ''):
+            if scan_writer.save(out.get('fitted'), 'ep%d' % parsed['episode'],
+                                os.path.join(scans_where, UNPARSED_DIR),
+                                text=out.get('text') or ''):
                 unparsed_kept_for = parsed['episode']
         tally = health.report(now, tracker, scanner, pi.last)
         note_tally(tally)
@@ -8018,15 +8292,15 @@ def main():
             # nothing new, and that is the right moment to skip: the card has
             # not changed and neither would its picture.
             if args.keep_scans and landed and offer_log.id:
-                save_scan(out.get('fitted'), offer_log.id, scans_where,
-                          keep=args.keep_scans)
+                scan_writer.save(out.get('fitted'), offer_log.id, scans_where,
+                                 keep=args.keep_scans)
             # ...and, flag or no flag, the read the reader was unsure of. Once
             # per offer: the first doubtful landing is the evidence, and a card
             # read twenty times would otherwise be twenty pictures of one guess.
             if landed and offer_log.id and offer_log.id != doubt_kept_for \
                     and doubted(written):
-                if save_scan(out.get('fitted'), offer_log.id,
-                             os.path.join(scans_where, DOUBT_DIR)):
+                if scan_writer.save(out.get('fitted'), offer_log.id,
+                                    os.path.join(scans_where, DOUBT_DIR)):
                     doubt_kept_for = offer_log.id
             # ...and say which offer that is, once per card rather than once
             # per read. The driving screen holds it so the driver can mark it
@@ -8836,6 +9110,35 @@ def main():
                     if auto_gain.too_dim
                     else 'there is enough light again')
 
+    def compose(frame, scale):
+        """This pass's live view written from `frame`, the sensor's (scale
+        None) or the preview's, and its clock taken. The loop's own values for
+        the pass — the view asked for, who is watching — are read as they
+        stand when it is called."""
+        nonlocal last_snapshot
+        composed_at = time.monotonic()
+        write_snapshot(frame, cfg, args.snapshot, quad=scanner.quad,
+                       roi=scanner.crop_box, card=inset.get(now),
+                       scale=scale, found=found_box,
+                       # The phone view only when somebody is asking for it. A
+                       # read composes a snapshot too, and one written on the
+                       # reader's schedule to a page nobody has open should not
+                       # be the expensive kind.
+                       view=want_view if seen_by else VIEW_SCENE,
+                       screen_quality=screen_quality)
+        # Every frame published while the phone view was asked for, whichever
+        # picture it fell back to: the rate that viewer got.
+        if viewing_phone:
+            screen_rate.published((time.monotonic() - composed_at) * 1000.0)
+        # The frame's own clock, not the clock after composing it. Composing
+        # costs a few milliseconds and charging them to the next interval makes
+        # every period that much longer than asked.
+        last_snapshot = now
+
+    # The phone view's way onto the camera's own buffer (sensor_mapper), or
+    # None, and then every phone-view frame is a copy as it always was.
+    map_sensor = sensor_mapper()
+
     def hand_over(frame, now, backstop):
         """A read due on this frame handed to the reader: the partner frame
         captured, the read's clocks, which box it reads (the whole screen
@@ -9285,7 +9588,33 @@ def main():
                 # asking, `watching()` says so and this goes back to the
                 # preview.
                 want_sensor = due and seen_by and want_view == VIEW_SCREEN
-                if do_read or want_sensor:
+                # ...but a phone view no read wants is composed straight off
+                # the request's own buffer, here, before the release below
+                # hands that buffer back to the camera, and no twelve-megabyte
+                # copy is made for it. make_array copies the whole 2328x1748
+                # frame, and it was made for every phone-view frame, outside
+                # the 23 ms the compose measured on the owner's Pi (10 Dec
+                # 2026), to be warped down to an 800px picture and dropped.
+                # What nothing may do is keep the buffer: write_snapshot warps
+                # out of it into a picture of its own and returns, and nothing
+                # else is handed it — not `frame`, and not the richer snap's
+                # `full_frame`, which on these passes keeps the last read's
+                # frame, the newest copy there is. A mapping that fails falls
+                # back to the copy, said once.
+                composed = False
+                if want_sensor and not do_read and map_sensor is not None:
+                    try:
+                        with map_sensor(request, 'main') as view:
+                            compose(view, None)
+                        composed = True
+                    except Exception as e:
+                        map_sensor = None
+                        log('phone view: the camera\'s buffer could not be '
+                            'mapped (%s: %s); copying each frame as before'
+                            % (type(e).__name__, e))
+                if composed:
+                    frame, preview_scale = None, None
+                elif do_read or want_sensor:
                     # picamera2's "RGB888" hands back B, G, R ordered arrays,
                     # which is exactly what OpenCV expects. The name is the odd
                     # one out.
@@ -9293,47 +9622,47 @@ def main():
                     if not lite:
                         full_frame = {'frame': frame, 'at': time.time(), 'source': 'sensor'}
                 else:
-                    # Copied, because `luma` is a view onto the request's own
-                    # buffer and the request is released a few lines below —
-                    # after which that memory goes back to the camera to be
-                    # filled again. 300KB, against the 12MB this branch exists
-                    # to avoid.
-                    frame, preview_scale = luma.copy(), track_scale
+                    # Not copied again: make_buffer is already a copy (picamera2
+                    # builds it with np.array over the mapped buffer and unmaps
+                    # it before returning), so `luma` is not a view onto the
+                    # request's memory and outlives the release below as it is.
+                    # It was copied a second time here, 300KB a frame for
+                    # nothing.
+                    frame, preview_scale = luma, track_scale
             finally:
                 request.release()
 
-            # Before the partner capture below, not after it. Waiting for the
-            # next sensor frame and copying twelve megabytes of it is the
-            # longest thing left on this loop now that the reading has moved
-            # off — measured, it was the whole difference between a worst-case
-            # 61ms gap in the live view and a 113ms one. The picture costs the
-            # same either way; it just arrives at the start of that stretch
-            # instead of at the end of it.
-            if args.snapshot and (due or do_read):
-                composed_at = time.monotonic()
-                write_snapshot(frame, cfg, args.snapshot, quad=scanner.quad,
-                               roi=scanner.crop_box, card=inset.get(now),
-                               scale=preview_scale, found=found_box,
-                               # The phone view only when somebody is asking for
-                               # it. A read composes a snapshot too, and one
-                               # written on the reader's schedule to a page
-                               # nobody has open should not be the expensive
-                               # kind.
-                               view=want_view if seen_by else VIEW_SCENE,
-                               screen_quality=screen_quality)
-                # Every frame published while the phone view was asked for,
-                # whichever picture it fell back to: the rate that viewer got.
-                if viewing_phone:
-                    screen_rate.published((time.monotonic() - composed_at) * 1000.0)
-                # The frame's own clock, not the clock after composing it.
-                # Composing costs a few milliseconds and charging them to the
-                # next interval makes every period that much longer than asked.
-                last_snapshot = now
+            # The read is handed over first, the picture after it.
+            #
+            # The snapshot was composed on the read's frame BEFORE the read
+            # went out, so every read waited for the compose: 23 ms a frame on
+            # the owner's Pi (10 Dec 2026), on top of the partner frame's
+            # capture inside hand_over. The reader keeps its own reference to
+            # the frame, and composing beside it changes nothing it reads.
+            #
+            # What the picture pays is the partner capture. Composing before
+            # it was chosen for the live view: waiting for the next sensor
+            # frame and copying twelve megabytes of it is the longest thing on
+            # this loop, and measured, it was the whole difference between a
+            # worst-case 61ms gap in the live view and a 113ms one. On a paired
+            # read's pass that gap is back, once a read, while the view is at
+            # fifteen anyway (SCREEN_FPS_COOL's `reading`) — reads come first.
+            #
+            # Not with --no-thread: there submit IS the read, a second and more
+            # on the loop, and the picture would arrive after it. It goes
+            # first there, as it always did.
+            handed = False
+            if do_read and reader.threaded:
+                hand_over(frame, now, backstop)
+                handed = True
+            if args.snapshot and (due or do_read) and not composed:
+                compose(frame, preview_scale)
 
             if not do_read:
                 continue
 
-            hand_over(frame, now, backstop)
+            if not handed:
+                hand_over(frame, now, backstop)
             if not reader.threaded and collect():
                 break
         # Out of the loop by its own `break`: the display window was closed,
@@ -9352,6 +9681,8 @@ def main():
             updown.stop()
         HO.end_pass()
         reader.close()
+        # ...and the card pictures still waiting, written before the stop.
+        scan_writer.close()
         map_labels.close()
         if map_bands is not None:
             map_bands.close()

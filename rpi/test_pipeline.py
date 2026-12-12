@@ -2219,6 +2219,24 @@ eq('[slots] UBERSCAN_OCR_SLOTS: a whole number at or above 0 is the slots, anyth
    'default',
    [PL._slots_from_env(2, {'UBERSCAN_OCR_SLOTS': v}) for v in ('0', '3', ' 1 ', '-1', 'two', '')],
    [0, 3, 1, 2, 2, 2])
+# OpenCV's own pool, held at import (PL.CV_THREADS): left alone it is every
+# core, and each warp on the loop split four ways across cores the tesseracts
+# hold. Asked of a fresh interpreter, since this one's count is whatever the
+# import set, and the override has to be read at that import too.
+eq('[cv threads] UBERSCAN_CV_THREADS: a whole number at or above 0 is the count, anything else '
+   'the default',
+   [PL._cv_threads_from_env(2, {'UBERSCAN_CV_THREADS': v}) for v in ('0', '3', ' 1 ', '-1', 'x', '')],
+   [0, 3, 1, 2, 2, 2])
+_cvprobe = ('import sys; sys.path.insert(0, %r); import pipeline, cv2; print(cv2.getNumThreads())'
+            % os.path.dirname(os.path.abspath(__file__)))
+import subprocess as _sp  # noqa: E402
+_cvenv = dict(os.environ)
+_cvenv.pop('UBERSCAN_CV_THREADS', None)
+eq('[cv threads] importing the pipeline holds OpenCV to two threads, not every core, and the '
+   'environment can say otherwise',
+   [_sp.run([sys.executable, '-c', _cvprobe], capture_output=True, text=True,
+            env=dict(_cvenv, **extra)).stdout.strip() for extra in ({}, {'UBERSCAN_CV_THREADS': '3'})],
+   ['2', '3'])
 eq('[slots] four by default, one engine per core: at two the rescue\'s links waited for the box\'s '
    'reads and the rescue took 50% longer (rpi/README.md); the label below the paired read\'s two',
    (PL.OCR_SLOTS, PL.LABEL_BELOW, PL._SLOTS.label_below), (4, 2, 2))

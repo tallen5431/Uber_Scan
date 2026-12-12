@@ -79,17 +79,69 @@ CAP = (2328, 1748)
 
 
 class Request(object):
+    """One capture, as picamera2's CompletedRequest behaves for the loop.
+
+    make_buffer and make_array are copies, as picamera2's are (np.array over
+    the mapped buffer). The sensor buffer itself is only reached through
+    MAPPER below, and is wiped on release — the camera filling it again — so
+    anything that kept it past the release reads a black frame."""
+
+    config = {'main': {'size': CAP, 'stride': CAP[0] * 3 + 64}}
+
     def __init__(self, cam):
         self.cam = cam
+        self.buffer = None
+        self.released = False
 
     def make_buffer(self, name):
-        return self.cam.lores.tobytes()
+        got = np.array(self.cam.lores, dtype=np.uint8)
+        SENSOR['lores'] = got
+        return got
 
     def make_array(self, name):
+        SENSOR['copies'] += 1
         return self.cam.frame.copy()
 
+    def sensor(self):
+        """The main stream's buffer, rows padded past the picture as a real
+        stride can be: made on the first ask, as the camera would have it."""
+        if self.buffer is None:
+            stride = self.config['main']['stride']
+            rows = np.zeros((CAP[1], stride), np.uint8)
+            rows[:, :CAP[0] * 3] = self.cam.frame.reshape(CAP[1], CAP[0] * 3)
+            self.buffer = rows.ravel()
+        return self.buffer
+
     def release(self):
-        pass
+        self.released = True
+        if self.buffer is not None:
+            self.buffer[:] = 0
+
+
+# What the loop did with the sensor this run: make_array's copies, the passes
+# composed through MAPPER, and the newest preview buffer handed out.
+SENSOR = {'copies': 0, 'mapped': 0, 'lores': None, 'live': []}
+
+
+class _Mapped(object):
+    def __init__(self, request, name):
+        self.request = request
+
+    def __enter__(self):
+        SENSOR['mapped'] += 1
+        req = self.request
+        self.view = SP.sensor_view(req.sensor(), CAP, req.config['main']['stride'])
+        SENSOR['live'].append(self.view)
+        return self.view
+
+    def __exit__(self, *exc):
+        SENSOR['live'] = [v for v in SENSOR['live'] if v is not self.view]
+        return False
+
+
+def MAPPER():
+    """What scan_pi.sensor_mapper() answers on a Pi, for a FakeCam's requests."""
+    return _Mapped
 
 
 # A sensor's noise, as far as the stall watch can tell: the lowest bit of half
@@ -277,7 +329,7 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
         planners=None,
         freeze_at=None, stall_say=None, empty=None, noise=True, offer_dim=None,
         ring=1, stall_again=None, offer=None, real_look=None, found_for=None,
-        pi=None, dark_for=None, scenes=None, shake=None):
+        pi=None, dark_for=None, scenes=None, shake=None, mapped=True):
     """Run main() with the reader answering texts_for_call(n, k) for frame k of
     read call n (1-based). `hang_from`: read calls from this one on never
     return — on the reader's thread only, with `hang_on_loop` False, so a read
@@ -319,6 +371,13 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
     result is each read handed over as (whole screen or not, skip_dark).
     `scenes`: the card's screen changing once it is up — see FakeCam, and
     `shake` there.
+    `mapped`: the loop given a way onto the request's own sensor buffer
+    (MAPPER), as picamera2 gives it on a Pi; False is a rig without one, where
+    every phone-view frame is make_array's copy. `order` in the result is each
+    read handed over, ('submit', whether the snapshot just before it was of
+    that read's frame), and each snapshot written, ('snap', of the frame just
+    handed over, composed on a live mapped buffer, made from the preview's own
+    buffer); `sensor` is make_array's copies and the mapped composes.
     Returns the journal rows, the announcements, the alive beats and what rode
     them, the log lines, how many reads were asked of the reader and how many
     it began, the exception main() raised, if any, and the handoff directory —
@@ -410,7 +469,14 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
 
     # (`meta`, the loop's clocks for the read — scan_pi's ReadTimes — is
     # recorded too, and passed on as the loop handed it.)
+    order = []
+    # One reference each, not a list of frames: a run writes hundreds of
+    # 12 MB pictures.
+    last = {'read': None, 'snap': None}
+
     def submit(self, frames, now, geom, meta=None):
+        order.append(('submit', frames[0] is last['snap']))
+        last['read'] = frames[0]
         submitted[0] += 1
         skip_darks.append((bool(getattr(geom, 'whole', False)),
                            getattr(geom, 'skip_dark', None)))
@@ -569,6 +635,19 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
         real_sleep(min(s, 0.01))
 
     time.sleep = bounded
+    SENSOR.update(copies=0, mapped=0, lores=None, live=[])
+    real_mapper, real_write = SP.sensor_mapper, SP.write_snapshot
+    SP.sensor_mapper = MAPPER if mapped else (lambda: None)
+
+    def write(frame, *a, **k):
+        order.append(('snap', frame is last['read'],
+                      any(frame is v for v in SENSOR['live']),
+                      SENSOR['lores'] is not None
+                      and np.may_share_memory(frame, SENSOR['lores'])))
+        last['snap'] = frame
+        return real_write(frame, *a, **k)
+
+    SP.write_snapshot = write
     sys.argv = ['scan_pi', '--config', config, '--json', '--snapshot', '',
                 '--journal', journal] + list(extra_argv)
     raised = None
@@ -594,6 +673,7 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
         SP.ALIVE_EVERY = was_alive_every
         SP.PHONE_HOLD, SP.GPS_HOLD, SP.GPS.Phone, SP.STALL_SAY, SP.STALL_AGAIN = was_holds
         SP.PiHealth = was_pi
+        SP.sensor_mapper, SP.write_snapshot = real_mapper, real_write
         if was_handoff is None:
             os.environ.pop(HO.ENV_DIR, None)
         else:
@@ -607,7 +687,8 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
                 logs=logs, alive=alive, dropoffs=dropoffs, verdicts=verdicts,
                 settings=said_settings, config=config, wholes=wholes, crops=crops,
                 raised=raised, handoff=handoff, finder=finder[0], skip_darks=skip_darks,
-                metas=metas)
+                metas=metas, order=order,
+                sensor=dict(copies=SENSOR['copies'], mapped=SENSOR['mapped']))
 
 
 def _stall_note_age(handoff):
@@ -1339,9 +1420,19 @@ _crop = TC.blank()[:400, :300].copy()
 # Until a doubtful row has landed, not for a fixed four seconds: under the full
 # runner's load four seconds was not always enough for one row, and every
 # check below then failed for want of a card rather than for the code.
-r12 = run(lambda n, k: DECIMAL_GUESS, seconds=30.0, fitted=_crop,
-          until=lambda rows, ann, calls: any(not r.get('kind') and SP.doubted(r)
-                                             for r in rows))
+# ...and written off the camera loop (scan_pi.ScanWriter): which thread saved
+# each picture is recorded.
+_saved_on, _real_save_scan = [], SP.save_scan
+SP.save_scan = lambda *a, **k: (_saved_on.append(threading.current_thread().name),
+                                _real_save_scan(*a, **k))[1]
+try:
+    r12 = run(lambda n, k: DECIMAL_GUESS, seconds=30.0, fitted=_crop,
+              until=lambda rows, ann, calls: any(not r.get('kind') and SP.doubted(r)
+                                                 for r in rows))
+finally:
+    SP.save_scan = _real_save_scan
+eq('[scans] the doubtful card\'s picture was written by the scan writer, not the camera loop',
+   sorted(set(_saved_on)), ['scan-writer'])
 _dd = os.path.join(os.path.dirname(r12['config']), 'scans', SP.DOUBT_DIR)
 _kept = sorted(os.listdir(_dd)) if os.path.isdir(_dd) else []
 _doubted = sorted(set(row['id'] for row in r12['rows']
@@ -4920,6 +5011,69 @@ _scap = _screen_run(40.0, seconds=3.0, argv=['--screen-fps', '12'],
                     until=lambda rows, ann, calls: False)
 eq('[screen] --screen-fps 12 is the cap on every frame\'s decision',
    sorted(set(a[2] for a in _scap['asked'])), [12.0])
+
+# --- the phone view off the camera's own buffer, and the read before it -------
+#
+# The owner's Pi, 10 Dec 2026: one phone-view frame composed in 23 ms, and
+# before that every one of them copied the whole 2328x1748 sensor frame
+# (make_array) whether a read wanted it or not. Now a pass no read wants
+# composes inside the request's own buffer (scan_pi.sensor_mapper) before the
+# release, and only a read copies. MAPPER's buffer is wiped on release, so a
+# compose made after it would be black, and `order` says each snapshot was
+# made while its buffer was live.
+_sv_rows = np.arange(4 * 20, dtype=np.uint8)            # 4 rows, 6 px, stride 20
+_sv = SP.sensor_view(_sv_rows, (6, 4), 20)
+eq('[mapped] sensor_view is the picture over the padded rows, a view and not a copy',
+   (_sv.shape, bool(np.shares_memory(_sv, _sv_rows)),
+    _sv[1, 0].tolist(), _sv[3, 5].tolist()),
+   ((4, 6, 3), True, [20, 21, 22], [75, 76, 77]))
+_msnaps = [o for o in _scool['order'] if o[0] == 'snap']
+eq('[mapped] the phone-view passes no read wanted were composed on the live buffer, '
+   'every one, and none on a dead one (%d mapped, %d snapshots)'
+   % (_scool['sensor']['mapped'], len(_msnaps)),
+   (_scool['sensor']['mapped'] > 10, sum(1 for o in _msnaps if o[2])),
+   (True, _scool['sensor']['mapped']))
+ok_('[mapped] ...and the sensor was copied only for the reads: %d copies for %d reads, '
+    'each at most a frame and its partner' % (_scool['sensor']['copies'], _scool['submitted']),
+    0 < _scool['sensor']['copies'] <= 2 * _scool['submitted'])
+_sfall = _screen_run(40.0, seconds=4.0, mapped=False, until=lambda rows, ann, calls: False)
+ok_('[mapped] with no way onto the buffer the phone view is the copy, as before: %d copies '
+    'for %d reads, nothing mapped, and the view still went out (%d snapshots)'
+    % (_sfall['sensor']['copies'], _sfall['submitted'],
+       sum(1 for o in _sfall['order'] if o[0] == 'snap')),
+    _sfall['sensor']['mapped'] == 0
+    and _sfall['sensor']['copies'] > 2 * _sfall['submitted'] + 10
+    and sum(1 for o in _sfall['order'] if o[0] == 'snap') > 10)
+
+# The read is handed over before its frame is composed: the compose had every
+# read waiting for it.
+_rorder = _scool['order']
+_read_snaps = [i for i, o in enumerate(_rorder) if o[0] == 'snap' and o[1]]
+ok_('[order] each read\'s own frame is composed after the read is handed over, never before '
+    '(%d reads, %d composed after their hand-over)' % (_scool['submitted'], len(_read_snaps)),
+    _read_snaps and all(i > 0 and _rorder[i - 1][0] == 'submit' for i in _read_snaps)
+    and not any(o[0] == 'submit' and o[1] for o in _rorder))
+# ...but with --no-thread the hand-over is the read, on the loop: the picture
+# goes first there, or it would wait the whole read.
+_snt = _screen_run(40.0, seconds=4.0, argv=['--no-thread'],
+                   until=lambda rows, ann, calls: calls >= 3)
+eq('[order] ...and with --no-thread the picture goes first, as it always did',
+   (len([o for o in _snt['order'] if o[0] == 'submit']) >= 2,
+    all(o[1] for o in _snt['order'] if o[0] == 'submit')), (True, True))
+
+# The scene view is made from the preview buffer make_buffer already copied,
+# not from another copy of it: picamera2's make_buffer is np.array over the
+# mapped buffer.
+_scene_snap = os.path.join(tempfile.mkdtemp(), 'live.jpg')
+_scn = run(lambda n, k: WHOLE, seconds=3.0, extra_argv=['--snapshot', _scene_snap],
+           until=lambda rows, ann, calls: False)
+# (A read's pass composes from the read's own sensor copy; every other pass
+# with nobody watching is the preview's.)
+_scn_prev = [o for o in _scn['order'] if o[0] == 'snap' and not o[1]]
+ok_('[mapped] the scene view is drawn from the preview buffer as handed over, not a second '
+    'copy of it (%d of %d preview snapshots)' % (sum(1 for o in _scn_prev if o[3]),
+                                                 len(_scn_prev)),
+    _scn_prev and all(o[3] for o in _scn_prev) and os.path.exists(_scene_snap))
 
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d loop checks passed' % ok)
