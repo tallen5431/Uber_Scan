@@ -1052,6 +1052,9 @@
   .trends .cellpanel .cpfig { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px;
                               font-variant-numeric: tabular-nums; margin: 4px 0; }
   .trends svg .ruler { stroke: var(--go); stroke-width: 1.5; stroke-dasharray: 4 3; }
+  .trends svg .tlcur { stroke: var(--text); stroke-width: 1; opacity: .6; }
+  .trends .tlread { margin: 2px 0; font-size: 14px; font-variant-numeric: tabular-nums; min-height: 1.4em; }
+  .trends #trSerHr, .trends #trSerMi { cursor: crosshair; touch-action: pan-y; }
   .trends svg .taken { fill: none; stroke: var(--text); stroke-width: 1.6; }
   .trends .legend i.ring { width: 9px; height: 9px; border-radius: 50%; background: transparent;
                            border: 1.6px solid var(--text); }
@@ -2027,7 +2030,20 @@
          folded here with the pay spread, and By day / By week sits beside
          the charts it groups. -->
     <details class="trfold" id="trOverTime">
-      <summary><h4>Each day or week <em>· the figures, good per hour, pay spread, app share</em></h4></summary>
+      <summary><h4>Over time <em>· every offer, then each day or week: the figures, good per hour, pay spread, app share</em></h4></summary>
+      <!-- Every offer over time (the owner, Dec 2026): the raw offers, one
+           dot each, $/hr above and $/mi below on one time axis, with a
+           running typical line; a tap reads one offer's date, time and
+           figures. -->
+      <h4>Every offer over time <em>· $/hr and $/mi, pay before costs</em></h4>
+      <div class="legend"><span><i class="uber"></i>Uber</span><span><i class="dash"></i>DoorDash</span>
+        <span><i class="ring"></i>taken</span><span><i></i>typical (running)</span>
+        <span><i class="ruler"></i>good</span></div>
+      <div class="chart" id="trSerHr"></div>
+      <div class="chart" id="trSerMi"></div>
+      <p class="tlread" id="trSerRead" aria-live="polite">Tap the chart to read an offer.</p>
+      <p class="hint" id="trSerNote"></p>
+
       <div class="chips" id="trBy" role="group" aria-label="Group these charts by">
         <span class="lbl">Group these charts:</span>
         <button type="button" data-by="day" aria-pressed="true">By day</button>
@@ -8700,7 +8716,8 @@
     // is written (the reporting review's T6): a width read after the chart
     // before it was written forced a layout per chart, a dozen a draw.
     var wcache = Object.create(null);
-    var WIDTH_HOSTS = ['trHourly', 'trGood', 'trDaily', 'trSpread', 'trShare', 'trMixMin', 'trMixMi', 'trScatter',
+    var WIDTH_HOSTS = ['trHourly', 'trGood', 'trDaily', 'trSpread', 'trShare', 'trSerHr', 'trSerMi',
+                       'trMixMin', 'trMixMi', 'trScatter',
                        'trRateChart', 'trQuality'];
     function readWidths() {
       wcache = Object.create(null);
@@ -8969,7 +8986,10 @@
     function drawOverTime() {
       var pb = periodsOf(st.by), rows = got.rows;
       overDirty = false;
-      ['trGood', 'trDaily', 'trSpread', 'trShare'].forEach(function (id) { wcache[id] = $(id).clientWidth; });
+      ['trGood', 'trDaily', 'trSpread', 'trShare', 'trSerHr', 'trSerMi'].forEach(function (id) {
+        wcache[id] = $(id).clientWidth;
+      });
+      drawOfferSeries(rows);
       drawGood(rows, pb.keys);
       drawDaily(pb.keys, pb.line);
       drawSpread(pb.keys, pb.line);
@@ -9380,7 +9400,7 @@
        squares are coloured); the rest — how it is worked out — goes to the
        one "How this is measured" fold, under the chart's name. */
     var HOW_ORDER = ['trOvWhen', 'trOvWhere', 'trGridNote', 'trHourNote', 'trCalNote', 'trTimeNote', 'trThirdsNote',
-                     'trSameNote', 'trDailyNote', 'trGoodNote', 'trWeekNote', 'trPaidNote', 'trScatterNote'];
+                     'trSameNote', 'trSerNote', 'trDailyNote', 'trGoodNote', 'trWeekNote', 'trPaidNote', 'trScatterNote'];
     var HOW = Object.create(null);
     function how(id, title, text) {
       HOW[id] = { title: title, text: text };
@@ -9958,6 +9978,134 @@
         });
       });
     }
+
+    /* Every offer over time: one dot an offer, on the time it was read, in
+       two panels sharing the axis ($/hr above, $/mi below), Uber and
+       DoorDash in their colours, a ring on the ones taken, the running
+       typical over them and, on $/hr, the range's good line. Both axes stop
+       at the 99th percentile, as the scatter's do, and say how many went
+       past. A tap or a pointer on either panel reads the nearest offer in
+       time: its date, time, $/hr, $/mi and pay. */
+    var oseries = null;
+    function drawOfferSeries(rows) {
+      var tl = oseries = T.offerSeries(rows, 3000);
+      var read = $('trSerRead');
+      if (!tl.points.length) {
+        $('trSerHr').innerHTML = ''; $('trSerMi').innerHTML = '';
+        read.textContent = 'No offer in this range has a $/hr or $/mi.';
+        $('trSerNote').textContent = '';
+        return;
+      }
+      var t0 = tl.from, t1 = tl.to === tl.from ? tl.from + 3600000 : tl.to;
+      var span = t1 - t0, L = 44, R = 10;
+      // Time ticks: hours within a day or two, else dates spaced to fit.
+      function ticks(W) {
+        var room = Math.max(2, Math.floor((W - L - R) / 70)), out = [];
+        if (span <= 2 * 86400000) {
+          var hs = [1, 2, 3, 4, 6, 12].filter(function (h) { return span / (h * 3600000) <= room; })[0] || 12;
+          var d = new Date(t0); d.setMinutes(0, 0, 0);
+          for (var t = d.getTime(); t <= t1; t += 3600000) {
+            var h = new Date(t).getHours();
+            // Midnight carries the new date, so a night across it reads as two days.
+            var dt = new Date(t);
+            if (t >= t0 && h % hs === 0) out.push([t, h === 0 ? MONTHS[dt.getMonth()] + ' ' + dt.getDate() : hourWords(h)]);
+          }
+        } else {
+          var days = Math.ceil(span / 86400000), every = Math.max(1, Math.ceil(days / room));
+          var d0 = new Date(t0); d0.setHours(12, 0, 0, 0);
+          for (var k = 0; k <= days + 1; k += every) {
+            var dd = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + k, 12);
+            if (dd.getTime() >= t0 - 43200000 && dd.getTime() <= t1 + 43200000) {
+              out.push([dd.getTime(), MONTHS[dd.getMonth()] + ' ' + dd.getDate()]);
+            }
+          }
+        }
+        return out;
+      }
+      function panel(host, idx, key, H, label, fmt, axis, ruler) {
+        var W = widthOf(host), Tp = 8, B = 20;
+        var vals = tl.points.map(function (p) { return p[idx]; }).filter(function (v) { return v !== null; })
+          .sort(function (a, b) { return a - b; });
+        var top = vals.length ? vals[Math.floor((vals.length - 1) * 0.99)] : 1;
+        var sy = scale([0, top].concat(ruler !== null ? [ruler] : []), { min: 0 });
+        var x = function (t) { return L + (t - t0) / (t1 - t0) * (W - L - R); };
+        var y = function (v) { return Tp + (H - Tp - B) - (Math.min(v, sy.hi) - sy.lo) / (sy.hi - sy.lo) * (H - Tp - B); };
+        var s = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="'
+          + esc(label) + ' of every offer over time">';
+        sy.ticks.forEach(function (t) {
+          s += '<line class="grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(t).toFixed(1) + '" y2="' + y(t).toFixed(1)
+            + '"/><text x="' + (L - 4) + '" y="' + (y(t) + 4).toFixed(1) + '" text-anchor="end">' + esc(axis(t)) + '</text>';
+        });
+        ticks(W).forEach(function (k) {
+          s += '<text x="' + x(k[0]).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(k[1]) + '</text>';
+        });
+        s += '<text x="' + (L + 2) + '" y="' + (Tp + 10) + '">' + esc(label) + '</text>';
+        var over = 0;
+        tl.points.forEach(function (p) {
+          var v = p[idx];
+          if (v === null) return;
+          if (v > sy.hi) over += 1;
+          var cls = p[4] === 'doordash' ? 'dashdot' : 'uberdot';
+          s += '<circle class="' + cls + '" cx="' + x(p[0]).toFixed(1) + '" cy="' + y(v).toFixed(1) + '" r="2" fill-opacity=".55"/>';
+          if (p[5]) s += '<circle class="taken" cx="' + x(p[0]).toFixed(1) + '" cy="' + y(v).toFixed(1) + '" r="3.6"/>';
+        });
+        if (ruler !== null) {
+          s += '<line class="ruler" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(ruler).toFixed(1) + '" y2="' + y(ruler).toFixed(1) + '"/>';
+        }
+        var med = tl.med[key];
+        if (med.length > 1) {
+          // A new sitting lifts the pen: the line never crosses the hours off.
+          s += '<path class="med" d="' + med.map(function (m, i) {
+            return (i && med[i - 1][2] === m[2] ? 'L' : 'M') + x(m[0]).toFixed(1) + ' ' + y(m[1]).toFixed(1);
+          }).join('') + '"/>';
+        }
+        s += '<line class="tlcur" x1="0" x2="0" y1="' + Tp + '" y2="' + (H - B) + '" visibility="hidden"/>';
+        host.innerHTML = s + '</svg>';
+        host.setAttribute('data-l', L); host.setAttribute('data-w', W);
+        return over;
+      }
+      var overHr = panel($('trSerHr'), 1, 'perHour', 180, '$/hr', FMT.perHour, AXIS.perHour, cut());
+      var overMi = panel($('trSerMi'), 2, 'perMile', 140, '$/mi', FMT.perMile, AXIS.perMile, null);
+      read.textContent = 'Tap the chart to read an offer.';
+      note('trSerNote', 'Every offer over time', 'Each dot an offer at the moment it was read: its $/hr above, its $/mi'
+        + ' below, before costs. ' + (tl.points.length < tl.of ? tl.points.length + ' of ' + tl.of
+        + ' drawn, evenly through time; the line is worked from all of them. ' : '')
+        + 'The line is the running typical, the median of the ' + tl.win + ' offers around each point. '
+        + (overHr || overMi ? (overHr + overMi) + ' past the 99th percentile sit on the top edge. ' : '')
+        + 'Good is this range\'s top ' + (got.ruler ? got.ruler.top : 20) + '% by $/hr.');
+    }
+    // The nearest offer in time to a tap or pointer on either panel.
+    function readOfferSeries(e) {
+      var host = e.currentTarget;
+      if (!oseries || !oseries.points.length) return;
+      var svg = host.querySelector('svg');
+      if (!svg) return;
+      var box = svg.getBoundingClientRect(), W = Number(host.getAttribute('data-w')), L = Number(host.getAttribute('data-l'));
+      var px = (e.clientX - box.left) * (W / Math.max(1, box.width));
+      var t0 = oseries.from, t1 = oseries.to === oseries.from ? oseries.from + 3600000 : oseries.to;
+      var t = t0 + (px - L) / (W - L - 10) * (t1 - t0);
+      var pts = oseries.points, lo = 0, hi = pts.length - 1;
+      while (lo < hi) { var mid = (lo + hi) >> 1; if (pts[mid][0] < t) lo = mid + 1; else hi = mid; }
+      var best = lo > 0 && Math.abs(pts[lo - 1][0] - t) < Math.abs(pts[lo][0] - t) ? lo - 1 : lo;
+      var p = pts[best], d = new Date(p[0]);
+      var hh = d.getHours(), mm = d.getMinutes();
+      $('trSerRead').textContent = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getDay()] + ' '
+        + MONTHS[d.getMonth()] + ' ' + d.getDate() + ', ' + ((hh % 12) || 12) + ':' + (mm < 10 ? '0' : '') + mm
+        + (hh < 12 ? ' AM' : ' PM') + ' · ' + (p[1] !== null ? FMT.perHour(p[1]) + '/hr' : '—/hr') + ' · '
+        + (p[2] !== null ? FMT.perMile(p[2]) + '/mi' : '—/mi') + (p[3] !== null ? ' · ' + FMT.pay(p[3]) : '')
+        + (p[4] ? ' · ' + (p[4] === 'doordash' ? 'DoorDash' : 'Uber') : '') + (p[5] ? ' · taken' : '');
+      ['trSerHr', 'trSerMi'].forEach(function (id) {
+        var h = $(id), cur = h.querySelector('.tlcur');
+        if (!cur) return;
+        var w = Number(h.getAttribute('data-w')), l = Number(h.getAttribute('data-l'));
+        var cx = (l + (p[0] - t0) / (t1 - t0) * (w - l - 10)).toFixed(1);
+        cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); cur.setAttribute('visibility', 'visible');
+      });
+    }
+    ['trSerHr', 'trSerMi'].forEach(function (id) {
+      $(id).addEventListener('click', readOfferSeries);
+      $(id).addEventListener('pointermove', function (e) { if (e.pointerType === 'mouse') readOfferSeries(e); });
+    });
 
     function drawScatter(rows) {
       var sc = T.scatter(rows, 4000), host = $('trScatter');

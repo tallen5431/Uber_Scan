@@ -2402,6 +2402,68 @@
     return { points: out, of: pts.length, labels: labels };
   }
 
+  /* --- every offer over time ---------------------------------------------------
+   *
+   * The owner, Dec 2026: "a chart ... so I can see how metrics change over
+   * time from raw data, showing the time, date, $/mi and $/hr of offers".
+   * Every other chart on the tab is a summary (a day, a week, a weekday x
+   * hour); this is the offers themselves, in the order they came.
+   *
+   * Points [t, $/hr, $/mi, pay, app, taken] for every counted offer with
+   * either rate, in time order, thinned evenly past `max` as the scatter is.
+   * Beside them, a running typical (the median of the `win` offers centred on
+   * each, never the thinned ones): one dot is one card and a week of them is
+   * a cloud, so the line is what says whether the cloud moved. The window
+   * scales with the range (a fortieth of the offers, 5 to 51) so a week and a
+   * quarter both get a line that bends with the days and not with each card.
+   * The line is kept to at most `max` / 4 points for the same reason the dots
+   * are thinned: a path of twelve thousand corners draws no better than one
+   * of three hundred. */
+  var SITTING_GAP = 2 * 3600000;
+  function offerSeries(rows, max) {
+    var pts = rows.filter(function (r) {
+      return r.ok && (r.perHour !== null || r.perMile !== null);
+    }).slice().sort(function (a, b) { return a.t - b.t; });
+    var n = pts.length;
+    var win = Math.max(5, Math.min(51, Math.round(n / 40)));
+    if (win % 2 === 0) win += 1;
+    var stride = max && n > max / 4 ? Math.ceil(n / (max / 4)) : 1;
+    // Each sitting on its own: a gap of SITTING_GAP or more between two
+    // offers ends one. The first render drew the typical line straight across
+    // every night and pulled each evening's first figures toward the night
+    // before's, which reads as a change that never happened on the road.
+    var sit = [], k = 0;
+    for (var a = 0; a < n; a++) {
+      if (a && pts[a].t - pts[a - 1].t >= SITTING_GAP) k += 1;
+      sit.push(k);
+    }
+    function running(key) {
+      var out = [], half = (win - 1) / 2, lo = 0;
+      for (var i = 0; i < n; i += stride) {
+        while (sit[lo] !== sit[i]) lo += 1;
+        var hi = i;
+        while (hi + 1 < n && sit[hi + 1] === sit[i]) hi += 1;
+        var v = [];
+        for (var j = Math.max(lo, i - half); j <= Math.min(hi, i + half); j++) {
+          if (pts[j][key] !== null) v.push(pts[j][key]);
+        }
+        // Fewer than half the window's offers with this rate is no typical
+        // (a sitting shorter than the window asks half of what it has).
+        if (v.length && v.length * 2 >= Math.min(win, hi - lo + 1)) {
+          out.push([pts[i].t, r2(q(sorted(v), 0.5)), sit[i]]);
+        }
+      }
+      return out;
+    }
+    var count = max && n > max ? max : n, step = n / Math.max(1, count), points = [];
+    for (var x = 0; x < count; x++) {
+      var r = pts[Math.floor(x * step)];
+      points.push([r.t, r.perHour, r.perMile, r.pay, r.app, r.taken]);
+    }
+    return { points: points, of: n, win: win, med: { perHour: running('perHour'), perMile: running('perMile') },
+             from: n ? pts[0].t : null, to: n ? pts[n - 1].t : null };
+  }
+
   /* --- CSV -------------------------------------------------------------------
    *
    * For a spreadsheet, and Excel in particular (the owner, Nov 2026: "could the
@@ -3090,7 +3152,7 @@
     onlinePieces: onlinePieces, cellDetail: cellDetail,
     periods: periods, hoursBy: hoursBy, onlineHoursBy: onlineHoursBy, goodPerHour: goodPerHour, hourly: hourly, monthsOf: monthsOf,
     grid: grid, calendar: calendar, fit3: fit3, rateFit: rateFit, rateCard: rateCard,
-    compare: compare, scatter: scatter, csvPeriods: csvPeriods, csvHourly: csvHourly,
+    compare: compare, scatter: scatter, offerSeries: offerSeries, csvPeriods: csvPeriods, csvHourly: csvHourly,
     BOM: BOM, safeCell: safeCell, hourLabel: hourLabel, offersCsv: offersCsv, OFFER_COLUMNS: OFFER_COLUMNS,
     CSV_TOP: CSV_TOP, F_REOFFER: F_REOFFER,
     specialDays: specialDays, specialDayOf: specialDayOf, leaveOut: leaveOut, findWindows: findWindows,

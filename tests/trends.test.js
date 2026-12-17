@@ -279,6 +279,36 @@ function offer(x) {
   var sc = T.scatter(mrows, 50);
   eq('the scatter is thinned evenly past its cap, and says how many it was', [sc.points.length, sc.of, sc.labels],
      [50, 108, ['2026-03']]);
+  /* --- every offer over time --- */
+  var tl = T.offerSeries(mrows, 40);
+  var counted = mrows.filter(function (r) { return r.ok && (r.perHour !== null || r.perMile !== null); });
+  eq('every offer over time: thinned to its cap, says how many it was, oldest to newest',
+     [tl.points.length, tl.of, tl.from, tl.to],
+     [40, counted.length, Math.min.apply(null, counted.map(function (r) { return r.t; })),
+      Math.max.apply(null, counted.map(function (r) { return r.t; }))]);
+  ok('...each point its time, $/hr, $/mi, pay, app and taken, in time order',
+     tl.points.every(function (p, i) { return p.length === 6 && (!i || tl.points[i - 1][0] <= p[0]); }));
+  ok('...a running typical for each rate, its window odd and between 5 and 51',
+     tl.med.perHour.length > 1 && tl.med.perMile.length > 1 && tl.win % 2 === 1 && tl.win >= 5 && tl.win <= 51);
+  var flat = T.readRows(T.rowsOf(month)).map(function (r) { return r; });
+  var all = T.offerSeries(flat, 0);
+  ok('...uncapped, every counted offer is a point', all.points.length === all.of && all.of === counted.length);
+  var same = [0, 1, 2, 3, 4, 5, 6].map(function (i) {
+    return { t: Date.UTC(2026, 2, 2, 18) + i * 60000, ok: true, perHour: 20, perMile: 1.5, pay: 10, app: 'uber', taken: false };
+  });
+  eq('...seven offers at $20/hr and $1.50/mi: a typical of exactly that',
+     [T.offerSeries(same, 0).med.perHour.map(function (m) { return m[1]; }).every(function (v) { return v === 20; }),
+      T.offerSeries(same, 0).med.perMile[0][1]], [true, 1.5]);
+  var two = same.concat(same.map(function (r) {
+    return { t: r.t + 5 * 3600000, ok: true, perHour: 40, perMile: 3, pay: 20, app: 'uber', taken: false };
+  }));
+  var twoMed = T.offerSeries(two, 0).med.perHour;
+  eq('...two sittings five hours apart: each its own typical, never the other\'s, and marked apart',
+     [twoMed.filter(function (m) { return m[2] === 0; }).every(function (m) { return m[1] === 20; }),
+      twoMed.filter(function (m) { return m[2] === 1; }).every(function (m) { return m[1] === 40; }),
+      twoMed.length], [true, true, 14]);
+  eq('...and no offer, no points and no line', [T.offerSeries([], 100).points.length, T.offerSeries([], 100).from], [0, null]);
+
   var csv = T.csvPeriods(dailies, T.goodPerHour(mrows, [], 'day', 25), 'day', 25).split('\n');
   eq('the daily CSV: a header and a line a day', [csv[0].split(',').slice(0, 4), csv.length - 2],
      [['day', 'offers', 'counted', 'pay_p25'], 12]);
