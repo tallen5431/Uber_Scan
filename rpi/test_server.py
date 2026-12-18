@@ -17261,6 +17261,43 @@ finally:
     stop(proc)
 shutil.rmtree(_sddir, ignore_errors=True)
 
+# --- a roll mid-shift ----------------------------------------------------------
+# rpi/journal.py moved a full journal to `.1` at 18:19 on 18 Dec 2026, and the
+# offers page then said "3 offers" for a day of driving: the server read the
+# live file only. `.1` is read in front of it while its last row is under a
+# month old; one older than that, and `.2`, are not.
+_rdir = tempfile.mkdtemp()
+_rj = os.path.join(_rdir, 'journal.jsonl')
+write(_rj + '.1', [offer(10 + i, NOW - (5 - i) * 3600000) for i in range(4)])
+write(_rj, [offer(20 + i, NOW - (3 - i) * 60000) for i in range(3)])
+write(_rj + '.2', [offer(30, NOW - 90 * 86400000)])
+proc, base = start({'SCANNER': '0'}, _rj)
+try:
+    _rg = get(base, '/api/journal?days=2')
+    eq('[roll] after a roll mid-shift, the offers before it are still on the page: the archive, then the live file',
+       (_rg['count'], _rg['total']), (7, 7))
+    write(_rj, [offer(23, NOW - 30000)], mode='a')
+    eq('[roll] ...and an offer appended after it joins them, the archive read once and kept',
+       get(base, '/api/journal?days=2')['count'], 8)
+finally:
+    stop(proc)
+_old = NOW / 1000.0 - 40 * 86400
+os.utime(_rj + '.1', (_old, _old))
+proc, base = start({'SCANNER': '0'}, _rj)
+try:
+    eq('[roll] an archive whose last row is over a month old is not read: the live file alone',
+       get(base, '/api/journal?days=0')['count'], 4)
+finally:
+    stop(proc)
+proc, base = start({'SCANNER': '0', 'LITE': '1'}, os.path.join(_rdir, 'journal.jsonl'))
+os.utime(_rj + '.1', None)
+try:
+    eq('[roll] ...and lite reads the live file only, whatever the archive holds',
+       get(base, '/api/journal?days=2')['count'], 4)
+finally:
+    stop(proc)
+shutil.rmtree(_rdir, ignore_errors=True)
+
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d server checks passed' % ok)
 sys.exit(1 if bad else 0)

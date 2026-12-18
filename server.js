@@ -10910,7 +10910,56 @@ function failedRequest(req, res, release) {
   };
 }
 
+/* The live file, then the newest archive while it is still in reach.
+ *
+ * rpi/journal.py moves the live file to `.1` past MAX_BYTES, and this read
+ * only the live file. On 18 Dec 2026 the rig's journal rolled at 18:19 in the
+ * middle of a shift: the offers page said "3 offers" for a day of driving,
+ * Today and every range before it lost everything older than the roll, and
+ * nothing was gone — it was all in `.1`, unread (AUDITS.md's "The order
+ * record's reach is the journal's"). So `.1` is read in front of the live
+ * file until its last row is ARCHIVE_REACH_MS old: the thirty-day window,
+ * the busiest range a page asks for by default, crosses a roll for at most
+ * that long, and after it the parse is the live file's alone again, as it
+ * was. The worst case is the archive plus a month of live file, about
+ * 64MB + 25MB, against the 64MB the rig parsed every day before the roll.
+ * `.2` and older are not read: a year of driving is the NucBox copy's job,
+ * which server.js there appends and never rolls. Lite reads the live file
+ * only — a Zero has no offers page and no memory for 64MB it will not show. */
+var ARCHIVE_REACH_MS = 31 * 86400000;
+var archiveCache = null;
+function readArchive(done) {
+  if (LITE) return done([], 0);
+  var file = JOURNAL_PATH + '.1';
+  fs.stat(file, function (statErr, st) {
+    // No archive, or one that will not stat: the live file is still the
+    // answer. An unreadable archive never takes the offers page down with it.
+    if (statErr || Date.now() - st.mtimeMs > ARCHIVE_REACH_MS) { archiveCache = null; return done([], 0); }
+    var c = archiveCache;
+    if (c && c.ino === st.ino && c.size === st.size && c.mtime === st.mtimeMs) return done(c.rows, c.torn);
+    fs.readFile(file, function (readErr, buf) {
+      if (readErr) { archiveCache = null; return done([], 0); }
+      var rows = [], torn = { n: 0 };
+      // An archive is finished: its last line is whole, or it never will be,
+      // and either way it is counted as torn rather than held as pending.
+      parseLines(buf.toString('utf8'), rows, torn);
+      archiveCache = { ino: st.ino, size: st.size, mtime: st.mtimeMs, rows: rows, torn: torn.n };
+      done(rows, torn.n);
+    });
+  });
+}
+
 function readJournalNow(done) {
+  readLiveNow(function (rows, err, torn) {
+    if (!rows) return done(rows, err, torn);
+    readArchive(function (older, olderTorn) {
+      // A new array: neither cache's own is ever handed out to be pushed on.
+      done(older.length ? older.concat(rows) : rows, err, (torn || 0) + olderTorn);
+    });
+  });
+}
+
+function readLiveNow(done) {
   fs.stat(JOURNAL_PATH, function (statErr, st) {
     if (statErr) {
       journalCache = null;
@@ -10952,7 +11001,7 @@ function readJournalNow(done) {
             journalCache = null;
             // ...and not readJournal: this call already owns the queue, so
             // going back through the front door would park it behind itself.
-            return readJournalNow(done);
+            return readLiveNow(done);
           }
           buf = buf.slice(mark.length);
         }
