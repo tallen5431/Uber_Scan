@@ -162,7 +162,19 @@ function offline() {
   eq('labels: the big one always, a small one on top of it never, one with room kept',
      F.declutter([{ x: 100, y: 100, w: 40, h: 20, rank: 74 }, { x: 110, y: 104, w: 30, h: 20, rank: 12 },
                   { x: 300, y: 100, w: 30, h: 20, rank: 11 }]), [0, 2]);
-  eq('badge sizes by how many', [F.sizeOf(10), F.sizeOf(20), F.sizeOf(74)], ['s', 'm', 'l']);
+  eq('badge sizes by how many, and a third the steps counting the cards\' places',
+     [F.sizeOf(10), F.sizeOf(20), F.sizeOf(74), F.sizeOf(6, true), F.sizeOf(7, true), F.sizeOf(17, true)],
+     ['s', 'm', 'l', 's', 'm', 'l']);
+  // The places the cards have named (/api/offered's rows).
+  var off = F.offeredPlaces(gotP, A.chainOf, [['Pretend Pizza (Harrowen Sq)', 33.9001, -44.5001, 3],
+    ['Fancy Steakhouse', 33.95, -44.49, 1], ['Taco Town', 33.9300, -44.4799, 2], ['Nowhere Diner', 33.9, -44.5, 1], 'junk']);
+  eq('offered: a card ties its place, its count kept; two near branches or a name not mapped tie none',
+     [off.places, off.only[idx0('Pretend Pizza')], off.only[idx0('Fancy Steakhouse')], off.tied, off.offers], [2, 3, 1, 4, 7]);
+  eq('...and the counts at six on a Monday then hold those places only',
+     F.openCounts(gotP, c, on(1, 18), off.only).map(function (o) { return o.shown; }), [1, 1]);
+  eq('...and the next area\'s address is one of them',
+     F.nearestBig(gotP, c, F.openCounts(gotP, c, on(1, 12), off.only), 33.9000, -44.5300, on(1, 12), 1, off.only).addr,
+     '12 Harrowen Square, Harrowen');
   var nb = F.nearestBig(gotP, c, null, 33.9000, -44.5300, on(1, 12), 5);
   eq('the nearest big area from 2.7 km west: east, its address to type, and how many',
      [nb.area.id, nb.toward, nb.addr, nb.by, nb.shown, nb.inside], [1, 'E', '12 Harrowen Square, Harrowen', 'Pretend Pizza', 6, false]);
@@ -297,6 +309,11 @@ async function get(srv, u) {
       row('b', now - 7200000, [{ name: 'Pretend Pizza', at: { lat: 33.90003, lon: -44.49999 }, visited: true }]),
       row('c', now - 7200000, [{ name: 'Taco Town', at: { lat: 33.93, lon: -44.48 }, visited: true }], { places: false }),
       row('d', now - 200 * 86400000, [{ name: 'Taco Town', at: { lat: 33.93, lon: -44.48 }, visited: true }])
+      , JSON.stringify({ id: 'x1', at: now - 3000000, pay: 9, pickup: 'Pretend Pizza', lat: 33.9001, lon: -44.5002, gpsOk: true })
+      , JSON.stringify({ id: 'x2', at: now - 2900000, pay: 7, pickup: 'Pretend Pizza #2', lat: 33.9012, lon: -44.4991, gpsOk: true })
+      , JSON.stringify({ id: 'x3', at: now - 2800000, pay: 7, pickup: 'Taco Town', lat: 33.93, lon: -44.48, gpsOk: false })
+      , JSON.stringify({ id: 'x4', at: now - 2700000, pay: 7, pickup: 'Burger Barn', lat: 33.9, lon: -44.5, gpsOk: true })
+      , JSON.stringify({ kind: 'mark', id: 'x4', hidden: true, at: now - 2600000 })
     ].join('\n') + '\n');
     var orders = await serve({ JOURNAL: J });
     var orderLite = await serve({ JOURNAL: J, LITE: '1' });
@@ -305,6 +322,10 @@ async function get(srv, u) {
       eq('/api/pickups: one spot where two orders started (at the first pin), no unreached, placeless or old pickup, and no pay',
          g.body && g.body.spots, [{ lat: 33.90003, lon: -44.49999, name: 'Pretend Pizza', n: 2 }]);
       eq('...and lite has no map to mark', (await get(orderLite, '/api/pickups')).status, 404);
+      g = await get(orders, '/api/offered');
+      eq('/api/offered: each card\'s pickup where the car was, one row per chain and 500 m, no hidden row, no unfixed one',
+         g.body && g.body.rows, [['Pretend Pizza', 33.9, -44.5, 2]]);
+      eq('...and lite has none', (await get(orderLite, '/api/offered')).status, 404);
     } finally {
       await Promise.all([orders.stop(), orderLite.stop()]);
     }

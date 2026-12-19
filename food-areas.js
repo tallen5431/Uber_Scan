@@ -462,10 +462,12 @@
   }
   // Each area's places that are not known to be shut at `when`, and of
   // those how many the map knows are open.
-  function openCounts(places, clustered, when) {
+  // With `only` (offeredPlaces' set), only the places the cards have named.
+  function openCounts(places, clustered, when, only) {
     return clustered.areas.map(function (a) {
       var open = 0, unknown = 0;
       a.members.forEach(function (n) {
+        if (only && !only[n]) return;
         var o = openAt(places[n].hours, when);
         if (o === true) open++; else if (o === null) unknown++;
       });
@@ -495,7 +497,11 @@
     return kept;
   }
   // A badge's size from its count: three steps, so the eye finds the big ones.
-  function sizeOf(count) { return count >= 50 ? 'l' : count >= 20 ? 'm' : 's'; }
+  // Counting only the places on the cards (`offered`), a third the steps.
+  function sizeOf(count, offered) {
+    return offered ? (count >= 17 ? 'l' : count >= 7 ? 'm' : 's')
+      : (count >= 50 ? 'l' : count >= 20 ? 'm' : 's');
+  }
 
   /* --- where the next big area is -------------------------------------------
    *
@@ -509,6 +515,9 @@
    * (Settled, the heat map; AUDITS.md: "where to sit and wait" is a claim
    * the offers cannot make). Inside such an area already, it says so. */
   var BIG_OPEN = 20;
+  // ...and counting only the places the cards have named, which on the
+  // invented index were about a third of them.
+  var BIG_OFFERED = 8;
   var POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
   function compass(lat1, lon1, lat2, lon2) {
     var y = Math.sin((lon2 - lon1) * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180);
@@ -521,20 +530,22 @@
   // way from (lat, lon), whether the car is in it, and an address in it —
   // a place with a street address, the one nearest the area's middle and
   // not shut at `when`; else the area's best-known name.
-  function describeArea(places, clustered, counts, i, lat, lon, when) {
+  function describeArea(places, clustered, counts, i, lat, lon, when, only) {
     var a = clustered.areas[i];
     if (!a || !fixed(lat, lon)) return null;
     var d = metres(lat, lon, a.lat, a.lon), addr = null, by = null, addrM = Infinity;
     a.members.forEach(function (n) {
       var p = places[n];
       var m = metres(a.lat, a.lon, p.lat, p.lon);
-      if (p.addr && m < addrM && (!when || openAt(p.hours, when) !== false)) { addrM = m; addr = p.addr; by = p.name; }
+      if (p.addr && m < addrM && (!only || only[n]) && (!when || openAt(p.hours, when) !== false)) {
+        addrM = m; addr = p.addr; by = p.name;
+      }
     });
     return { area: a, index: i, shown: counts ? counts[i].shown : a.count, metres: d,
              inside: d <= a.spanM, toward: compass(lat, lon, a.lat, a.lon),
              addr: addr, by: by || a.names[0] || null };
   }
-  function nearestBig(places, clustered, counts, lat, lon, when, minOpen) {
+  function nearestBig(places, clustered, counts, lat, lon, when, minOpen, only) {
     if (!fixed(lat, lon)) return null;
     var min = minOpen || BIG_OPEN, best = -1, bestEdge = Infinity;
     clustered.areas.forEach(function (a, i) {
@@ -543,7 +554,7 @@
       var edge = Math.max(0, metres(lat, lon, a.lat, a.lon) - a.spanM);
       if (edge < bestEdge) { bestEdge = edge; best = i; }
     });
-    return best < 0 ? null : describeArea(places, clustered, counts, best, lat, lon, when);
+    return best < 0 ? null : describeArea(places, clustered, counts, best, lat, lon, when, only);
   }
   /* The area a tap at (lat, lon) means (the owner, 19 Dec 2026: "it would be
      good if it also worked by tapping the region so I can see on the map
@@ -563,10 +574,38 @@
     return best;
   }
 
+  /* --- the places the cards have named -------------------------------------
+   *
+   * The owner, 19 Dec 2026: "it should be based on scanned offers, and the
+   * list of places can be expanded if a new restaurant is scanned from an
+   * uber card". OpenStreetMap lists pharmacies, bars and kitchens that are on
+   * no delivery app; the cards say which send work. `rows` are the server's
+   * /api/offered: [pickup, lat, lon, n], a card's pickup and where the car
+   * was. Each is tied by branchFinder — the nearest branch when clearly the
+   * one, never a guess between two — and the set of places so tied is what
+   * the maps count. A new restaurant on a card joins it at the next ask.
+   * Returns { only: {placeIndex: offers}, places: how many, tied, rows }. */
+  var OFFERED_MIN = 30;
+  function offeredPlaces(places, keyOf, rows, finder) {
+    var find = finder || branchFinder(places, keyOf), only = {}, tied = 0, total = 0, count = 0;
+    (rows || []).forEach(function (r) {
+      if (!Array.isArray(r) || typeof r[0] !== 'string') return;
+      var n = typeof r[3] === 'number' ? r[3] : 1;
+      total += n;
+      var got = find(r[0], r[1], r[2]);
+      if (got.place < 0) return;
+      tied += n;
+      if (!only[got.place]) count++;
+      only[got.place] = (only[got.place] || 0) + n;
+    });
+    return { only: only, places: count, tied: tied, offers: total };
+  }
+
   return { FORMAT: FORMAT, LINK_M: LINK_M, MIN_PLACES: MIN_PLACES, NEAR_M: NEAR_M,
            VISIT_M: VISIT_M, REACH_M: REACH_M, APART: APART, sameName: sameName, words: words,
            GROUP: GROUP, metres: metres, read: read, cluster: cluster, locator: locator,
            branchFinder: branchFinder, visits: visits, openAt: openAt, openCounts: openCounts,
            declutter: declutter, sizeOf: sizeOf, BIG_OPEN: BIG_OPEN, compass: compass,
-           nearestBig: nearestBig, describeArea: describeArea, areaNear: areaNear };
+           nearestBig: nearestBig, describeArea: describeArea, areaNear: areaNear,
+           offeredPlaces: offeredPlaces, OFFERED_MIN: OFFERED_MIN, BIG_OFFERED: BIG_OFFERED };
 }));

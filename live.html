@@ -8687,10 +8687,12 @@
         liveFood = { places: got.places, clustered: FoodAreas.cluster(got.places) };
         drawLiveFood();
         liveFoodTook();
+        liveFoodOffered();
         drawFoodNext();
         // Places open and shut through a shift: the counts again on the hour's
         // turns, the same draw a zoom makes.
         setInterval(drawLiveFood, LIVE_FOOD_OPEN_MS + 1000);
+        setInterval(liveFoodOffered, LIVE_FOOD_OFFERED_MS);
         try { liveFoodFrame(); } catch (e) { /* the frame only */ }
       })
       .catch(function () { /* no NucBox, or no index there: nothing drawn */ });
@@ -8703,7 +8705,7 @@
      each big area's count of places on it — a number, not a colour, so the
      heat map's refusal stands — from LIVE_FOOD_LABEL_AT. Still under the
      pins and the car, and still never tappable. */
-  var LIVE_FOOD_LABEL_AT = 11, LIVE_FOOD_LABEL_MIN = 10;
+  var LIVE_FOOD_LABEL_AT = 11, LIVE_FOOD_LABEL_MIN = 10, LIVE_FOOD_LABEL_MIN_OFFERED = 3;
   /* OPEN NOW, SHADED BY HOW MANY, AND ROOM FOR THE BIG ONES (the owner, 19
      Dec 2026, over a snap of sixty identical badges at night: "a heat map
      function would make it easy to compare the commercial density of
@@ -8722,7 +8724,7 @@
     var now = Date.now();
     if (!liveFood.open || now - liveFood.openAt > LIVE_FOOD_OPEN_MS) {
       var when = new Date(now);
-      liveFood.open = FoodAreas.openCounts(liveFood.places, liveFood.clustered, when);
+      liveFood.open = FoodAreas.openCounts(liveFood.places, liveFood.clustered, when, liveFood.only);
       liveFood.shut = liveFood.places.map(function (p) { return FoodAreas.openAt(p.hours, when) === false; });
       liveFood.openAt = now;
     }
@@ -8735,12 +8737,12 @@
     var cv = L.canvas({ pane: 'food', padding: 0.3 });
     var z = theMap.getZoom(), open = liveFoodOpen(), labels = [];
     liveFood.clustered.areas.forEach(function (a, i) {
-      var n = open[i].shown, size = FoodAreas.sizeOf(n);
+      var n = open[i].shown, size = FoodAreas.sizeOf(n, !!liveFood.only);
       if (!n) return;
       L.circle([a.lat, a.lon], { pane: 'food', renderer: cv, interactive: false,
         radius: Math.max(150, a.spanM + 80), weight: size === 'l' ? 2.5 : 2, color: '#5f3dc4', opacity: 0.8,
         fillColor: size === 'l' ? '#5f3dc4' : '#7950f2', fillOpacity: SHADE[size] }).addTo(liveFoodLayer);
-      if (n >= LIVE_FOOD_LABEL_MIN && z >= LIVE_FOOD_LABEL_AT && z < LIVE_FOOD_DOTS_AT
+      if (n >= (liveFood.only ? LIVE_FOOD_LABEL_MIN_OFFERED : LIVE_FOOD_LABEL_MIN) && z >= LIVE_FOOD_LABEL_AT && z < LIVE_FOOD_DOTS_AT
           && typeof theMap.latLngToContainerPoint === 'function') {
         var pt = theMap.latLngToContainerPoint([a.lat, a.lon]), w = String(n).length * 9 + 14;
         var big = size === 'l' ? 1.35 : size === 's' ? 0.8 : 1;
@@ -8761,11 +8763,58 @@
     });
     if (z < LIVE_FOOD_DOTS_AT) return;
     liveFood.places.forEach(function (p, n) {
-      if (liveFood.shut[n]) return;
+      if (liveFood.shut[n] || (liveFood.only && !liveFood.only[n])) return;
       L.circleMarker([p.lat, p.lon], { pane: 'food', renderer: cv, interactive: false,
         radius: 4, weight: 1, color: '#ffffff', opacity: 0.9,
         fillColor: p.group === 'store' ? '#1971c2' : '#6741d9', fillOpacity: 0.95 }).addTo(liveFoodLayer);
     });
+  }
+
+  /* ONLY THE PLACES THE CARDS HAVE NAMED (the owner, 19 Dec 2026: "it
+     should be based on scanned offers, and the list of places can be
+     expanded if a new restaurant is scanned from an uber card"). The
+     server lists each card's pickup and where the car was (/api/offered);
+     FoodAreas.offeredPlaces ties them to places, and once OFFERED_MIN are
+     tied the counts, shading, dots and the next-area line count those
+     only — the nearest big area then needs BIG_OFFERED of them. Fewer than
+     that (a new rig, a fresh journal) and the map stays every place
+     OpenStreetMap has. Asked again every LIVE_FOOD_OFFERED_MS, so a
+     restaurant first seen on a card this shift is on the map within it. */
+  var LIVE_FOOD_OFFERED_MS = 10 * 60000;
+  // Advice.chainOf, the key the map page ties a card's pickup to a place by,
+  // and the one key there is: fetched here only once the restaurant layer is
+  // up, from this rig's own server, so the panel still starts without it
+  // (the shift line's note on why this page does not load advice.js).
+  var adviceAsked = null;
+  function needAdvice() {
+    if (typeof Advice !== 'undefined') return Promise.resolve(true);
+    if (!adviceAsked) adviceAsked = new Promise(function (done) {
+      var t = document.createElement('script');
+      t.src = 'advice.js';
+      t.onload = function () { done(typeof Advice !== 'undefined'); };
+      t.onerror = function () { adviceAsked = null; done(false); };
+      document.head.appendChild(t);
+    });
+    return adviceAsked;
+  }
+  function liveFoodOffered() {
+    needAdvice().then(function (ok) { if (ok) liveFoodOfferedNow(); });
+  }
+  function liveFoodOfferedNow() {
+    fetch('/api/offered').then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (got) {
+        if (!got || !Array.isArray(got.rows) || !liveFood) return;
+        if (!liveFood.finder) liveFood.finder = FoodAreas.branchFinder(liveFood.places, Advice.chainOf);
+        var o = FoodAreas.offeredPlaces(liveFood.places, Advice.chainOf, got.rows, liveFood.finder);
+        var only = o.places >= FoodAreas.OFFERED_MIN ? o.only : null;
+        if (JSON.stringify(only) === JSON.stringify(liveFood.only || null)) return;
+        liveFood.only = only;
+        liveFood.open = null;
+        drawLiveFood();
+        foodNextKey = '';
+        drawFoodNext();
+      })
+      .catch(function () { /* every place, as before */ });
   }
 
   /* The ✓ marks: where this rig's own order rows say the GPS reached the
@@ -8822,9 +8871,11 @@
     var line = '', nb = null;
     if (show) {
       var open = liveFoodOpen(), when = new Date();
+      var only = liveFood.only || null;
       nb = foodPick >= 0
-        ? FoodAreas.describeArea(liveFood.places, liveFood.clustered, open, foodPick, fix.lat, fix.lon, when)
-        : FoodAreas.nearestBig(liveFood.places, liveFood.clustered, open, fix.lat, fix.lon, when);
+        ? FoodAreas.describeArea(liveFood.places, liveFood.clustered, open, foodPick, fix.lat, fix.lon, when, only)
+        : FoodAreas.nearestBig(liveFood.places, liveFood.clustered, open, fix.lat, fix.lon, when,
+                               only ? FoodAreas.BIG_OFFERED : FoodAreas.BIG_OPEN, only);
       var head = foodPick >= 0 ? 'Tapped area' : 'Nearest big area';
       if (nb && nb.inside) {
         line = '<b>' + (foodPick >= 0 ? 'You are in the tapped area' : 'In a big restaurant area')

@@ -281,6 +281,7 @@
          index: the rig has none, and a button that draws nothing is worse
          than no button. -->
     <button id="food" aria-pressed="false" hidden title="Draw every restaurant and the commercial areas they cluster in">🍴 Restaurants</button>
+    <button id="foodOnly" aria-pressed="false" hidden title="Count only the restaurants your scanned cards have named; off, every place OpenStreetMap has">Only places on your cards</button>
     <!-- The miles nobody pays for: from the end of one job you took to the
          start of the next. Needs no geocoder beyond the pins already placed,
          and only ever joins offers you ticked as taken. -->
@@ -301,7 +302,7 @@
          its corner; Leaflet adds its panes beside it and leaves it alone. -->
     <div id="map"><div id="hereNote" hidden></div><div id="foodKey" hidden><span><i style="background:#6741d9"></i>to eat</span>
       · <span><i style="background:#1971c2"></i>shop</span>
-      · <span><i style="background:rgba(121,80,242,.3);border-color:#5f3dc4;width:14px;height:14px"></i>area: shade and number, places open now (OpenStreetMap hours), never pay</span><br><span><i
+      · <span><i style="background:rgba(121,80,242,.3);border-color:#5f3dc4;width:14px;height:14px"></i>area: shade and number, places open now (OpenStreetMap hours; only those on your cards when that is on), never pay</span><br><span><i
       style="background:#0b0d10;border:2px solid #fff;width:14px;height:14px;font:700 9px/10px system-ui;color:#fff;text-align:center;font-style:normal">✓</i>you picked up here (GPS)</span>
       · <span><i style="background:#fff;border:2px solid #8a8f98"></i>the branch nearest the car (zoom in)</span></div><div id="mapKey" hidden><span
       class="k-item" data-k="pick"><span class="k-pick">●</span> pickup</span><span
@@ -331,7 +332,7 @@
 
   var el = {};
   ['days', 'hint', 'block', 'load', 'place', 'forget', 'trail', 'food', 'chain', 'status',
-   'map', 'side', 'sideEmpty', 'sideBody', 'hereNote'].forEach(function (id) { el[id] = document.getElementById(id); });
+   'map', 'side', 'sideEmpty', 'sideBody', 'hereNote', 'foodOnly'].forEach(function (id) { el[id] = document.getElementById(id); });
 
   var offers = [];
   var map = null, layer = null, trail = null, order = null;
@@ -1702,9 +1703,31 @@
         whereMemo = null;
         el.food.hidden = false;
         drawFood();
+        loadOffered();
         sidebar(view().placed, view().strays, view().found);
       })
       .catch(function () { /* no index here: the button stays hidden */ });
+  }
+  /* The restaurants the scanned cards have named (live.html liveFoodOffered
+     says why, and food-areas.js offeredPlaces how): the same list the panel
+     counts, from this server's journal. On by default once OFFERED_MIN are
+     tied; "Only places on your cards" turns it off for every place. */
+  var offered = null;
+  function loadOffered() {
+    fetch('/api/offered').then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (got) {
+        if (!got || !Array.isArray(got.rows) || !food) return;
+        offered = FoodAreas.offeredPlaces(food.places, Advice.chainOf, got.rows, food.branch);
+        if (offered.places < FoodAreas.OFFERED_MIN) { offered = null; return; }
+        el.foodOnly.hidden = false;
+        el.foodOnly.setAttribute('aria-pressed', 'true');
+        el.foodOnly.textContent = 'Only places on your cards (' + offered.places + ')';
+        drawFood();
+      })
+      .catch(function () { /* every place */ });
+  }
+  function foodOnly() {
+    return offered && el.foodOnly.getAttribute('aria-pressed') === 'true' ? offered.only : null;
   }
   function foodLine(a) {
     return 'Area ' + a.id + ' · ' + a.count + ' places'
@@ -1766,19 +1789,20 @@
     /* Shaded and sized by the places NOT shut now, as the panel's map is
        (live.html drawLiveFoodNow, and why: restaurant density, never pay),
        and a badge that would sit on a bigger one left out. */
-    var when = new Date(), open = FoodAreas.openCounts(food.places, food.clustered, when), labels = [];
+    var when = new Date(), only = foodOnly(), labels = [];
+    var open = FoodAreas.openCounts(food.places, food.clustered, when, only);
     food.clustered.areas.forEach(function (a, i) {
-      var n = open[i].shown, size = FoodAreas.sizeOf(n);
-      if (!n || (z < FOOD_SMALL_AT && n < FOOD_LABEL_MIN)) return;
+      var n = open[i].shown, size = FoodAreas.sizeOf(n, !!only), least = only ? 3 : FOOD_LABEL_MIN;
+      if (!n || (z < FOOD_SMALL_AT && n < least)) return;
       L.circle([a.lat, a.lon], { radius: Math.max(150, a.spanM + 80), weight: size === 'l' ? 2.5 : 2,
         color: '#5f3dc4', opacity: 0.9, fillColor: size === 'l' ? '#5f3dc4' : '#7950f2',
         fillOpacity: { s: 0.10, m: 0.22, l: 0.38 }[size] })
-        .bindTooltip('<b>' + esc(foodLine(a)) + '</b><br>' + n + ' not shut now ('
+        .bindTooltip('<b>' + esc(foodLine(a)) + '</b><br>' + n + (only ? ' on your cards' : '') + ' not shut now ('
                      + open[i].open + ' open by their hours, ' + open[i].unknown + ' with no hours on the map)'
                      + (a.names.length ? '<br>' + esc(a.names.join(', '))
                        + (a.named > a.names.length ? ', …' : '') : ''), { sticky: true })
         .addTo(foodLayer);
-      if (n >= FOOD_LABEL_MIN && z >= 10 && z < 16 && typeof map.latLngToContainerPoint === 'function') {
+      if (n >= least && z >= 10 && z < 16 && typeof map.latLngToContainerPoint === 'function') {
         var pt = map.latLngToContainerPoint([a.lat, a.lon]), big = size === 'l' ? 1.35 : size === 's' ? 0.8 : 1;
         labels.push({ x: pt.x, y: pt.y, w: (String(n).length * 8 + 14) * big, h: 18 * big, rank: n, a: a, n: n, size: size });
       }
@@ -1792,8 +1816,9 @@
     });
     if (z >= FOOD_DOTS_AT) {
       var r = z >= 16 ? 5 : z >= 15 ? 4 : 3;
-      food.places.forEach(function (p) {
+      food.places.forEach(function (p, n) {
         if (FoodAreas.openAt(p.hours, when) === false) return;
+        if (only && !only[n]) return;
         L.circleMarker([p.lat, p.lon], { renderer: cv, radius: r, weight: 1, color: '#ffffff',
           opacity: 0.9, fillColor: p.group === 'store' ? '#1971c2' : '#6741d9', fillOpacity: 0.95,
           interactive: false }).addTo(foodLayer);
@@ -2163,6 +2188,13 @@
     }
     if (on) say('restaurants hidden');
     else foodNote();
+  });
+  el.foodOnly.addEventListener('click', function () {
+    var on = el.foodOnly.getAttribute('aria-pressed') === 'true';
+    el.foodOnly.setAttribute('aria-pressed', on ? 'false' : 'true');
+    drawFood();
+    say(on ? 'every place OpenStreetMap has' : offered.places + ' places your cards have named ('
+        + offered.tied + ' of ' + offered.offers + ' offers with a fix tied to one)');
   });
   el.side.addEventListener('click', function (e) {
     var row = e.target.closest && e.target.closest('[data-foodarea]');

@@ -14777,6 +14777,37 @@ function pickupsRoute(req, res) {
   }, function () { sendJson(res, 200, { ok: true, days: PICKUPS_DAYS, spots: [] }); });
 }
 
+/* The restaurants the scanned cards have named, for both maps (the owner,
+ * 19 Dec 2026: "it should be based on scanned offers, and the list of places
+ * can be expanded if a new restaurant is scanned from an uber card"). Every
+ * offer in OFFERED_DAYS with a pickup name and a fix the GPS gate passed, as
+ * [pickup, lat, lon, n]: one row per chain key (Advice.chainOf) and car
+ * position to about 500 m, so a shift parked at one strip is one row, not
+ * forty. The page ties each to a place with FoodAreas.branchFinder, the
+ * rule the map page already uses — this server keeps no index of its own on
+ * the rig, so the matching stays in the one file that does it. Read fresh
+ * from the journal each ask: a card scanned a minute ago is in. Hidden rows
+ * (a test card) are not offers. Lite has no map: 404. */
+var OFFERED_DAYS = 120;
+function offeredRoute(req, res) {
+  if (LITE) return sendJson(res, 404, { ok: false, error: 'not in lite' });
+  readJournal(function (rows) {
+    var floor = Date.now() - OFFERED_DAYS * 86400000, by = {}, list = [];
+    shownOffers(latestPerOffer(rows || [], floor)).forEach(function (o) {
+      if (!o || typeof o.at !== 'number' || o.at < floor || typeof o.pickup !== 'string') return;
+      if (o.gpsOk !== true || typeof o.lat !== 'number' || typeof o.lon !== 'number'
+          || !isFinite(o.lat) || !isFinite(o.lon)) return;
+      var k = Advice.chainOf(o.pickup);
+      if (!k) return;
+      var lat = Math.round(o.lat * 200) / 200, lon = Math.round(o.lon * 200) / 200;
+      var key = k + '|' + lat + '|' + lon;
+      if (!by[key]) { by[key] = [o.pickup, lat, lon, 0]; list.push(by[key]); }
+      by[key][3]++;
+    });
+    sendJson(res, 200, { ok: true, days: OFFERED_DAYS, rows: list });
+  }, function () { sendJson(res, 200, { ok: true, days: OFFERED_DAYS, rows: [] }); });
+}
+
 function streetsRoute(req, res, p) {
   var reply = function (code, body) {
     sendJson(res, code, body);
@@ -16216,6 +16247,10 @@ function route(req, res) {
   // ...and where the car really picked up, for the panel's map — see pickupsRoute.
   if (req.method === 'GET' && p === '/api/pickups') {
     return pickupsRoute(req, res);
+  }
+  // ...and the restaurants the cards have named, for both maps — see offeredRoute.
+  if (req.method === 'GET' && p === '/api/offered') {
+    return offeredRoute(req, res);
   }
 
   if (p === '/api/places') {
