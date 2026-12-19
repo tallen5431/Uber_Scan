@@ -166,6 +166,14 @@ function offline() {
   var nb = F.nearestBig(gotP, c, null, 33.9000, -44.5300, on(1, 12), 5);
   eq('the nearest big area from 2.7 km west: east, its address to type, and how many',
      [nb.area.id, nb.toward, nb.addr, nb.by, nb.shown, nb.inside], [1, 'E', '12 Harrowen Square, Harrowen', 'Pretend Pizza', 6, false]);
+  eq('a tap on the parkway\'s badge is the parkway; one a finger off the square\'s edge is the square; one in a field, none',
+     [F.areaNear(c, null, 33.9300, -44.4762, 0), F.areaNear(c, null, 33.9026, -44.5005, 120),
+      F.areaNear(c, null, 33.9600, -44.4500, 50)], [1, 0, -1]);
+  eq('...the same tap with no finger\'s width is outside it', F.areaNear(c, null, 33.9026, -44.5005, 0), -1);
+  eq('...and the tapped area is described as the nearest is: which way, its address',
+     [F.describeArea(gotP, c, null, 0, 33.9000, -44.5300, on(1, 12)).toward,
+      F.describeArea(gotP, c, null, 0, 33.9000, -44.5300, on(1, 12)).addr],
+     ['E', '12 Harrowen Square, Harrowen']);
   eq('...inside it, it says so; with no fix, nothing',
      [F.nearestBig(gotP, c, null, 33.9003, -44.5005, on(1, 12), 5).inside, F.nearestBig(gotP, c, null, null, null)],
      [true, null]);

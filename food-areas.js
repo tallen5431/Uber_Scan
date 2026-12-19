@@ -517,25 +517,50 @@
     var deg = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
     return POINTS[Math.round(deg / 45) % 8];
   }
+  // One area, as the line under the panel's map says it: how far and which
+  // way from (lat, lon), whether the car is in it, and an address in it —
+  // a place with a street address, the one nearest the area's middle and
+  // not shut at `when`; else the area's best-known name.
+  function describeArea(places, clustered, counts, i, lat, lon, when) {
+    var a = clustered.areas[i];
+    if (!a || !fixed(lat, lon)) return null;
+    var d = metres(lat, lon, a.lat, a.lon), addr = null, by = null, addrM = Infinity;
+    a.members.forEach(function (n) {
+      var p = places[n];
+      var m = metres(a.lat, a.lon, p.lat, p.lon);
+      if (p.addr && m < addrM && (!when || openAt(p.hours, when) !== false)) { addrM = m; addr = p.addr; by = p.name; }
+    });
+    return { area: a, index: i, shown: counts ? counts[i].shown : a.count, metres: d,
+             inside: d <= a.spanM, toward: compass(lat, lon, a.lat, a.lon),
+             addr: addr, by: by || a.names[0] || null };
+  }
   function nearestBig(places, clustered, counts, lat, lon, when, minOpen) {
     if (!fixed(lat, lon)) return null;
-    var min = minOpen || BIG_OPEN, best = null;
+    var min = minOpen || BIG_OPEN, best = -1, bestEdge = Infinity;
     clustered.areas.forEach(function (a, i) {
       var c = counts ? counts[i].shown : a.count;
       if (c < min) return;
+      var edge = Math.max(0, metres(lat, lon, a.lat, a.lon) - a.spanM);
+      if (edge < bestEdge) { bestEdge = edge; best = i; }
+    });
+    return best < 0 ? null : describeArea(places, clustered, counts, best, lat, lon, when);
+  }
+  /* The area a tap at (lat, lon) means (the owner, 19 Dec 2026: "it would be
+     good if it also worked by tapping the region so I can see on the map
+     roughly where I am going"): the area whose drawn circle the tap is in,
+     or within tolM of its edge (a finger's width at the zoom it was made);
+     where two overlap, the one whose middle — where its badge is — is
+     nearest the finger. -1 for none. */
+  function areaNear(clustered, counts, lat, lon, tolM) {
+    if (!fixed(lat, lon)) return -1;
+    var best = -1, bestM = Infinity;
+    clustered.areas.forEach(function (a, i) {
+      var n = counts ? counts[i].shown : a.count;
+      if (!n) return;
       var d = metres(lat, lon, a.lat, a.lon);
-      var edge = Math.max(0, d - a.spanM);
-      if (!best || edge < best.edgeM) best = { area: a, index: i, shown: c, metres: d, edgeM: edge };
+      if (d <= Math.max(150, a.spanM + 80) + (tolM || 0) && d < bestM) { best = i; bestM = d; }
     });
-    if (!best) return null;
-    var a = best.area, addr = null, by = null, addrM = Infinity;
-    a.members.forEach(function (n) {
-      var p = places[n];
-      var d = metres(a.lat, a.lon, p.lat, p.lon);
-      if (p.addr && d < addrM && (!when || openAt(p.hours, when) !== false)) { addrM = d; addr = p.addr; by = p.name; }
-    });
-    return { area: a, shown: best.shown, metres: best.metres, inside: best.edgeM === 0,
-             toward: compass(lat, lon, a.lat, a.lon), addr: addr, by: by || a.names[0] || null };
+    return best;
   }
 
   return { FORMAT: FORMAT, LINK_M: LINK_M, MIN_PLACES: MIN_PLACES, NEAR_M: NEAR_M,
@@ -543,5 +568,5 @@
            GROUP: GROUP, metres: metres, read: read, cluster: cluster, locator: locator,
            branchFinder: branchFinder, visits: visits, openAt: openAt, openCounts: openCounts,
            declutter: declutter, sizeOf: sizeOf, BIG_OPEN: BIG_OPEN, compass: compass,
-           nearestBig: nearestBig };
+           nearestBig: nearestBig, describeArea: describeArea, areaNear: areaNear };
 }));

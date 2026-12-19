@@ -975,7 +975,7 @@
               max-width: calc(100% - 16px); box-sizing: border-box;
               padding: 3px 9px; border-radius: 10px; font-size: 14px; line-height: 1.35;
               color: var(--text); background: rgba(11, 13, 16, .88); pointer-events: none; }
-  #foodNext b { color: #b197fc; }
+  #foodNext b { color: #fcc419; }
   #foodNext[hidden] { display: none; }
   #hereNote { position: absolute; top: 8px; right: 8px; z-index: 1001;
               max-width: calc(100% - 80px); box-sizing: border-box;
@@ -8678,6 +8678,7 @@
       theMap.getPane('food').style.zIndex = 350;    // under overlays (400) and markers (600)
       theMap.getPane('food').style.pointerEvents = 'none';
       theMap.on('zoomend', drawLiveFood);
+      theMap.on('click', foodTap);
     } catch (e) { return; }
     fetch('/api/food').then(function (r) { return r.ok ? r.json() : null; })
       .then(function (doc) {
@@ -8791,30 +8792,74 @@
      touches the phone (Settled). It says where restaurants are, the fact the
      counts say; never that the offers are better there. Hidden with a card
      up: the map is that job's then. */
-  var foodIdle = false, foodNextKey = '';
+  var foodIdle = false, foodNextKey = '', foodPick = -1, foodAimLayer = null, foodAimKey = '';
   var foodNext = document.getElementById('foodNext');
+  /* TAP AN AREA TO AIM AT IT (the owner, 19 Dec 2026: "it would be good if
+     it also worked by tapping the region so I can see on the map roughly
+     where I am going to ensure I am staying in the dense areas and not
+     accidently moving to a cluster on the edges"). With no card up there is
+     no pin on the map for a touch to miss, so a tap on an area chooses it:
+     the line names it instead of the nearest, and either way the map rings
+     the area meant and draws a dashed line to it from the car. A tap off
+     every area goes back to the nearest; a card coming up drops the choice,
+     and the map is that job's again. */
+  function foodTap(e) {
+    if (!foodIdle || !liveFood || !e || !e.latlng) return;
+    // A finger's width, about 28 px, in metres at this zoom.
+    var tol = 0;
+    try {
+      var p = theMap.latLngToContainerPoint(e.latlng);
+      tol = theMap.distance(e.latlng, theMap.containerPointToLatLng([p.x + 28, p.y]));
+    } catch (er) { tol = 0; }
+    foodPick = FoodAreas.areaNear(liveFood.clustered, liveFoodOpen(), e.latlng.lat, e.latlng.lng, tol);
+    drawFoodNext();
+  }
   function drawFoodNext() {
     var fix = gpsNow && gpsNow.fix;
     var show = foodIdle && viewMode === 'map' && !!theMap && !!liveFood && !!fix
       && typeof fix.lat === 'number' && typeof fix.lon === 'number';
-    var line = '';
+    if (!foodIdle) foodPick = -1;
+    var line = '', nb = null;
     if (show) {
-      var nb = FoodAreas.nearestBig(liveFood.places, liveFood.clustered, liveFoodOpen(),
-                                    fix.lat, fix.lon, new Date());
+      var open = liveFoodOpen(), when = new Date();
+      nb = foodPick >= 0
+        ? FoodAreas.describeArea(liveFood.places, liveFood.clustered, open, foodPick, fix.lat, fix.lon, when)
+        : FoodAreas.nearestBig(liveFood.places, liveFood.clustered, open, fix.lat, fix.lon, when);
+      var head = foodPick >= 0 ? 'Tapped area' : 'Nearest big area';
       if (nb && nb.inside) {
-        line = '<b>In a big restaurant area</b> · ' + nb.shown + ' places open';
+        line = '<b>' + (foodPick >= 0 ? 'You are in the tapped area' : 'In a big restaurant area')
+          + '</b> · ' + nb.shown + ' places open';
       } else if (nb) {
         var mi = nb.metres / 1609.344;
-        line = '<b>Nearest big area</b> · ' + (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi ' + nb.toward
+        line = '<b>' + head + '</b> · ' + (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi ' + nb.toward
           + ' · ' + nb.shown + ' places'
           + (nb.addr ? ' · ' + esc(nb.addr) + (nb.by ? ' (' + esc(nb.by) + ')' : '')
              : nb.by ? ' · by ' + esc(nb.by) : '');
       }
     }
+    drawFoodAim(show && nb ? nb : null, fix);
     if (line === foodNextKey) return;
     foodNextKey = line;
     foodNext.innerHTML = line;
     setHidden(foodNext, !line);
+  }
+  // The ring round the area the line names, and the dashed line to it from
+  // the car: where the address goes, on the map. Redrawn only when the area
+  // or the car (to about 20 m) moves. Never tappable.
+  function drawFoodAim(nb, fix) {
+    var key = nb ? [nb.index, fix.lat.toFixed(4), fix.lon.toFixed(4), nb.inside].join('|') : '';
+    if (key === foodAimKey) return;
+    foodAimKey = key;
+    if (foodAimLayer) { theMap.removeLayer(foodAimLayer); foodAimLayer = null; }
+    if (!nb || !theMap) return;
+    foodAimLayer = L.layerGroup().addTo(theMap);
+    var a = nb.area;
+    L.circle([a.lat, a.lon], { pane: 'food', interactive: false, radius: Math.max(150, a.spanM + 80),
+      weight: 4, color: '#fcc419', opacity: 0.95, fill: false }).addTo(foodAimLayer);
+    if (!nb.inside) {
+      L.polyline([[fix.lat, fix.lon], [a.lat, a.lon]], { pane: 'food', interactive: false,
+        weight: 3, color: '#fcc419', opacity: 0.9, dashArray: '8 8' }).addTo(foodAimLayer);
+    }
   }
 
   /* A map opened with no fix and no card is the whole world: once the areas

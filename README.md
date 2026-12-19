@@ -412,7 +412,9 @@ how many restaurants, never pay — and leave out a badge that would sit on a
 bigger one. The panel's map also draws a ✓ where the rig's own orders picked
 up (`/api/pickups`, pins only, 120 days), and with no card up, a line over
 its foot: the nearest area with 20 or more places open, how far and which
-way, and an OpenStreetMap address in it to type into the phone. Hours and
+way, and an OpenStreetMap address in it to type into the phone; the area
+it names is ringed in yellow with a dashed line from the car, and a tap on
+another area names that one instead (a tap off every area, the nearest again). Hours and
 addresses arrived with the index of 19 Dec 2026: an older `food.json` has
 neither, so rebuild it with the command above.
 It keeps restaurants, fast food, cafes, food courts, ice cream, bars, pubs,
