@@ -218,7 +218,7 @@
   }
 </style>
 </head>
-<body data-page="map">
+<body data-page="map" data-own-status>
 
 <div id="app">
   <header>
@@ -1415,6 +1415,9 @@
       .then(function (r) { return r.json(); })
       .then(function (s) {
         var beat = s && s.beat;
+        // ...and the shared bar's answer, off this same ask (pagebar.js):
+        // a second /api/status of its own was two asks out at once.
+        if (window.PageBar) window.PageBar.status(s);
         gpsFix = (beat && beat.gps && beat.gps.fix) || null;
         gpsAt = Date.now() - (beat && typeof beat.ageMs === 'number' ? beat.ageMs : 0);
         drawHere();

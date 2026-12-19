@@ -9982,10 +9982,14 @@ try:
         ok_('[shift page] %d: no sideways scroll, nothing under 12px (%r)'
             % (_vw, _sp.get('small')),
             _sp and not _sp.get('wide') and (_sp.get('small') or 0) >= 12)
-        eq('[shift page] %d: the way back to the panel, the route and the offers, each 44px '
-           'or more' % _vw,
+        # The parked pages' shared bar (pagebar.js): this suite's server runs
+        # with no scanner, as the NucBox does, so ◂ Live and ⤳ Route are taken
+        # off — they would open a blank panel — and the rest stay.
+        eq('[shift page] %d: the shared bar, Offers, Map and Snaps each 44px or more, Live and '
+           'Route taken off on a server with no scanner' % _vw,
            [(h, (px or 0) >= 44) for h, px in _sp.get('links') or []],
-           [('live.html', True), ('live.html?route', True), ('journal.html', True)])
+           [('live.html', False), ('live.html?route', False), ('journal.html', True),
+            ('map.html', True), ('snaps.html', True)])
         _st = _sp.get('text') or ''
         ok_('[shift page] %d: the totals, card against actual, how each ended and the rate, in '
             'the report\'s words' % _vw,
@@ -14019,11 +14023,11 @@ try:
     eq('...two ticked, it offers them as one file, counted',
        ((sp.get('barChosen') or {}).get('drawn'), (sp.get('barChosen') or {}).get('text'),
         _asks((sp.get('barChosen') or {}).get('href'))),
-       (True, '⤓ 2 chosen', ('/api/snaps/bundle', [_SHORT, _WHOLE])))
+       (True, '⤓ Save 2', ('/api/snaps/bundle', [_SHORT, _WHOLE])))
     eq('...and the list drawn again after a press keeps them ticked, and the bar\'s link with them',
        (sorted(sp.get('ticksAfter') or []), (sp.get('barAfter') or {}).get('text'),
         _asks((sp.get('barAfter') or {}).get('href'))),
-       (sorted([_SHORT, _WHOLE]), '⤓ 2 chosen', ('/api/snaps/bundle', [_SHORT, _WHOLE])))
+       (sorted([_SHORT, _WHOLE]), '⤓ Save 2', ('/api/snaps/bundle', [_SHORT, _WHOLE])))
     eq('...and keeps a note typed and not yet kept',
        sp.get('draftAfter'), 'waiting for offers')
 

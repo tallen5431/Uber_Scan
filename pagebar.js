@@ -15,7 +15,10 @@
  *                         pages (lite/lite.js SHUT_PAGES).
  *
  * No answer, or an older server: nothing changes, which is the page as it
- * was. Two questions to this page's own server, once a load.
+ * was. Two questions to this page's own server, once a load — one, on a page
+ * that asks /api/status itself (`data-own-status` on its body, map.html's
+ * GPS dot): it hands each answer to PageBar.status, so there is never a
+ * second ask of it out at once.
  */
 (function () {
   'use strict';
@@ -26,9 +29,13 @@
   function ask(path) {
     return fetch(path, { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; });
   }
-  ask('/api/status').then(function (s) {
+  function status(s) {
     if (s && s.scanner && s.scanner.enabled === false) hide('[data-needs="scanner"]');
-  }).catch(function () {});
+  }
+  self.PageBar = { status: status };
+  if (!(document.body && document.body.hasAttribute('data-own-status'))) {
+    ask('/api/status').then(status).catch(function () {});
+  }
   ask('/api/lite').then(function (a) {
     if (a && a.lite === true) hide('[data-lite="shut"]');
   }).catch(function () {});

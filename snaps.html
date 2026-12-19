@@ -222,7 +222,9 @@
   function showChosen() {
     var names = shown.filter(function (n) { return chosen[n]; });
     bundleChosen.hidden = !names.length;
-    bundleChosen.textContent = '⤓ ' + names.length + ' chosen';
+    // Short: the shared bar gives it a fifth of the row at 390px, where
+    // "⤓ 2 chosen" went to two lines.
+    bundleChosen.textContent = '⤓ Save ' + names.length;
     bundleChosen.title = 'Save the ' + names.length + ' chosen as one file, oldest first';
     bundleChosen.href = bundleUrl(names);
   }

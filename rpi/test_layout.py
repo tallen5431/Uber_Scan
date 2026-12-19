@@ -6771,7 +6771,9 @@ try:
         if not sc:
             continue
         eq('...its bar offering the ticked ones as one file at %s' % panel,
-           sc['labels'], ['◂ Live', '▤ Offers', '⤓ 2 chosen'])
+           # The shared bar (pagebar.js) less ◂ Live, which this suite's
+           # server, with no scanner, takes off.
+           sc['labels'], ['▤ Offers', '◷ Shift', '⚑ Map', '⤓ Save 2'])
         eq('...every label on the bar on one line, inside its link, at %s' % panel,
            sc['unread'], [])
         ok_('...every link on it %dpx tall at %s (%.4gpx)'
