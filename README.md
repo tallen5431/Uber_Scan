@@ -418,7 +418,15 @@ another area names that one instead (a tap off every area, the nearest again).
 Once 30 places match a name on your scanned cards (`/api/offered`, no GPS
 fix needed; a chain's every branch), both maps count only those — the restaurants
 that actually send you work — and a new one joins when a card first names it;
-map.html's "Only places on your cards" switches back to every place. Hours and
+map.html's "Only places on your cards" switches back to every place.
+With the router set (`NUCBOX_ROUTER`), the line picks the target by drive
+time ("Big area by road · 9 min (2.1 mi N)"), and turns amber, "Thin here",
+after ten idle minutes over a mile from any big area. map.html's sidebar adds
+"Where offers come while you wait": each area's offers an hour, off the gaps
+between offers with the car in one place, against the same hours everywhere.
+To keep food.json fresh without a step: `sudo bash tools/food-refresh.sh
+install --bbox=W,S,E,N` on the NucBox (monthly; keeps the old file on any
+failure; `bash tools/food-refresh.sh --status`). Hours and
 addresses arrived with the index of 19 Dec 2026: an older `food.json` has
 neither, so rebuild it with the command above.
 It keeps restaurants, fast food, cafes, food courts, ice cream, bars, pubs,

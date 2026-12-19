@@ -198,6 +198,33 @@ function offline() {
      [F.nearestBig(gotP, c, null, 33.9003, -44.5005, on(1, 12), 5).inside, F.nearestBig(gotP, c, null, null, null)],
      [true, null]);
 
+  eq('a dot grows with the offers that named it', [F.dotSize(0, 4), F.dotSize(5, 4), F.dotSize(20, 4)], [4, 5, 6]);
+  // By the road: the quickest big area, or a bigger one a little further.
+  eq('by road: the quickest; one 1.5x as big within three more minutes instead; one past that, not; none reached, nothing',
+     [F.pickByDrive([{ index: 1, shown: 9, sec: 300 }, { index: 2, shown: 20, sec: 420 }, { index: 3, shown: 40, sec: 700 }]).index,
+      F.pickByDrive([{ index: 1, shown: 9, sec: 300 }, { index: 2, shown: 12, sec: 360 }]).index,
+      F.pickByDrive([{ index: 1, shown: 9, sec: 300 }, { index: 2, shown: 30, sec: 900 }]).index,
+      F.pickByDrive([{ index: 1, shown: 9, sec: null }])], [2, 1, 1, null]);
+  eq('...asked of the big areas nearest the car, nearest first',
+     F.bigNear(c, null, 33.9000, -44.5300, 5).map(function (x) { return x.index; }), [0, 1]);
+
+  // Where offers come while you wait: the square every 5 minutes, the parkway
+  // every 15, the same evenings; a trip between them counts nowhere.
+  var wo = [];
+  for (var d = 0; d < 4; d++) {
+    var t0 = new Date(2026, 11, 7 + d, 19, 0).getTime();
+    for (var k = 0; k < 12; k++) wo.push({ at: t0 + k * 5 * 60000, lat: 33.9002, lon: -44.5005 });
+    var t1 = t0 + 60 * 60000 + 25 * 60000;
+    for (var m = 0; m < 6; m++) wo.push({ at: t1 + m * 15 * 60000, lat: 33.9300, lon: -44.4762 });
+  }
+  var wr = F.waitRates(wo, c, A.blockOf, 3);
+  var sqW = wr.areas.filter(function (x) { return x.area === 0; })[0], pkW = wr.areas.filter(function (x) { return x.area === 1; })[0];
+  eq('waiting: the square 12 an hour, the parkway 4, against the same evenings\' rate; the square first',
+     [Math.round(sqW.rate), Math.round(pkW.rate), sqW.ratio > 1.3, pkW.ratio < 0.7, wr.areas[0].area], [12, 4, true, true, 0]);
+  ok_('...and a gap that clear is past chance', sqW.p < 0.05 && pkW.p < 0.05);
+  eq('...a trip from one to the other is a pair in neither; two hours a floor',
+     [wr.pairs, F.waitRates(wo.slice(0, 8), c, A.blockOf).areas[0].ratio], [64, null]);
+
   // One restaurant spelt two ways (the owner's thirty commonest misses).
   function same(card, osm) { return F.sameName(F.words(A.chainOf(card)), F.words(A.chainOf(osm))); }
   eq('the card longer, OpenStreetMap longer, an apostrophe, an "&", two words run together: one place',

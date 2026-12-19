@@ -600,6 +600,9 @@
    * a restaurant: it is left out. "Panera" is one name, "Panera Bread", at
    * every branch, and stays. */
   var OFFERED_MIN = 30, OFFERED_REPEAT = 2, OFFERED_SPREAD = 3;
+  // A restaurant's dot, bigger the more offers named it: base, +1 from 5
+  // offers, +2 from 20 (the owner: the busy end of a strip at a glance).
+  function dotSize(offers, base) { return base + (offers >= 20 ? 2 : offers >= 5 ? 1 : 0); }
   function offeredPlaces(places, keyOf, rows, index) {
     var candidates = index || nameIndex(places, keyOf), only = {}, count = 0, named = 0, total = 0;
     var spread = 0, once = 0;
@@ -622,11 +625,136 @@
     return { only: only, places: count, names: named, of: total, once: once, spread: spread };
   }
 
+  /* --- by the road, not the crow ---------------------------------------------
+   *
+   * "2.1 mi N" can be four minutes or fifteen across a highway. With the
+   * NucBox's router answering (its travel-time table, the same OSRM
+   * free-flow seconds the on-time hint uses), the panel asks it the drive
+   * from the car to the nearest few big areas and goes to the quickest — or
+   * to a bigger one when it is at most DRIVE_SLACK_S further and has
+   * DRIVE_BIGGER times the places, so the line does not send the car to the
+   * small cluster at a strip's end with the strip two minutes on. `cands`
+   * are [{index, shown, sec}] (sec null where the router could not reach).
+   * Returns the chosen one, or null when none was reached. */
+  var DRIVE_SLACK_S = 180, DRIVE_BIGGER = 1.5, DRIVE_ASK = 9;
+  function pickByDrive(cands) {
+    var ok = (cands || []).filter(function (c) { return typeof c.sec === 'number' && isFinite(c.sec); });
+    if (!ok.length) return null;
+    ok.sort(function (a, b) { return a.sec - b.sec || b.shown - a.shown; });
+    var best = ok[0];
+    ok.forEach(function (c) {
+      if (c.sec <= ok[0].sec + DRIVE_SLACK_S && c.shown >= best.shown * DRIVE_BIGGER) best = c;
+    });
+    return best;
+  }
+  // The big areas worth asking the router about: the DRIVE_ASK nearest as
+  // the crow flies (from their edge), each {index, shown}.
+  function bigNear(clustered, counts, lat, lon, minOpen) {
+    if (!fixed(lat, lon)) return [];
+    var min = minOpen || BIG_OPEN, out = [];
+    clustered.areas.forEach(function (a, i) {
+      var c = counts ? counts[i].shown : a.count;
+      if (c < min) return;
+      out.push({ index: i, shown: c, edge: Math.max(0, metres(lat, lon, a.lat, a.lon) - a.spanM) });
+    });
+    out.sort(function (a, b) { return a.edge - b.edge; });
+    return out.slice(0, DRIVE_ASK);
+  }
+
+  /* --- where offers come while you wait --------------------------------------
+   *
+   * The owner, 19 Dec 2026, on whether to stay near the dense strips: the
+   * restaurant counts say where food is; this says where offers ARRIVE. Every
+   * offer carries the car's fix. Two offers in a row with the car in the same
+   * area (areaNear, inside its drawn circle) and less than WAIT_GAP_MS apart
+   * are WAIT_GAP_MS or less spent there and one offer arriving there: per
+   * area, offers over hours. The hour is held still the way the towns' table
+   * holds it — a late-night stretch is busy wherever it is — so each area is
+   * also given the offers an hour of ITS OWN hours across every place
+   * (`expected`), and `ratio` is what it got over that. Whether a ratio is
+   * more than chance: its pairs' area labels shuffled among the pairs of the
+   * same three-hour block, WAIT_SHUFFLES times, and `p` the share of shuffles
+   * as far from 1 (on the log) as it. Below WAIT_FLOOR_OFFERS offers or
+   * WAIT_FLOOR_H hours an area is listed with its numbers and no ratio.
+   * The pairs are where the car WAS, not where it chose to wait: a stretch
+   * on a trip through an area counts there too, which dilutes, never invents,
+   * a difference. `offers` sorted by time, each {at, lat, lon} with a fix;
+   * `blockOf(at)` the hour block; `seed` makes the shuffle repeatable. */
+  var WAIT_GAP_MS = 30 * 60000, WAIT_MIN_MS = 20000, WAIT_FLOOR_OFFERS = 10, WAIT_FLOOR_H = 2;
+  var WAIT_SHUFFLES = 1000;
+  function waitRates(offers, clustered, blockOf, seed) {
+    var pairs = [];
+    for (var i = 0; i + 1 < offers.length; i++) {
+      var a = offers[i], b = offers[i + 1], gap = b.at - a.at;
+      if (!(gap >= WAIT_MIN_MS && gap <= WAIT_GAP_MS)) continue;
+      var ia = areaNear(clustered, null, a.lat, a.lon, 0), ib = areaNear(clustered, null, b.lat, b.lon, 0);
+      if (ia !== ib) continue;
+      var blk = blockOf(a.at);
+      if (blk === null || blk === undefined) continue;
+      pairs.push({ area: ia, h: gap / 3600000, block: blk });
+    }
+    var blockRate = {};
+    pairs.forEach(function (p) {
+      var r = blockRate[p.block] || (blockRate[p.block] = { n: 0, h: 0 });
+      r.n++; r.h += p.h;
+    });
+    function tally(labels) {
+      var by = {};
+      pairs.forEach(function (p, k) {
+        var t = by[labels[k]] || (by[labels[k]] = { offers: 0, hours: 0, expected: 0 });
+        t.offers++; t.hours += p.h;
+        var br = blockRate[p.block];
+        t.expected += p.h * br.n / br.h;
+      });
+      return by;
+    }
+    var labels = pairs.map(function (p) { return p.area; });
+    var seen = tally(labels), keys = Object.keys(seen);
+    var far = {}, rnd = seed || 7;
+    function next() { rnd = (rnd * 16807) % 2147483647; return rnd / 2147483647; }
+    keys.forEach(function (k) { far[k] = 0; });
+    var byBlock = {};
+    pairs.forEach(function (p, k) { (byBlock[p.block] = byBlock[p.block] || []).push(k); });
+    var gauge = {};
+    keys.forEach(function (k) {
+      var t = seen[k];
+      gauge[k] = t.expected > 0 && t.offers > 0 ? Math.abs(Math.log(t.offers / t.expected)) : 0;
+    });
+    for (var s = 0; s < WAIT_SHUFFLES; s++) {
+      var shuffled = labels.slice();
+      Object.keys(byBlock).forEach(function (blk) {
+        var ks = byBlock[blk];
+        for (var j = ks.length - 1; j > 0; j--) {
+          var q = Math.floor(next() * (j + 1)), tmp = shuffled[ks[j]];
+          shuffled[ks[j]] = shuffled[ks[q]]; shuffled[ks[q]] = tmp;
+        }
+      });
+      var t2 = tally(shuffled);
+      keys.forEach(function (k) {
+        var t = t2[k];
+        var g = t && t.expected > 0 && t.offers > 0 ? Math.abs(Math.log(t.offers / t.expected)) : Infinity;
+        if (g >= gauge[k] - 1e-12) far[k]++;
+      });
+    }
+    var out = keys.map(function (k) {
+      var t = seen[k], enough = t.offers >= WAIT_FLOOR_OFFERS && t.hours >= WAIT_FLOOR_H;
+      return { area: Number(k), offers: t.offers, hours: t.hours, rate: t.offers / t.hours,
+               expected: t.expected, ratio: enough ? t.offers / t.expected : null,
+               p: enough ? (far[k] + 1) / (WAIT_SHUFFLES + 1) : null };
+    });
+    out.sort(function (a, b) {
+      return (b.ratio === null ? -1 : b.ratio) - (a.ratio === null ? -1 : a.ratio) || b.offers - a.offers;
+    });
+    return { areas: out, pairs: pairs.length };
+  }
+
   return { FORMAT: FORMAT, LINK_M: LINK_M, MIN_PLACES: MIN_PLACES, NEAR_M: NEAR_M,
            VISIT_M: VISIT_M, REACH_M: REACH_M, APART: APART, sameName: sameName, words: words,
            GROUP: GROUP, metres: metres, read: read, cluster: cluster, locator: locator,
            branchFinder: branchFinder, visits: visits, openAt: openAt, openCounts: openCounts,
            declutter: declutter, sizeOf: sizeOf, BIG_OPEN: BIG_OPEN, compass: compass,
            nearestBig: nearestBig, describeArea: describeArea, areaNear: areaNear,
-           offeredPlaces: offeredPlaces, nameIndex: nameIndex, OFFERED_MIN: OFFERED_MIN, BIG_OFFERED: BIG_OFFERED };
+           offeredPlaces: offeredPlaces, nameIndex: nameIndex, dotSize: dotSize, OFFERED_MIN: OFFERED_MIN,
+           pickByDrive: pickByDrive, bigNear: bigNear, DRIVE_SLACK_S: DRIVE_SLACK_S,
+           waitRates: waitRates, WAIT_FLOOR_OFFERS: WAIT_FLOOR_OFFERS, WAIT_FLOOR_H: WAIT_FLOOR_H, BIG_OFFERED: BIG_OFFERED };
 }));

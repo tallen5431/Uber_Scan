@@ -976,6 +976,8 @@
               padding: 3px 9px; border-radius: 10px; font-size: 14px; line-height: 1.35;
               color: var(--text); background: rgba(11, 13, 16, .88); pointer-events: none; }
   #foodNext b { color: #fcc419; }
+  #foodNext.dead { background: rgba(120, 70, 0, .92); }
+  #foodNext.dead b { color: #ffe066; }
   #foodNext[hidden] { display: none; }
   #hereNote { position: absolute; top: 8px; right: 8px; z-index: 1001;
               max-width: calc(100% - 80px); box-sizing: border-box;
@@ -8764,8 +8766,10 @@
     if (z < LIVE_FOOD_DOTS_AT) return;
     liveFood.places.forEach(function (p, n) {
       if (liveFood.shut[n] || (liveFood.only && !liveFood.only[n])) return;
+      // Bigger where the cards have named it often (FoodAreas.dotSize): the
+      // busy end of a strip, by a count of offers — never pay.
       L.circleMarker([p.lat, p.lon], { pane: 'food', renderer: cv, interactive: false,
-        radius: 4, weight: 1, color: '#ffffff', opacity: 0.9,
+        radius: FoodAreas.dotSize(liveFood.only ? liveFood.only[n] : 0, 4), weight: 1, color: '#ffffff', opacity: 0.9,
         fillColor: p.group === 'store' ? '#1971c2' : '#6741d9', fillOpacity: 0.95 }).addTo(liveFoodLayer);
     });
   }
@@ -8864,32 +8868,88 @@
     foodPick = FoodAreas.areaNear(liveFood.clustered, liveFoodOpen(), e.latlng.lat, e.latlng.lng, tol);
     drawFoodNext();
   }
+  /* BY THE ROAD (FoodAreas.pickByDrive says why). The car and the nearest
+     big areas go to the NucBox router's travel-time table (/api/nbx/table,
+     ten points at most: the car and nine); the answer is kept for this
+     place (to about 300 m) and these areas for FOOD_DRIVE_MS. No router,
+     or one that did not answer, and the line is as the crow flies, as it
+     was — tried again after FOOD_DRIVE_DOWN_MS. */
+  var FOOD_DRIVE_MS = 2 * 60000, FOOD_DRIVE_DOWN_MS = 5 * 60000;
+  var foodDrive = { key: '', at: 0, secs: null, asking: false, down: 0, router: null };
+  function foodDriveAsk(key, fix, indices) {
+    if (foodDrive.asking || Date.now() - foodDrive.down < FOOD_DRIVE_DOWN_MS) return;
+    if (foodDrive.key === key && Date.now() - foodDrive.at < FOOD_DRIVE_MS) return;
+    foodDrive.asking = true;
+    var areas = liveFood.clustered.areas;
+    var pts = [[fix.lon, fix.lat]].concat(indices.map(function (i) { return [areas[i].lon, areas[i].lat]; }))
+      .map(function (p) { return p[0].toFixed(5) + ',' + p[1].toFixed(5); }).join(';');
+    var ready = foodDrive.router !== null ? Promise.resolve(foodDrive.router)
+      : fetch('/api/nbx').then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (n) { foodDrive.router = !!(n && n.route); return foodDrive.router; });
+    ready.then(function (has) {
+      if (!has) throw new Error('no router');
+      return fetch('/api/nbx/table?points=' + encodeURIComponent(pts)).then(function (r) { return r.ok ? r.json() : null; });
+    }).then(function (got) {
+      foodDrive.asking = false;
+      var row = got && got.ok && Array.isArray(got.seconds) ? got.seconds[0] : null;
+      if (!row) { foodDrive.down = Date.now(); return; }
+      var secs = {};
+      indices.forEach(function (i, k) { secs[i] = row[k + 1]; });
+      foodDrive.key = key; foodDrive.at = Date.now(); foodDrive.secs = secs;
+      foodNextKey = '';
+      drawFoodNext();
+    }).catch(function () { foodDrive.asking = false; foodDrive.down = Date.now(); });
+  }
+  /* IN A DEAD ZONE (the owner's west and south of home): idle with no card
+     for FOOD_DEAD_MS and more than FOOD_DEAD_M from the nearest big area's
+     edge, the line turns amber. Words and a colour on the line only: no
+     sound, and nothing is pressed. */
+  var FOOD_DEAD_MS = 10 * 60000, FOOD_DEAD_M = 1609, foodIdleSince = 0;
   function drawFoodNext() {
     var fix = gpsNow && gpsNow.fix;
     var show = foodIdle && viewMode === 'map' && !!theMap && !!liveFood && !!fix
       && typeof fix.lat === 'number' && typeof fix.lon === 'number';
-    if (!foodIdle) foodPick = -1;
-    var line = '', nb = null;
+    if (!foodIdle) { foodPick = -1; foodIdleSince = 0; }
+    else if (!foodIdleSince) foodIdleSince = Date.now();
+    var line = '', nb = null, dead = false;
     if (show) {
       var open = liveFoodOpen(), when = new Date();
-      var only = liveFood.only || null;
-      nb = foodPick >= 0
-        ? FoodAreas.describeArea(liveFood.places, liveFood.clustered, open, foodPick, fix.lat, fix.lon, when, only)
-        : FoodAreas.nearestBig(liveFood.places, liveFood.clustered, open, fix.lat, fix.lon, when,
-                               only ? FoodAreas.BIG_OFFERED : FoodAreas.BIG_OPEN, only);
-      var head = foodPick >= 0 ? 'Tapped area' : 'Nearest big area';
+      var only = liveFood.only || null, min = only ? FoodAreas.BIG_OFFERED : FoodAreas.BIG_OPEN;
+      var cands = FoodAreas.bigNear(liveFood.clustered, open, fix.lat, fix.lon, min);
+      var asked = cands.map(function (c) { return c.index; });
+      if (foodPick >= 0 && asked.indexOf(foodPick) < 0) asked = asked.slice(0, 8).concat([foodPick]);
+      var dkey = (fix.lat * 333).toFixed(0) + ':' + (fix.lon * 333).toFixed(0) + ':' + asked.join(',');
+      if (asked.length) foodDriveAsk(dkey, fix, asked);
+      var secs = foodDrive.key === dkey ? foodDrive.secs : null;
+      var pick = foodPick;
+      if (pick < 0 && secs) {
+        var by = FoodAreas.pickByDrive(cands.map(function (c) {
+          return { index: c.index, shown: c.shown, sec: secs[c.index] };
+        }));
+        if (by) pick = by.index;
+      }
+      nb = pick >= 0
+        ? FoodAreas.describeArea(liveFood.places, liveFood.clustered, open, pick, fix.lat, fix.lon, when, only)
+        : FoodAreas.nearestBig(liveFood.places, liveFood.clustered, open, fix.lat, fix.lon, when, min, only);
+      var head = foodPick >= 0 ? 'Tapped area' : secs && pick >= 0 ? 'Big area by road' : 'Nearest big area';
       if (nb && nb.inside) {
         line = '<b>' + (foodPick >= 0 ? 'You are in the tapped area' : 'In a big restaurant area')
           + '</b> · ' + nb.shown + ' places open';
       } else if (nb) {
-        var mi = nb.metres / 1609.344;
-        line = '<b>' + head + '</b> · ' + (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi ' + nb.toward
+        var mi = nb.metres / 1609.344, sec = secs ? secs[nb.index] : null;
+        var far = (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi ' + nb.toward;
+        line = '<b>' + head + '</b> · '
+          + (typeof sec === 'number' ? Math.max(1, Math.round(sec / 60)) + ' min (' + far + ')' : far)
           + ' · ' + nb.shown + ' places'
           + (nb.addr ? ' · ' + esc(nb.addr) + (nb.by ? ' (' + esc(nb.by) + ')' : '')
              : nb.by ? ' · by ' + esc(nb.by) : '');
+        var near = cands.length ? cands[0].edge : Infinity;
+        dead = foodPick < 0 && near > FOOD_DEAD_M && foodIdleSince && Date.now() - foodIdleSince > FOOD_DEAD_MS;
+        if (dead) line = '<b>Thin here</b> · ' + line.replace(/^<b>[^<]*<\/b> · /, '');
       }
     }
     drawFoodAim(show && nb ? nb : null, fix);
+    foodNext.classList.toggle('dead', dead);
     if (line === foodNextKey) return;
     foodNextKey = line;
     foodNext.innerHTML = line;

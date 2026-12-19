@@ -1842,7 +1842,7 @@
       food.places.forEach(function (p, n) {
         if (FoodAreas.openAt(p.hours, when) === false) return;
         if (only && !only[n]) return;
-        L.circleMarker([p.lat, p.lon], { renderer: cv, radius: r, weight: 1, color: '#ffffff',
+        L.circleMarker([p.lat, p.lon], { renderer: cv, radius: FoodAreas.dotSize(only ? only[n] : 0, r), weight: 1, color: '#ffffff',
           opacity: 0.9, fillColor: p.group === 'store' ? '#1971c2' : '#6741d9', fillOpacity: 0.95,
           interactive: false }).addTo(foodLayer);
       });
@@ -1962,9 +1962,51 @@
       + 'the car, the next ' + FoodAreas.APART + '× as far or more'
       + (how.searched ? ', ' + how.searched + ' where the search placed them' : '')
       + '. A chain with two branches about as near is left out rather than guessed.</div>';
-    return html + '<div class="note">An offer is in an area when it starts within '
+    html += '<div class="note">An offer is in an area when it starts within '
       + FoodAreas.NEAR_M + ' m of one of its restaurants. Where good offers START, '
       + 'not where to wait.</div>';
+    return html + waitPanel(sub);
+  }
+
+  /* WHERE OFFERS COME WHILE YOU WAIT (FoodAreas.waitRates says how and why).
+     Off the loaded offers' own fixes: two in a row with the car in one area
+     are time there and an offer arriving there. Each area against the same
+     hours everywhere, the big figure "1.6×" — a count of offers, not pay, so
+     it may be read as how busy, never as what it earns. Green only past the
+     shuffle test (p < 0.05); below the floor an area shows its numbers and
+     no figure. Tapping a row frames the area, as the ranking's rows do. */
+  function waitPanel(sub) {
+    var fixes = sub.map(function (o) {
+      var f = MV.fixOf(o); return f ? { at: o.at, lat: f.lat, lon: f.lon } : null;
+    }).filter(Boolean).sort(function (a, b) { return a.at - b.at; });
+    var w = FoodAreas.waitRates(fixes, food.clustered, Advice.blockOf);
+    var html = '<h2>Where offers come while you wait</h2>';
+    var rows = w.areas.filter(function (r) { return r.area >= 0 && r.offers >= 3; });
+    var out = w.areas.filter(function (r) { return r.area < 0; })[0];
+    if (!rows.length) {
+      return html + '<div class="note">Not yet: ' + w.pairs + ' stretches between two offers in one place in '
+        + 'these ' + sub.length + ' offers. Load more days.</div>';
+    }
+    html += '<div class="rank">';
+    rows.slice(0, 14).forEach(function (r) {
+      var a = food.clustered.areas[r.area];
+      var sure = r.p !== null && r.p < 0.05;
+      html += '<div class="row rankrow" data-foodarea="' + a.id + '">'
+        + '<span class="pip" style="background:' + (sure ? (r.ratio > 1 ? '#2b8a3e' : '#c92a2a') : '#54606f') + '"></span>'
+        + '<b>Area ' + a.id + (a.names.length ? ' · ' + esc(a.names.slice(0, 3).join(', ')) : '') + '</b>'
+        + '<span class="money">' + (r.ratio === null ? '—' : r.ratio.toFixed(1) + '×') + '</span>'
+        + '<span class="note">' + r.rate.toFixed(1) + ' offers an hour · ' + r.offers + ' in '
+        + r.hours.toFixed(1) + ' h' + (r.ratio === null ? ' (too little to compare)' : sure ? '' : ' · could be chance') + '</span></div>';
+    });
+    html += '</div>';
+    if (out) {
+      html += '<div class="note">Outside every area: ' + out.rate.toFixed(1) + ' offers an hour over '
+        + out.hours.toFixed(1) + ' h' + (out.ratio !== null ? ' (' + out.ratio.toFixed(1) + '× the same hours)' : '') + '.</div>';
+    }
+    return html + '<div class="note">The figure is the offers an hour there against the same hours of the day '
+      + 'everywhere, off ' + w.pairs + ' stretches between two offers with the car in one place. '
+      + 'Green or red only where shuffling the places among the same hours rarely does as well. '
+      + 'How busy, not what it pays.</div>';
   }
 
   function sidebar(placed, strays, found) {
