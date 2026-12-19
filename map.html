@@ -914,6 +914,11 @@
     if (typeof map.on === 'function') map.on('zoomend', function () {
       if (food && el.food.getAttribute('aria-pressed') === 'true') drawFood();
     });
+    // The dots are drawn near the view only (drawFood): a pan past that margin
+    // draws them again where the map now is.
+    if (typeof map.on === 'function') map.on('moveend', function () {
+      if (foodDotBounds && !foodDotBounds.contains(map.getBounds())) drawFood();
+    });
     return true;
   }
 
@@ -1796,6 +1801,22 @@
      Violet for somewhere to eat, blue for a shop, the pins' green, amber and
      red left to the pins. Still no colour is a rate (the comment above). */
   var FOOD_DOTS_AT = 13, FOOD_LABEL_MIN = 10, FOOD_SMALL_AT = 12;
+  /* One canvas for the page, the open counts kept a minute, and at the dots'
+     zoom only the places near the view (the owner, 19 Dec 2026: "The map
+     can run a bit rough"). A canvas made each draw is never taken off the
+     map by Leaflet, so every zoom left one more in the pane to move on every
+     pan; and every zoom asked every place's opening hours afresh. */
+  var foodCanvas = null, foodDotBounds = null, foodOpenMemo = null;
+  function foodOpenNow(only) {
+    var now = Date.now();
+    if (!foodOpenMemo || foodOpenMemo.food !== food || foodOpenMemo.only !== only || now - foodOpenMemo.at > 60000) {
+      var when = new Date(now);
+      foodOpenMemo = { food: food, only: only, at: now,
+        open: FoodAreas.openCounts(food.places, food.clustered, when, only),
+        shut: food.places.map(function (p) { return FoodAreas.openAt(p.hours, when) === false; }) };
+    }
+    return foodOpenMemo;
+  }
   function drawFood() {
     if (!map) return;
     if (foodLayer) { map.removeLayer(foodLayer); foodLayer = null; }
@@ -1808,12 +1829,13 @@
     var z = map.getZoom();
     // Canvas, not SVG: a metro is thousands of dots, and an SVG element each
     // made panning stutter on a phone.
-    var cv = L.canvas({ padding: 0.3 });
+    var cv = foodCanvas || (foodCanvas = L.canvas({ padding: 0.3 }));
+    foodDotBounds = null;
     /* Shaded and sized by the places NOT shut now, as the panel's map is
        (live.html drawLiveFoodNow, and why: restaurant density, never pay),
        and a badge that would sit on a bigger one left out. */
-    var when = new Date(), only = foodOnly(), labels = [];
-    var open = FoodAreas.openCounts(food.places, food.clustered, when, only);
+    var only = foodOnly(), labels = [], memo = foodOpenNow(only);
+    var open = memo.open;
     food.clustered.areas.forEach(function (a, i) {
       var n = open[i].shown, size = FoodAreas.sizeOf(n, !!only), least = only ? 3 : FOOD_LABEL_MIN;
       if (!n || (z < FOOD_SMALL_AT && n < least)) return;
@@ -1839,9 +1861,12 @@
     });
     if (z >= FOOD_DOTS_AT) {
       var r = z >= 16 ? 5 : z >= 15 ? 4 : 3;
+      var near = typeof map.getBounds === 'function' ? map.getBounds().pad(0.5) : null;
+      foodDotBounds = near;
       food.places.forEach(function (p, n) {
-        if (FoodAreas.openAt(p.hours, when) === false) return;
+        if (memo.shut[n]) return;
         if (only && !only[n]) return;
+        if (near && !near.contains([p.lat, p.lon])) return;
         L.circleMarker([p.lat, p.lon], { renderer: cv, radius: FoodAreas.dotSize(only ? only[n] : 0, r), weight: 1, color: '#ffffff',
           opacity: 0.9, fillColor: p.group === 'store' ? '#1971c2' : '#6741d9', fillOpacity: 0.95,
           interactive: false }).addTo(foodLayer);

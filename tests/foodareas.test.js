@@ -271,6 +271,22 @@ function offline() {
       !seen.byOffer.o3 && !seen.byOffer.o4 && !seen.byOffer.o6);
 }
 
+// The restaurant layer draws on ONE canvas a page (the owner, 19 Dec 2026:
+// "The map can run a bit rough"). Leaflet keeps a renderer on the map after
+// its shapes are gone, so a canvas made each draw was a canvas more after
+// every zoom: twenty zooms left twenty-four in the panel's pane. Measured in
+// a browser when fixed; held here by the source, as the suite has no browser.
+{
+  ['live.html', 'map.html'].forEach(function (f) {
+    var src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    var made = src.match(/L\.canvas\(/g) || [];
+    var kept = src.match(/(liveFoodCanvas|foodCanvas) \|\| \(\1 = L\.canvas\(/g) || [];
+    eq(f + ' makes its restaurant canvas once and keeps it', made.length, kept.length);
+    ok_(f + ' draws the dots near the view only, and again on a pan past them',
+        /DotBounds = near/.test(src) && /DotBounds\.contains\(/.test(src));
+  });
+}
+
 function freePort() {
   return new Promise(function (resolve) {
     var s = net.createServer().listen(0, '127.0.0.1', function () {

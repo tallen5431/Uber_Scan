@@ -8680,6 +8680,9 @@
       theMap.getPane('food').style.zIndex = 350;    // under overlays (400) and markers (600)
       theMap.getPane('food').style.pointerEvents = 'none';
       theMap.on('zoomend', drawLiveFood);
+      theMap.on('moveend', function () {
+        if (liveFoodDotBounds && !liveFoodDotBounds.contains(theMap.getBounds())) drawLiveFood();
+      });
       theMap.on('click', foodTap);
     } catch (e) { return; }
     fetch('/api/food').then(function (r) { return r.ok ? r.json() : null; })
@@ -8732,11 +8735,21 @@
     }
     return liveFood.open;
   }
+  /* ONE CANVAS, AND ONLY THE DOTS IN VIEW (the owner, 19 Dec 2026: "The
+     map can run a bit rough"). Each draw made its own L.canvas, and Leaflet
+     never takes a renderer off the map when its shapes go: twenty zooms
+     left twenty-four canvases in the pane, every one moved and redrawn on
+     every pan, so the panel got rougher as the shift went on. One renderer
+     now, kept for the page. And at the dots' zoom only the places within
+     half a screen of the view are drawn (LIVE_FOOD_DOT_PAD), not all of the
+     metro's thousands; a pan that leaves that margin draws again. */
+  var liveFoodCanvas = null, liveFoodDotBounds = null, LIVE_FOOD_DOT_PAD = 0.5;
   function drawLiveFoodNow() {
     if (!theMap || !liveFood) return;
     if (liveFoodLayer) { theMap.removeLayer(liveFoodLayer); liveFoodLayer = null; }
     liveFoodLayer = L.layerGroup().addTo(theMap);
-    var cv = L.canvas({ pane: 'food', padding: 0.3 });
+    var cv = liveFoodCanvas || (liveFoodCanvas = L.canvas({ pane: 'food', padding: 0.3 }));
+    liveFoodDotBounds = null;
     var z = theMap.getZoom(), open = liveFoodOpen(), labels = [];
     liveFood.clustered.areas.forEach(function (a, i) {
       var n = open[i].shown, size = FoodAreas.sizeOf(n, !!liveFood.only);
@@ -8764,8 +8777,11 @@
                           html: '<span>' + l.n + '</span>' }) }).addTo(liveFoodLayer);
     });
     if (z < LIVE_FOOD_DOTS_AT) return;
+    var near = typeof theMap.getBounds === 'function' ? theMap.getBounds().pad(LIVE_FOOD_DOT_PAD) : null;
+    liveFoodDotBounds = near;
     liveFood.places.forEach(function (p, n) {
       if (liveFood.shut[n] || (liveFood.only && !liveFood.only[n])) return;
+      if (near && !near.contains([p.lat, p.lon])) return;
       // Bigger where the cards have named it often (FoodAreas.dotSize): the
       // busy end of a strip, by a count of offers — never pay.
       L.circleMarker([p.lat, p.lon], { pane: 'food', renderer: cv, interactive: false,
