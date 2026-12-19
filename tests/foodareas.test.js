@@ -166,12 +166,18 @@ function offline() {
      [F.sizeOf(10), F.sizeOf(20), F.sizeOf(74), F.sizeOf(6, true), F.sizeOf(7, true), F.sizeOf(17, true)],
      ['s', 'm', 'l', 's', 'm', 'l']);
   // The places the cards have named (/api/offered's rows).
-  var off = F.offeredPlaces(gotP, A.chainOf, [['Pretend Pizza (Harrowen Sq)', 3], ['Fancy Steakhouse', 1],
-    ['Taco Town', 2], ['Nowhere Diner', 1], ['Tallett Pkwy NW', 1], 'junk']);
+  var off = F.offeredPlaces(gotP, A.chainOf, [['Pretend Pizza (Harrowen Sq)', 3], ['Fancy Steakhouse', 2],
+    ['Taco Town', 2], ['Nowhere Diner', 2], ['Tallett Pkwy NW', 2], ['Corner Cafe', 1], 'junk']);
   var tacos = gotP.map(function (p, i) { return p.name === 'Taco Town' ? i : -1; }).filter(function (i) { return i >= 0; });
   eq('offered, by name alone: a local name its place, a chain every branch, a name not mapped or a street nothing',
      [off.places, off.only[idx0('Pretend Pizza')], tacos.length, tacos.every(function (i) { return off.only[i] === 2; }),
-      off.names, off.of], [4, 3, 2, true, 3, 4]);
+      off.names, off.of], [4, 3, 2, true, 3, 5]);
+  eq('...a name read once is not enough (a misread as often as a place)', [off.once, off.only[idx0('Corner Cafe')]], [1, undefined]);
+  var towny = ['Kennet Grill', 'Kennet Pizza', 'Kennet Wok', 'Kennet Bagels', 'Brindle Bread', 'Brindle Bread']
+    .map(function (nm, i) { return { name: nm, lat: 33.9 + i / 1000, lon: -44.5 }; });
+  var spread = F.offeredPlaces(towny, A.chainOf, [['Kennet', 5], ['Brindle', 5]]);
+  eq('...and a card name that starts four restaurants\' names is a town\'s word, left out; one name at two branches stays',
+     [spread.spread, Object.keys(spread.only).map(Number)], [1, [4, 5]]);
   eq('...and the counts at six on a Monday hold those only: the square its pizza, the parkway its steakhouse and both tacos',
      F.openCounts(gotP, c, on(1, 18), off.only).map(function (o) { return o.shown; }), [1, 3]);
   eq('...and the next area\'s address is one of them',

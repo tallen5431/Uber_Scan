@@ -77,6 +77,17 @@
     #side { border-left: 0; border-top: 1px solid var(--line);
             max-height: 40dvh; min-height: 0; }
   }
+  /* A phone held upright (the owner's, 19 Dec 2026: the map came out 0 px
+     tall). The page fits one screen on a panel, and on a narrow tall screen
+     the header, two rows of buttons and the notice took it all, leaving the
+     map's row nothing. There the page scrolls instead: the map takes most of
+     a screen and the sidebar follows it. The 3.5" hat and the panels (under
+     600 px tall, or wider than 760) keep the one-screen layout above. */
+  @media (max-width: 760px) and (min-height: 600px) {
+    #app { height: auto; min-height: 100dvh; }
+    .split { grid-template-rows: 72dvh auto; }
+    #side { max-height: none; }
+  }
   #map { min-height: 0; background: var(--panel-2); position: relative; }
   /* What the "you are here" dot says about itself, or why there is none — in
      the map's top-right corner, clear of Leaflet's zoom buttons at the left
@@ -1702,6 +1713,18 @@
                  branch: FoodAreas.branchFinder(got.places, Advice.chainOf) };
         whereMemo = null;
         el.food.hidden = false;
+        // On by default (the owner's phone, 19 Dec 2026: a map page that
+        // opens on no map): the restaurants are drawn as soon as they are in,
+        // framed on their areas when nothing else has set the view. The
+        // button still turns them off.
+        if (!foodTouched) {
+          el.food.setAttribute('aria-pressed', 'true');
+          if (!map) ensureMap();
+          if (map && !pinBounds.length) {
+            map.fitBounds(food.clustered.areas.slice(0, 20).map(function (a) { return [a.lat, a.lon]; }),
+                          { padding: [20, 20], maxZoom: 12 });
+          }
+        }
         drawFood();
         loadOffered();
         sidebar(view().placed, view().strays, view().found);
@@ -2176,7 +2199,9 @@
     if (on) say('positions hidden');
     else trailNote();
   });
+  var foodTouched = false;
   el.food.addEventListener('click', function () {
+    foodTouched = true;
     var on = el.food.getAttribute('aria-pressed') === 'true';
     el.food.setAttribute('aria-pressed', on ? 'false' : 'true');
     if (!on && !map) ensureMap();

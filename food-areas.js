@@ -591,22 +591,35 @@
    * server's /api/offered: [pickup, offers]. A new restaurant on a card joins
    * at the next ask. Returns { only: {placeIndex: offers naming it}, places:
    * how many, names: card names that matched a place, of: card names }. */
-  var OFFERED_MIN = 30;
+  /* Two guards, from the owner's first evening with it (19 Dec 2026: 3,746
+   * of 8,774 places "on your cards", near half the map, off 3,600 names on
+   * 120 days of cards). A name read once is as often a misread as a place,
+   * so a name counts from OFFERED_REPEAT offers. And a card name that is the
+   * start of more than OFFERED_SPREAD different restaurants' names is a word
+   * like a town's ("Harrowen" is "Harrowen Grill", "Harrowen Pizza", …), not
+   * a restaurant: it is left out. "Panera" is one name, "Panera Bread", at
+   * every branch, and stays. */
+  var OFFERED_MIN = 30, OFFERED_REPEAT = 2, OFFERED_SPREAD = 3;
   function offeredPlaces(places, keyOf, rows, index) {
     var candidates = index || nameIndex(places, keyOf), only = {}, count = 0, named = 0, total = 0;
+    var spread = 0, once = 0;
     (rows || []).forEach(function (r) {
       if (!Array.isArray(r) || typeof r[0] !== 'string') return;
       var card = wordsOf(r[0], keyOf);
       if (!card || !card.length || isStreet(card)) return;
       total++;
-      var n = typeof r[1] === 'number' ? r[1] : 1, hit = candidates(card);
+      var n = typeof r[1] === 'number' ? r[1] : 1;
+      if (n < OFFERED_REPEAT) { once++; return; }
+      var hit = candidates(card), distinct = {};
+      hit.forEach(function (i) { distinct[words(places[i].name || '').join('')] = true; });
+      if (Object.keys(distinct).length > OFFERED_SPREAD) { spread++; return; }
       if (hit.length) named++;
       hit.forEach(function (i) {
         if (!only[i]) count++;
         only[i] = (only[i] || 0) + n;
       });
     });
-    return { only: only, places: count, names: named, of: total };
+    return { only: only, places: count, names: named, of: total, once: once, spread: spread };
   }
 
   return { FORMAT: FORMAT, LINK_M: LINK_M, MIN_PLACES: MIN_PLACES, NEAR_M: NEAR_M,
