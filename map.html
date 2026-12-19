@@ -301,7 +301,7 @@
       · <span><i style="background:#1971c2"></i>shop</span>
       · <span><i style="background:rgba(121,80,242,.3);border-color:#5f3dc4;width:14px;height:14px"></i>area, places in it</span><br><span><i
       style="background:#0b0d10;border:2px solid #fff;width:14px;height:14px;font:700 9px/10px system-ui;color:#fff;text-align:center;font-style:normal">✓</i>you picked up here (GPS)</span>
-      · <span><i style="background:#fff;border:2px solid #8a8f98"></i>the only branch near the car (zoom in)</span></div><div id="mapKey" hidden><span
+      · <span><i style="background:#fff;border:2px solid #8a8f98"></i>the branch nearest the car (zoom in)</span></div><div id="mapKey" hidden><span
       class="k-item" data-k="pick"><span class="k-pick">●</span> pickup</span><span
       class="k-item" data-k="drop"><span class="k-sep"> · </span><span class="k-drop">●</span> dropoff</span><span
       class="k-item" data-k="stray"><span class="k-sep"> · </span><span class="k-stray">●</span> stray</span><span
@@ -1793,8 +1793,8 @@
       L.circleMarker([p.lat, p.lon], { radius: z >= 14 ? 7 : 5, weight: 2.5, color: '#0b0d10',
         fillColor: '#ffffff', fillOpacity: 0.9 })
         .bindTooltip('<b>' + esc(p.name || 'unnamed') + '</b><br>' + b.n + ' offer'
-                     + (b.n === 1 ? '' : 's') + ' from here · the only branch within '
-                     + Math.round(FoodAreas.REACH_M / 1609.344) + ' mi of the car', { sticky: true })
+                     + (b.n === 1 ? '' : 's') + ' from here · the branch nearest the car, the next '
+                     + FoodAreas.APART + '× as far or more', { sticky: true })
         .addTo(foodLayer);
     });
     // ...and where the GPS says the car really picked up: the strongest mark.
@@ -1894,10 +1894,10 @@
         + (placed && placed.length ? '' : ', or press “Place them on a map” to search the rest') + '.</div>';
     var tied = how.drove + how.branch + how.searched;
     html += '<div class="note">' + tied + ' of ' + sub.length + ' offers are in an area: '
-      + how.drove + ' where your GPS reached the pickup, ' + how.branch + ' at the only branch of '
-      + 'their chain within ' + Math.round(FoodAreas.REACH_M / 1609.344) + ' mi of the car'
+      + how.drove + ' where your GPS reached the pickup, ' + how.branch + ' at the branch of their chain nearest '
+      + 'the car, the next ' + FoodAreas.APART + '× as far or more'
       + (how.searched ? ', ' + how.searched + ' where the search placed them' : '')
-      + '. A chain with two branches near the car is left out rather than guessed.</div>';
+      + '. A chain with two branches about as near is left out rather than guessed.</div>';
     return html + '<div class="note">An offer is in an area when it starts within '
       + FoodAreas.NEAR_M + ' m of one of its restaurants. Where good offers START, '
       + 'not where to wait.</div>';

@@ -196,30 +196,77 @@
    * restaurant of the same name within VISIT_M, is where that order started,
    * measured. Only taken orders have one.
    *
-   * THE ONLY BRANCH NEAR THE CAR (branchFinder). Every offer carries the
-   * car's own fix when it came in. A card naming a chain that has exactly one
-   * branch within REACH_M of the car is that branch; with two inside it the
-   * card could be either, and it is left alone rather than given the nearer
-   * one — the geocoder's fault the heat map's entry measured (AUDITS.md,
-   * Settled) was exactly a confident answer naming the wrong branch.
+   * THE NEAREST BRANCH, WHEN IT IS CLEARLY THE ONE (branchFinder). Every
+   * offer carries the car's own fix when it came in. A card naming a chain
+   * with one branch within REACH_M of the car is that branch. With two or
+   * more, the nearest is taken only when the next is APART times farther —
+   * measured on the owner's own 33 taken orders the GPS confirmed (19 Dec
+   * 2026): the nearest branch was right 18 times and wrong 6, every wrong one
+   * with a second branch under 1.6x as far, every second branch 7x or more
+   * farther a right one. Closer than that the card could be either, and it
+   * is left alone rather than given the nearer — the geocoder's fault the
+   * heat map's entry measured (AUDITS.md, Settled) was exactly a confident
+   * answer naming the wrong branch.
    *
-   * The name test is the caller's (`keyOf`, Advice.chainOf on the map page),
-   * so the card's "Chick-fil-A (Tallett Pkwy)" and OpenStreetMap's "Chick-fil-A"
-   * are one key by the same function the chain ranking groups with. */
+   * ONE RESTAURANT, SPELT TWO WAYS (sameName). The card's name goes through
+   * the caller's `keyOf` (Advice.chainOf on the map page: "Chick-fil-A
+   * (Tallett Pkwy)" is "chickfila"), and so does OpenStreetMap's. On the
+   * owner's 5,000 offers 43% of the names were then "not in the index", and
+   * the thirty commonest were mostly the same place: the card longer
+   * ("popeyes louisiana chicken", OSM "popeyes"; a store with its town after), OSM
+   * longer ("panera", OSM "panera bread"), or punctuation ("papa johns" and
+   * "papa john's", "&" against "and", a name written as two words on one
+   * side and one on the other). So words are compared with apostrophes gone and "&"
+   * as "and", run together, and either name may be the other with words
+   * added at its end — never when the shorter is one word every menu has
+   * ("cafe", "pizza") or a few letters, and never for a card whose name is
+   * a street ("tallett pkwy nw", "harrowen road"): an address is no
+   * restaurant. "dollar general" and "dollar tree" stay two. */
   // 150 m: the search's pin for a door line against the restaurant's OSM
   // point — the door, the building's middle or the car park's.
   var VISIT_M = 150;
-  // Five miles: past what a delivery app offers a pickup at from where the car
-  // sits on the owner's three months (a 5-mile pickup is already a long one),
-  // so the branch the card meant is inside it. A second branch inside it
-  // makes the card ambiguous, and then nothing is said.
-  var REACH_M = 8047;
+  // Six miles. Car to pickup on the owner's GPS-confirmed orders: median 0.8
+  // mi, 90% within 4.0, the longest 5.8.
+  var REACH_M = 9656;
+  // The next branch this many times as far as the nearest, or more (the
+  // measurement above: wrong at 1.6x and under, right at 7x and over), and
+  // never less than APART_FLOOR_M of it: a car parked at one branch is 0 m
+  // from it, and any second branch is infinitely farther.
+  var APART = 3, APART_FLOOR_M = 300;
+  var GENERIC = {};
+  ('the cafe grill pizza pizzeria restaurant bar pub kitchen deli bakery market mart food bistro tacos '
+   + 'taco taqueria wings sushi coffee diner eatery express chicken burger burgers bbq cantina '
+   + 'china chinese thai mexican italian indian japanese pho ramen noodle noodles sandwich subs '
+   + 'steak steakhouse seafood grille new golden great royal').split(' ')
+    .forEach(function (w) { GENERIC[w] = true; });
+  var STREET = {};
+  'road rd street st avenue ave boulevard blvd parkway pkwy highway hwy drive dr lane ln nw ne sw se'
+    .split(' ').forEach(function (w) { STREET[w] = true; });
 
-  function keysOf(p, keyOf) {
+  function words(s) {
+    return String(s).toLowerCase().replace(/[\u2018\u2019'`]/g, '').replace(/&/g, ' and ')
+      .split(/[^a-z0-9]+/).filter(Boolean);
+  }
+  function wordsOf(s, keyOf) {
+    var k = typeof s === 'string' && s ? keyOf(s) : null;
+    return k ? words(k) : null;
+  }
+  // The card's words and a place's: one restaurant? (the comment above)
+  function sameName(card, osm) {
+    if (card.join('') === osm.join('')) return true;
+    if (card.length === osm.length) return false;
+    var cardShort = card.length < osm.length;
+    var short = cardShort ? card : osm, long = cardShort ? osm : card;
+    for (var i = 0; i < short.length; i++) if (short[i] !== long[i]) return false;
+    if (short.length === 1 && GENERIC[short[0]]) return false;
+    return short.join('').length >= (cardShort ? 6 : 4);
+  }
+  function isStreet(ws) { return ws.length > 1 && !!STREET[ws[ws.length - 1]]; }
+  function placeWords(p, keyOf) {
     var out = [];
     [p.name, p.brand].forEach(function (s) {
-      var k = typeof s === 'string' && s ? keyOf(s) : null;
-      if (k && out.indexOf(k) === -1) out.push(k);
+      var w = wordsOf(s, keyOf);
+      if (w && w.length && !out.some(function (o) { return o.join(' ') === w.join(' '); })) out.push(w);
     });
     return out;
   }
@@ -227,29 +274,60 @@
     return typeof lat === 'number' && typeof lon === 'number' && isFinite(lat) && isFinite(lon);
   }
 
+  /* Every place a card's name may be, by sameName: looked up by its first
+     word, and by all its letters run together (the "michi ru" case). */
+  function nameIndex(places, keyOf) {
+    var byFirst = {}, byRun = {}, pw = places.map(function (p) { return placeWords(p, keyOf); });
+    pw.forEach(function (list, n) {
+      list.forEach(function (w) {
+        (byFirst[w[0]] = byFirst[w[0]] || []).push(n);
+        (byRun[w.join('')] = byRun[w.join('')] || []).push(n);
+      });
+    });
+    return function candidates(card) {
+      var seen = {}, out = [];
+      (byFirst[card[0]] || []).concat(byRun[card.join('')] || []).forEach(function (n) {
+        if (seen[n]) return;
+        seen[n] = true;
+        if (pw[n].some(function (w) { return sameName(card, w); })) out.push(n);
+      });
+      return out;
+    };
+  }
+
   function branchFinder(places, keyOf, reachM) {
     var reach = reachM || REACH_M;
-    var by = {};
-    places.forEach(function (p, n) {
-      keysOf(p, keyOf).forEach(function (k) { (by[k] = by[k] || []).push(n); });
-    });
+    var candidates = nameIndex(places, keyOf);
     return function find(name, lat, lon) {
-      var k = typeof name === 'string' && name ? keyOf(name) : null;
-      if (!k) return { place: -1, why: 'no chain name' };
-      if (!by[k]) return { place: -1, why: 'not in the index' };
+      var card = wordsOf(name, keyOf);
+      if (!card || !card.length) return { place: -1, why: 'no chain name' };
+      if (isStreet(card)) return { place: -1, why: 'a street, not a restaurant' };
+      var all = candidates(card);
+      if (!all.length) return { place: -1, why: 'not in the index' };
       if (!fixed(lat, lon)) return { place: -1, why: 'no fix' };
-      var inside = by[k].filter(function (n) {
-        return metres(lat, lon, places[n].lat, places[n].lon) <= reach;
-      });
+      var inside = all.map(function (n) {
+        return { n: n, d: metres(lat, lon, places[n].lat, places[n].lon) };
+      }).filter(function (c) { return c.d <= reach; })
+        .sort(function (a, b) { return a.d - b.d || a.n - b.n; });
       if (!inside.length) return { place: -1, why: 'none near the car' };
-      // One branch mapped twice (its node and its building, a few dozen
-      // metres apart) is still one branch.
-      var first = places[inside[0]];
-      var one = inside.every(function (n) {
-        return metres(first.lat, first.lon, places[n].lat, places[n].lon) <= VISIT_M;
+      // The next BRANCH: one restaurant mapped twice (its node and its
+      // building, a few dozen metres apart) is still one.
+      var first = places[inside[0].n], next = null;
+      for (var i = 1; i < inside.length && !next; i++) {
+        var q = places[inside[i].n];
+        if (metres(first.lat, first.lon, q.lat, q.lon) > VISIT_M) next = inside[i];
+      }
+      if (next && next.d < APART * Math.max(inside[0].d, APART_FLOOR_M)) {
+        return { place: -1, why: 'two near the car' };
+      }
+      // Of one restaurant mapped twice, the first in the file, whichever
+      // point the car is nearer: the same answer from anywhere around it.
+      var pick = inside[0].n;
+      inside.forEach(function (c) {
+        var q = places[c.n];
+        if (c.n < pick && metres(first.lat, first.lon, q.lat, q.lon) <= VISIT_M) pick = c.n;
       });
-      if (!one) return { place: -1, why: 'two near the car' };
-      return { place: inside[0], why: null };
+      return { place: pick, why: null };
     };
   }
 
@@ -264,15 +342,19 @@
     (Array.isArray(records) ? records : []).forEach(function (r) {
       if (!r || r.kind !== 'order' || r.places === false || !Array.isArray(r.pickups)) return;
       var card = r.card || {};
-      var cardKey = typeof card.pickup === 'string' ? keyOf(card.pickup) : null;
+      var cardWords = wordsOf(card.pickup, keyOf);
+      var cardKey = cardWords ? cardWords.join('') : null;
       var mine = null;
       r.pickups.forEach(function (p) {
         if (!p || !p.visited || !p.at || !fixed(p.at.lat, p.at.lon)) return;
-        var k = typeof p.name === 'string' && p.name ? keyOf(p.name) : cardKey;
+        var w = wordsOf(p.name, keyOf) || cardWords;
+        var k = w ? w.join('') : null;
         var best = -1, bestM = Infinity;
         grid.near(p.at.lat, p.at.lon).forEach(function (n) {
           var d = metres(p.at.lat, p.at.lon, places[n].lat, places[n].lon);
-          if (d <= VISIT_M && d < bestM && k && keysOf(places[n], keyOf).indexOf(k) !== -1) {
+          if (d <= VISIT_M && d < bestM && w && placeWords(places[n], keyOf).some(function (pw) {
+            return sameName(w, pw);
+          })) {
             best = n; bestM = d;
           }
         });
@@ -292,7 +374,7 @@
         }
         // The pickup the card named, when it has two (an add-on's): else the
         // first the car reached.
-        if (!mine || (cardKey && k === cardKey)) mine = s;
+        if (!mine || (cardWords && w && sameName(cardWords, w))) mine = s;
       });
       if (mine && typeof r.offer === 'string') byOffer[r.offer] = mine;
     });
@@ -301,7 +383,7 @@
   }
 
   return { FORMAT: FORMAT, LINK_M: LINK_M, MIN_PLACES: MIN_PLACES, NEAR_M: NEAR_M,
-           VISIT_M: VISIT_M, REACH_M: REACH_M,
+           VISIT_M: VISIT_M, REACH_M: REACH_M, APART: APART, sameName: sameName, words: words,
            GROUP: GROUP, metres: metres, read: read, cluster: cluster, locator: locator,
            branchFinder: branchFinder, visits: visits };
 }));

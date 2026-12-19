@@ -2110,6 +2110,14 @@ And on the rig (the owner: "put most of the work on the nucbox server, but it wo
 
 Check: tests/foodareas.test.js (37: branches unique near the car, ambiguous ones refused, a name and a brand 90 m apart as one, visited pins by restaurant, an add-on's two stores, unreached and placeless orders tying nothing); test_dashboard's stored-mode check turned round (the map comes back, the public map hears nothing, the caption says what waits), and the remembered view is 'map'. Seen in a browser against an invented index and journal: map.html's areas ranked off 168 of 700 offers with no lookup, and live.html remembered at 1024x600 with no card drew 18 counts and the car, asking the public map nothing for a card that followed.
 
+**Four offers in ten named a restaurant the index had under another spelling, and the nearest branch was refused even where it was plainly the one (the owner, 19 Dec 2026, running a read-only check over 90 days on the NucBox).** Of 5,000 offers 2,127 were "not in the index" and 1,123 "two near the car". The commonest misses were one place spelt two ways: the card longer ("popeyes louisiana chicken" against OSM's "popeyes", a store with its town after), OSM longer ("panera", "panera bread"), an apostrophe, "&" for "and", one word written as two. Three were street addresses taken for restaurants. And on the 33 taken orders the GPS confirmed, the nearest branch was right 18 times and wrong 6, every wrong one with a second branch under 1.6x as far, every one 7x or more farther right.
+
+- *One place, two spellings.* `sameName` in `food-areas.js` compares words with apostrophes gone and "&" as "and", run together; either name may be the other with words added after. Never when the shorter is a single word every menu has ("cafe", "pizza", "taco", a cuisine) or under six letters on the card's side, so "Cafe" is not "Cafe Alsace" and "Dollar General" is not "Dollar Tree". `visits` matches its pins the same way.
+- *A street is no restaurant.* A card whose name ends in a street type or a quadrant ("… pkwy nw", "… road") is answered "a street, not a restaurant" and placed nowhere.
+- *The nearest, when clearly.* `branchFinder` takes the nearest branch when the next (one more than 150 m from it, so a node and its building stay one) is three times as far or more, measured from at least 300 m so a car parked at one branch does not make every other "infinitely" farther. Closer calls stay refused. The reach is six miles: the longest pickup on those orders was 5.8.
+
+Check: tests/foodareas.test.js (41: the owner's misspellings, invented, matched; generic words, short names and a different second word not; the 3x rule both ways; a street refused). Measured by rerunning the check on the NucBox after release.
+
 ### The advice
 
 **The page said where to draw the line and never what holding one costs.**

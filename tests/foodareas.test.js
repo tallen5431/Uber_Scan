@@ -132,10 +132,29 @@ function offline() {
      find('Taco Town', 33.9300, -44.4799), { place: -1, why: 'two near the car' });
   eq('one branch mapped twice, by its name and by its brand 90 m apart, is one branch',
      find('Burger Barn', 33.95, -44.49).place, idx('Burger Barn'));
-  eq('a car past five miles, a name not in the index, no name and no fix: nothing, and why',
+  eq('a car past six miles, a name not in the index, no name and no fix: nothing, and why',
      [find('Fancy Steakhouse', 33.93, -44.60).why, find('Mystery Wings', 33.93, -44.48).why,
       find(null, 33.93, -44.48).why, find('Taco Town', null, null).why],
      ['none near the car', 'not in the index', 'no chain name', 'no fix']);
+
+  // One restaurant spelt two ways (the owner's thirty commonest misses).
+  function same(card, osm) { return F.sameName(F.words(A.chainOf(card)), F.words(A.chainOf(osm))); }
+  eq('the card longer, OpenStreetMap longer, an apostrophe, an "&", two words run together: one place',
+     [same('Popeyes Louisiana Chicken', 'Popeyes'), same('Panera', 'Panera Bread'),
+      same('Papa Johns Pizza', 'Papa John\u2019s'), same('Kennets Cafe and Grill', "Kennet's Cafe & Grill"),
+      same('Brindlewood Asian Cuisine', 'Brindle Wood Asian Cuisine')], [true, true, true, true, true]);
+  eq('a word every menu has, a few letters, or a different second word: not one place',
+     [same('Cafe', 'Cafe Alsace'), same('Pizza', 'Pizza Hut'), same('Bo', 'Bojangles'),
+      same('Dollar General', 'Dollar Tree'), same('Taco', 'Taco Town')], [false, false, false, false, false]);
+  var Q = [{ name: 'Harrowen Hot Dogs', lat: 33.9000, lon: -44.5000 },
+           { name: 'Harrowen Hot Dogs', lat: 33.9000, lon: -44.4500 },
+           { name: 'Tallett Pkwy NW', lat: 33.9000, lon: -44.5000 }];
+  var findQ = F.branchFinder(Q, A.chainOf);
+  eq('the nearer branch, when the next is 3x as far or more, is taken; closer than that it is not',
+     [findQ('Harrowen Hot Dogs Kennet', 33.9000, -44.4990).place,
+      findQ('Harrowen Hot Dogs', 33.9000, -44.4800).why], [0, 'two near the car']);
+  eq('a card whose pickup is a street is no restaurant, even where one is mapped by that name',
+     findQ('Tallett Pkwy NW', 33.9000, -44.5000).why, 'a street, not a restaurant');
 
   // Where the GPS says taken orders really picked up, off the order rows.
   function order(offer, pay, pickups, extra) {
