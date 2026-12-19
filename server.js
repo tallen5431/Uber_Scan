@@ -14652,8 +14652,9 @@ if (STREETS_FILE) {
  *
  * Read once at start and served whole: a metro's few thousand places are a
  * few hundred kB, gzipped to a fraction, and the page clusters them itself.
- * Set on the NucBox only; unset — the rig, and every install that has not
- * built one — it answers 404 and the map draws no layer. Never in lite: no
+ * Set on the NucBox only. Unset with NUCBOX_STREETS set — the rig — it is
+ * the NucBox's copy, relayed (below); unset with neither, 404, and no map
+ * draws a layer. Never in lite: no
  * map page, no memory for it. A file that is set and cannot be read is said,
  * at start and on every ask, not answered as an area with no restaurants. */
 var FOOD_FILE = LITE ? '' : String(process.env.NUCBOX_FOOD_FILE || '').trim();
@@ -14673,15 +14674,74 @@ if (FOOD_FILE) {
   }
 }
 
-function foodRoute(req, res) {
-  if (FOOD.body) {
-    return sendGzipped(req, res, 200, FOOD.body,
-                       { 'Content-Type': 'application/json; charset=utf-8',
-                         'Cache-Control': 'no-cache' }, 6);
+/* ...and on the rig, the NucBox's copy, relayed (the owner, Dec 2026: "put
+ * most of the work on the nucbox server, but it would be convenient to have
+ * this map overlay on the map view of the rig for when I am working"). The
+ * index is built and held on the NucBox; the rig asks NUCBOX_STREETS (the
+ * NucBox's own server, the one that already answers its street questions)
+ * for /api/food, keeps the answer in memory for FOOD_RELAY_MS, and keeps the
+ * last good copy through a NucBox that has gone away — restaurants do not
+ * move during a shift. Its own fetch, not nbxAsk: that is a lookup's 256 kB
+ * and 3 s, and a metro's index is several hundred kB. Never in lite. */
+var FOOD_RELAY_MS = 6 * 3600000, FOOD_RELAY_MAX = 8 * 1024 * 1024, FOOD_RELAY_TIMEOUT_MS = 20000;
+var foodRelay = { body: null, at: 0, asking: null, why: null };
+function foodFromNucbox(done) {
+  if (foodRelay.asking) return foodRelay.asking.push(done);
+  foodRelay.asking = [done];
+  var finish = function (why) {
+    if (why) foodRelay.why = why;
+    var all = foodRelay.asking; foodRelay.asking = null;
+    all.forEach(function (f) { try { f(); } catch (e) { /* one waiter must not starve the rest */ } });
+  };
+  var u;
+  try { u = new URL(NBX.streets.replace(/\/+$/, '') + '/api/food'); } catch (e) { return finish('the NucBox address is not a URL'); }
+  var lib = u.protocol === 'https:' ? https : http, ended = false, req = null;
+  var timer = setTimeout(function () { if (req) req.destroy(); end('the NucBox did not answer within 20 s'); }, FOOD_RELAY_TIMEOUT_MS);
+  function end(why, body) {
+    if (ended) return;
+    ended = true;
+    clearTimeout(timer);
+    if (body) { foodRelay.body = body; foodRelay.at = Date.now(); foodRelay.why = null; }
+    finish(why);
   }
-  return FOOD.why ? sendJson(res, 503, { ok: false, error: FOOD.why })
-    : sendJson(res, 404, { ok: false, configured: false,
-                           error: 'no restaurant index is loaded here (NUCBOX_FOOD_FILE)' });
+  req = lib.get(u, { headers: { 'Accept': 'application/json', 'Accept-Encoding': 'gzip' } }, function (up) {
+    if (up.statusCode !== 200) { up.resume(); return end(up.statusCode === 404
+      ? 'the NucBox has no restaurant index (NUCBOX_FOOD_FILE there)' : 'the NucBox answered ' + up.statusCode); }
+    var stream = up.headers['content-encoding'] === 'gzip' ? up.pipe(zlib.createGunzip()) : up;
+    var chunks = [], size = 0;
+    stream.on('data', function (c) {
+      size += c.length;
+      if (size > FOOD_RELAY_MAX) { req.destroy(); return end('the NucBox\'s restaurant index is over 8 MB'); }
+      chunks.push(c);
+    });
+    stream.on('error', function () { end('the NucBox\'s answer could not be read'); });
+    stream.on('end', function () {
+      var buf = Buffer.concat(chunks), doc = null;
+      try { doc = JSON.parse(buf.toString('utf8')); } catch (e) { doc = null; }
+      if (!doc || doc.format !== 'uberscan-food/1' || !Array.isArray(doc.places)) {
+        return end('the NucBox answered something that is not a restaurant index');
+      }
+      end(null, buf);
+    });
+  });
+  req.on('error', function () { end('the NucBox did not answer'); });
+}
+
+function foodRoute(req, res) {
+  var head = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' };
+  if (FOOD.body) return sendGzipped(req, res, 200, FOOD.body, head, 6);
+  if (FOOD.why) return sendJson(res, 503, { ok: false, error: FOOD.why });
+  if (!LITE && NBX.streets) {
+    var fresh = foodRelay.body && Date.now() - foodRelay.at < FOOD_RELAY_MS;
+    if (fresh) return sendGzipped(req, res, 200, foodRelay.body, head, 6);
+    return foodFromNucbox(function () {
+      if (foodRelay.body) return sendGzipped(req, res, 200, foodRelay.body, head, 6);
+      sendJson(res, 502, { ok: false, error: foodRelay.why || 'the NucBox did not answer' });
+    });
+  }
+  return sendJson(res, 404, { ok: false, configured: false,
+                              error: 'no restaurant index is loaded here (NUCBOX_FOOD_FILE), '
+                                     + 'and no NucBox to ask (NUCBOX_STREETS)' });
 }
 
 function streetsRoute(req, res, p) {

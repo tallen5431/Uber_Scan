@@ -9831,12 +9831,12 @@ node tests/mapview.test.js      # 638 on the deciding behind both maps, with
                                 #     cases — two walks in a row, a cache hit
                                 #     mid-walk, a hotspot that drops — cost
                                 #     milliseconds instead of seconds
-node tests/foodareas.test.js    # 26 on the restaurant map: invented places
+node tests/foodareas.test.js    # 30 on the restaurant map: invented places
                                 #     through the real exporter, the
                                 #     clustering into commercial areas, the
                                 #     pickup matched by its nearest place,
                                 #     chainOf, and /api/food (unset, broken,
-                                #     lite)
+                                #     lite, and the rig's relay of it)
 node tests/streets.test.js      # 106 on the NucBox's street index, from a
                                 #     handful of invented streets through the
                                 #     real exporter (osmium-tool when it is

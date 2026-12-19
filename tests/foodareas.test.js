@@ -135,7 +135,7 @@ async function serve(env) {
   var port = await freePort();
   var out = '';
   var proc = cp.spawn('node', [path.join(ROOT, 'server.js')], {
-    env: Object.assign({}, process.env, { NUCBOX_FOOD_FILE: '', LITE: '' }, env,
+    env: Object.assign({}, process.env, { NUCBOX_FOOD_FILE: '', NUCBOX_STREETS: '', LITE: '' }, env,
       { PORT: String(port), HTTPS_PORT: '0', SCANNER: '0', JOURNAL: path.join(tmp, 'j' + port + '.jsonl') }) });
   proc.stdout.on('data', function (d) { out += d; });
   proc.stderr.on('data', function (d) { out += d; });
@@ -183,6 +183,24 @@ async function get(srv, u) {
         g.status === 503 && /not a restaurant index/.test(g.body && g.body.error));
     g = await get(lite, '/api/food');
     eq('lite never loads it, whatever is set', g.status, 404);
+
+    // The rig: no index of its own, the NucBox's relayed (foodRoute).
+    var rig = await serve({ NUCBOX_STREETS: nuc.base });
+    var rigLite = await serve({ NUCBOX_STREETS: nuc.base, LITE: '1' });
+    var dead = await serve({ NUCBOX_STREETS: 'http://127.0.0.1:' + (await freePort()) });
+    try {
+      g = await get(rig, '/api/food');
+      eq('the rig relays the NucBox\'s index, whole', [g.status, g.body && g.body.places.length], [200, 12]);
+      await nuc.stop();
+      g = await get(rig, '/api/food');
+      eq('...and keeps its copy through a NucBox that has gone away', [g.status, g.body && g.body.places.length], [200, 12]);
+      g = await get(rigLite, '/api/food');
+      eq('a lite rig asks nothing', g.status, 404);
+      g = await get(dead, '/api/food');
+      ok_('a rig whose NucBox never answered: 502 and why, and no layer', g.status === 502 && /did not answer/.test(g.body && g.body.error));
+    } finally {
+      await Promise.all([rig.stop(), rigLite.stop(), dead.stop()]);
+    }
   } catch (e) {
     fail++;
     console.log('FAIL  the server checks threw: ' + (e && e.stack || e));

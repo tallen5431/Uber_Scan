@@ -20,6 +20,7 @@
      on a dead hotspot; it is fetched the first time somebody switches to the
      map, and never otherwise. -->
 <script src="map-view.js"></script>
+<script src="food-areas.js"></script>
 <!-- ...and the words and the two raw figures this card shares with the lite
      edition's (CHECK THE PHONE and its reasons, raw $/hr, $/mi): one copy,
      both pages ask. See card-words.js. -->
@@ -8615,6 +8616,64 @@
      (MV.discFor's base; server.js heldDisc, the owner's 26 Oct shift). Its
      own card's alone was a box round where the add-on came up, and the
      corner it printed could fall outside it. */
+
+  /* Where the restaurants cluster, under everything else on the map (the
+   * owner, Dec 2026: "it would be convenient to have this map overlay on the
+   * map view of the rig for when I am working"). The NucBox builds and holds
+   * the index; this server relays it (/api/food, foodRoute); food-areas.js
+   * groups it here, once per page. Drawn faint, in its own pane below the
+   * job pins and the car, and never tappable: a touch on the map at the
+   * wheel must reach the pin it was meant for. The commercial areas'
+   * outlines when zoomed out, each restaurant as a dot from LIVE_FOOD_DOTS_AT
+   * in. No control for it: the bar has its six (Settled). No colour is a
+   * rate (Settled, the heat map): it says where food is, never what it pays.
+   * A rig with no NucBox, or a NucBox with no index, draws nothing and says
+   * nothing — the map is the same map it was. */
+  var LIVE_FOOD_DOTS_AT = 15;
+  var liveFood = null, liveFoodLayer = null, liveFoodAsked = false;
+  function liveFoodStart() {
+    if (liveFoodAsked || !theMap || typeof FoodAreas === 'undefined') return;
+    liveFoodAsked = true;
+    // An overlay that cannot be drawn is no overlay, never a map that broke
+    // on the way: a Leaflet without panes or canvas (an old one, a suite's
+    // stand-in) skips it, and so does anything below that throws.
+    if (typeof theMap.createPane !== 'function' || typeof L.canvas !== 'function') return;
+    try {
+      theMap.createPane('food');
+      theMap.getPane('food').style.zIndex = 350;    // under overlays (400) and markers (600)
+      theMap.getPane('food').style.pointerEvents = 'none';
+      theMap.on('zoomend', drawLiveFood);
+    } catch (e) { return; }
+    fetch('/api/food').then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (doc) {
+        var got = doc ? FoodAreas.read(doc) : null;
+        if (!got || !got.places.length) return;
+        liveFood = { places: got.places, clustered: FoodAreas.cluster(got.places) };
+        drawLiveFood();
+      })
+      .catch(function () { /* no NucBox, or no index there: nothing drawn */ });
+  }
+  function drawLiveFood() {
+    try { drawLiveFoodNow(); } catch (e) { /* the overlay only; the map is drawn */ }
+  }
+  function drawLiveFoodNow() {
+    if (!theMap || !liveFood) return;
+    if (liveFoodLayer) { theMap.removeLayer(liveFoodLayer); liveFoodLayer = null; }
+    liveFoodLayer = L.layerGroup().addTo(theMap);
+    var cv = L.canvas({ pane: 'food', padding: 0.3 });
+    liveFood.clustered.areas.forEach(function (a) {
+      L.circle([a.lat, a.lon], { pane: 'food', renderer: cv, interactive: false,
+        radius: Math.max(150, a.spanM + 80), weight: 1.5, color: '#c0a6ff', opacity: 0.55,
+        fillColor: '#c0a6ff', fillOpacity: 0.07 }).addTo(liveFoodLayer);
+    });
+    if (theMap.getZoom() < LIVE_FOOD_DOTS_AT) return;
+    liveFood.places.forEach(function (p) {
+      L.circleMarker([p.lat, p.lon], { pane: 'food', renderer: cv, interactive: false,
+        radius: 3, weight: 0, fillColor: p.group === 'store' ? '#7dcfff' : '#c0a6ff',
+        fillOpacity: 0.7 }).addTo(liveFoodLayer);
+    });
+  }
+
   function disc2Of(want) {
     if (!want.heldCard2) return null;
     if (!want.heldOnto2) return MV.discFor(want.heldCard2);
@@ -8805,6 +8864,7 @@
         L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
           maxZoom: 19, attribution: '© OpenStreetMap'
         }).addTo(theMap);
+        liveFoodStart();
         mapGeo = new MV.Geocoder({
           // No "near" box on this panel and nothing to type one into at the
           // wheel. The box around the car's own position is the better answer

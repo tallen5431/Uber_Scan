@@ -51,6 +51,10 @@ var ASSETS = [
   // not happen is the offers page itself failing to open in a car park
   // because one of its scripts was missing from the shell.
   'map-view.js',
+  // ...and where the restaurants cluster, for the map's faint overlay
+  // (food-areas.js); the map draws nothing without it, and nothing else
+  // needs it.
+  'food-areas.js',
   // ...and the words and raw figures the driving panel shares with lite's
   // card. live.html draws "--" without it rather than failing, but a panel
   // that came up from the shell with no signal would show no raw $/hr or

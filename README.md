@@ -393,7 +393,11 @@ NUCBOX_FOOD_FILE=~/food.json npm start      # on the NucBox
 
 (under systemd or the HTTP Server Manager, `NUCBOX_FOOD_FILE` with the full
 path). The server prints "Restaurant index: N places from …" at start and
-serves it at `/api/food`; the rig sets nothing and the button stays hidden.
+serves it at `/api/food`. The rig sets nothing: with `NUCBOX_STREETS` set it
+relays the NucBox's copy at its own `/api/food` (kept six hours, and through
+a NucBox that goes away), and the driving panel's map draws it faintly under
+the pins — the areas' outlines, each restaurant from zoom 15, never
+tappable, no control on the bar. A rig with no NucBox draws nothing.
 It keeps restaurants, fast food, cafes, food courts, ice cream, bars, pubs,
 pharmacies, supermarkets, convenience stores, bakeries, delis and liquor
 stores (`KINDS` in the tool). Places within 200 m of each other chain into
