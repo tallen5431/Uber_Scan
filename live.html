@@ -8744,6 +8744,15 @@
      half a screen of the view are drawn (LIVE_FOOD_DOT_PAD), not all of the
      metro's thousands; a pan that leaves that margin draws again. */
   var liveFoodCanvas = null, liveFoodDotBounds = null, LIVE_FOOD_DOT_PAD = 0.5;
+  /* The areas' circles are in metres, right at every zoom, so they are drawn
+     again only when their counts change (liveFoodOpen's answer is a new
+     array then: every LIVE_FOOD_OPEN_MS, or the cards' places changing), and
+     a zoom redraws only what depends on it: the badges, the ✓ marks and the
+     dots (the owner's snap of 19 Dec 2026, build 3432574: "Seems to
+     struggle"). Measured in chromium slowed four times, on 9,000 invented
+     places: a zoom at 47-49 frames a second with the whole layer drawn
+     again, its worst frame 100ms; 55-57 and 50-67ms like this. */
+  var liveFoodAreas = null, liveFoodAreasFor = null;
   function drawLiveFoodNow() {
     if (!theMap || !liveFood) return;
     if (liveFoodLayer) { theMap.removeLayer(liveFoodLayer); liveFoodLayer = null; }
@@ -8751,12 +8760,18 @@
     var cv = liveFoodCanvas || (liveFoodCanvas = L.canvas({ pane: 'food', padding: 0.3 }));
     liveFoodDotBounds = null;
     var z = theMap.getZoom(), open = liveFoodOpen(), labels = [];
+    var redraw = !liveFoodAreas || liveFoodAreasFor !== open;
+    if (redraw) {
+      if (liveFoodAreas) theMap.removeLayer(liveFoodAreas);
+      liveFoodAreas = L.layerGroup().addTo(theMap);
+      liveFoodAreasFor = open;
+    }
     liveFood.clustered.areas.forEach(function (a, i) {
       var n = open[i].shown, size = FoodAreas.sizeOf(n, !!liveFood.only);
       if (!n) return;
-      L.circle([a.lat, a.lon], { pane: 'food', renderer: cv, interactive: false,
+      if (redraw) L.circle([a.lat, a.lon], { pane: 'food', renderer: cv, interactive: false,
         radius: Math.max(150, a.spanM + 80), weight: size === 'l' ? 2.5 : 2, color: '#5f3dc4', opacity: 0.8,
-        fillColor: size === 'l' ? '#5f3dc4' : '#7950f2', fillOpacity: SHADE[size] }).addTo(liveFoodLayer);
+        fillColor: size === 'l' ? '#5f3dc4' : '#7950f2', fillOpacity: SHADE[size] }).addTo(liveFoodAreas);
       if (n >= (liveFood.only ? LIVE_FOOD_LABEL_MIN_OFFERED : LIVE_FOOD_LABEL_MIN) && z >= LIVE_FOOD_LABEL_AT && z < LIVE_FOOD_DOTS_AT
           && typeof theMap.latLngToContainerPoint === 'function') {
         var pt = theMap.latLngToContainerPoint([a.lat, a.lon]), w = String(n).length * 9 + 14;
@@ -9079,12 +9094,26 @@
      pins and the car the moment it has them. A map-view.js older than this
      page (sw.js can hand one over) has no openingView: the whole world, then
      the fit. Its own function since a map with no card is made too (idleMap). */
+  /* Tiles asked for when the map stops, not through every step of a zoom or
+     a pan, and four screens of them kept so panning back asks nothing: over
+     a phone's hotspot a tile is the slowest thing on the map (the owner, 19
+     Dec 2026: "Seems to struggle"). Tried and taken out the same day: each
+     tile drawn once through the muting filter onto a canvas of its own, so
+     the pane's filter could go. Slower, not faster, in chromium slowed four
+     times: a zoom at 37-42 frames a second against 55-56 with the filter. */
+  var TILE_URL = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+  var TILE_OPTS = { maxZoom: 19, attribution: '© OpenStreetMap',
+                    updateWhenIdle: true, updateWhenZooming: false, keepBuffer: 4 };
+
   function makeMap(card) {
     var here0 = MV.hereDot && gpsNow ? MV.hereDot(gpsNow.fix, Date.now() - gpsAt) : null;
     var opening = MV.openingView
       ? MV.openingView([card ? MV.cardFix(card).at : null, here0 && !here0.line ? here0 : null], 12)
       : null;
-    theMap = L.map(liveMap, { zoomControl: true });
+    // No fade: each new tile faded in over a fifth of a second, a repaint a
+    // frame that a Pi with the reader running cannot spare (the owner, 19 Dec
+    // 2026: "Seems to struggle").
+    theMap = L.map(liveMap, { zoomControl: true, fadeAnimation: false });
     if (opening) theMap.setView(opening.center, opening.zoom);
     else theMap.fitWorld();
     watchHands(theMap);
@@ -9098,9 +9127,7 @@
     theMap.on('moveend', sizeDiscs);
     // The attribution stays. These tiles are given away on the condition
     // that it does, and a panel being small is not an exemption.
-    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19, attribution: '© OpenStreetMap'
-    }).addTo(theMap);
+    L.tileLayer(TILE_URL, TILE_OPTS).addTo(theMap);
     liveFoodStart();
     mapGeo = new MV.Geocoder({
       // No "near" box on this panel and nothing to type one into at the
