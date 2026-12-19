@@ -377,6 +377,31 @@ s at 401 MB heap (543 MB resident) — all in the container this was written
 in, not on the NucBox. The osmium steps on the real 341 MB file were not
 measured; the exporter and the server print the real figures when run.
 
+### The restaurant map (on the NucBox)
+
+Where the restaurants are, and the commercial areas they cluster in, drawn on
+the map page as the 🍴 Restaurants layer; and the map's sidebar ranks
+restaurant chains, and once offers are placed the commercial areas, by what
+their pickups paid against the same hours (the owner, Dec 2026: "it would help
+me find where those are around me instead of guessing"). Built from the same
+OpenStreetMap file and the same box as the street index:
+
+```sh
+python3 tools/food_index.py ~/osrm/georgia-latest.osm.pbf ~/food.json --bbox=W,S,E,N
+NUCBOX_FOOD_FILE=~/food.json npm start      # on the NucBox
+```
+
+(under systemd or the HTTP Server Manager, `NUCBOX_FOOD_FILE` with the full
+path). The server prints "Restaurant index: N places from …" at start and
+serves it at `/api/food`; the rig sets nothing and the button stays hidden.
+It keeps restaurants, fast food, cafes, food courts, ice cream, bars, pubs,
+pharmacies, supermarkets, convenience stores, bakeries, delis and liquor
+stores (`KINDS` in the tool). Places within 200 m of each other chain into
+one area, four or more make one (`food-areas.js`). A count of restaurants is
+where work can start, never what it pays: no colour on the layer is a rate,
+and the rankings carry the town ranking's test (AUDITS.md, Settled, the heat
+map).
+
 ### Setting it on the rig
 
 Three settings in the server's environment, beside `PORT` and `JOURNAL`,
@@ -599,6 +624,7 @@ with a map of which file decides what and which suite checks each page.
 | `map.html` | Puts a whole range of places on a map, to check whether the rig is right about where the work happened — one pin per place, with the pins that landed in another state drawn in red and listed rather than allowed to set the view, a toggle for the positions the rig's own GPS recorded — only those its one fix-quality gate passed, with the refused ones counted — and a dot for where the car is now, with a circle the size of the GPS's own error. Needs a network; asks nothing until you press the button. The page is called **Map check**, reached from the offers page's bar; its one way out is back to the offers page. Shut in lite |
 | `map-view.js` | The deciding behind both maps with no map in it — the geocoder, its one-request-a-second rule, the box drawn around where the car was, the test for a pin that cannot be in this shift, and the panel's NucBox search inside a card's disc and its road detour (see *The NucBox at home*). Runs under Node, which is what lets the rate limit be checked against a fake clock |
 | `streets.js` | The NucBox's street index: where two named streets meet, and the stretch of one street inside a box, answered by the NucBox's own `server.js` from the file `tools/street_index.py` makes, and relayed by the rig's (see *The NucBox at home*) |
+| `food-areas.js` | Where the restaurants are, grouped into the commercial areas they cluster in, for the map page's 🍴 Restaurants layer and its area ranking, from the file `tools/food_index.py` makes and the NucBox's `server.js` serves at `/api/food` (see *The restaurant map*) |
 | `live.html` | The driving screen: the rig's verdict, the phone as the camera sees it, and the controls used while moving |
 | `live.html?route` | The route view: the driving screen's Map view, read-only (every POST is refused), for the phone over the VPN. Its bar holds **▤ Offers** and **◷ Shift**. Linked as **⤳ Route** from the offers page and the keypad (on a machine with a camera) |
 | `snaps.html` | Every **📷 Snap** the rig has kept, newest first, with a link to open or save each file. The control is on the driving screen, in the row with the connection dot; one press keeps a screenshot of the rig's own display, the camera's last picture with its age, and what `/api/status` said, and says which of those it could not keep and why. **⤓ one file** saves a snap as a single `.html` to share — the pictures inside it, the records as text and as the files themselves, nothing it needs a network for; tick several, or take one **with the newer** ones (the series it starts), and they are one file, oldest first. A snap can carry a short note ("trip planner"), typed here so the press on the driving screen stays one click. Linked from the offers page. See [rpi/README.md](rpi/README.md) for the screenshot tool it needs |

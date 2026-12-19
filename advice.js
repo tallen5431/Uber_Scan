@@ -282,6 +282,28 @@
    * exactly the orders the scan was added to rescue. */
   var PLACE_ZIP = /,\s*([A-Za-z]{2})\s+(\d{5})(?:\s*-\s*\d{4})?\s*$/;
 
+  /* The restaurant a pickup names, as one key across its branches:
+   * "Burger King (1450 Oak St)", "Burger King - Main" and "BURGER KING #212"
+   * are all "burger king". Measured over the rig's three months to 18 Dec
+   * 2026 (13,996 offers, 11,609 naming a restaurant): with the hour held
+   * still, 48 chains of 30 offers or more paid differently beyond chance
+   * (not once in the shuffles run), about $6-7/hr from top to bottom —
+   * sit-down places above the same hours, fast food and pharmacies below.
+   * So, unlike a single branch (the place league table that was noise at
+   * p = 0.23), the chain is a grouping worth ranking.
+   *
+   * Null for a pickup that is an address (it starts with a digit) or under
+   * three letters: not a restaurant's name. A name the reader cut short
+   * ("Hungry" for "Hungry AF") is its own key, and stays thin. */
+  function chainOf(pickup) {
+    if (typeof pickup !== 'string') return null;
+    var s = pickup.split(/\s*[\(\[]|\s+-\s+|\s+#|,/)[0].toLowerCase()
+      .replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9&' ]/g, '')
+      .replace(/\s+/g, ' ').trim();
+    if (!s || /^\d/.test(s) || s.replace(/[^a-z]/g, '').length < 3) return null;
+    return s;
+  }
+
   function area(place) {
     if (typeof place !== 'string' || !place) return null;
     var z = PLACE_ZIP.exec(place);
@@ -2675,7 +2697,7 @@
            // The pair line's road miles for a DoorDash card with no dropoff:
            // a reading, not a rule.
            alongRoute: alongRoute, ALONG_MI: ALONG_MI,
-           sameArea: sameArea, area: area,
+           sameArea: sameArea, area: area, chainOf: chainOf,
            // The offer log's chart and the map's time filter ask one question
            // and must not each keep their own eight edges.
            BLOCK_NAMES: BLOCK_NAMES, blockOf: blockOf, daysIn: daysIn,

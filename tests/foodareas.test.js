@@ -1,0 +1,199 @@
+/* Where the restaurants are, end to end. Run with: node tests/foodareas.test.js
+ *
+ * An invented stretch of OpenStreetMap, written here as osmium's OPL, round
+ * the suites' invented coordinates (-44.5, 33.9):
+ *
+ *   Harrowen Square   six places 60-150 m apart (one a building drawn as a
+ *                     way), a commercial area
+ *   Kestrel Parkway   five places in a line 180 m apart, 0.7 km long: one
+ *                     area, a corridor, matched by its nearest place
+ *   a lone cafe       on its own, 1.5 km from either: not an area
+ *   not kept          a bank, a relation food court, a pub outside the box,
+ *                     and a node inside its own building way (one place)
+ *
+ * Through the REAL exporter (tools/food_index.py --opl), the real
+ * food-areas.js, and the real server.js answering /api/food. And
+ * Advice.chainOf, the key the map ranks chains by. */
+'use strict';
+
+var cp = require('child_process');
+var fs = require('fs');
+var os = require('os');
+var path = require('path');
+var net = require('net');
+var F = require('../food-areas.js');
+var A = require('../advice.js');
+
+var ROOT = path.join(__dirname, '..');
+var pass = 0, fail = 0;
+function eq(name, got, want) {
+  var g = JSON.stringify(got), w = JSON.stringify(want);
+  if (g === w) { pass++; return; }
+  fail++;
+  console.log('FAIL  ' + name + ': got ' + g + ' want ' + w);
+}
+function ok_(name, cond) { eq(name, !!cond, true); }
+
+var tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'food-'));
+var BBOX = '--bbox=-44.60,33.85,-44.40,33.99';
+
+// 0.001 degree of latitude is 111 m; of longitude here, about 92 m.
+function n(id, x, y, tags) {
+  return 'n' + id + ' v1 dV c0 t i0 u T' + tags + ' x' + x + ' y' + y;
+}
+var opl = [
+  // Harrowen Square
+  n(1, -44.5000, 33.9000, 'amenity=restaurant,name=Pretend%20%Pizza'),
+  n(2, -44.5007, 33.9000, 'amenity=fast_food,name=Burger%20%Barn,brand=Burger%20%Barn'),
+  n(3, -44.5000, 33.9008, 'amenity=cafe,name=Corner%20%Cafe'),
+  n(4, -44.5010, 33.9010, 'shop=convenience,name=Quick%20%Stop'),
+  n(5, -44.5015, 33.9005, 'amenity=fast_food,brand=Burger%20%Barn'),
+  // a building drawn as a way, its corners carried along untagged
+  'n100 v1 dV c0 t i0 u T x-44.5004 y33.8994',
+  'n101 v1 dV c0 t i0 u T x-44.5002 y33.8994',
+  'n102 v1 dV c0 t i0 u T x-44.5002 y33.8992',
+  'w200 v1 dV c0 t i0 u Tamenity=restaurant,name=Noodle%20%Nook Nn100x-44.5004y33.8994,n101x-44.5002y33.8994,n102x-44.5002y33.8992,n100x-44.5004y33.8994',
+  // ...and the same restaurant again as a node inside it (one place)
+  n(6, -44.50028, 33.89932, 'amenity=restaurant,name=Noodle%20%Nook'),
+  // Kestrel Parkway: 0.0019 degrees of longitude apart, about 175 m
+  n(10, -44.4800, 33.9300, 'amenity=fast_food,name=Taco%20%Town'),
+  n(11, -44.4781, 33.9300, 'amenity=restaurant,name=Fancy%20%Steakhouse'),
+  n(12, -44.4762, 33.9300, 'amenity=pharmacy,name=Pill%20%Place'),
+  n(13, -44.4743, 33.9300, 'shop=supermarket,name=Big%20%Grocer'),
+  n(14, -44.4724, 33.9300, 'amenity=fast_food,name=Taco%20%Town'),
+  // on its own
+  n(20, -44.5200, 33.9150, 'amenity=cafe,name=Lonely%20%Beans'),
+  // not kept
+  n(30, -44.5001, 33.9001, 'amenity=bank,name=Some%20%Bank'),
+  'r40 v1 dV c0 t i0 u Tamenity=food_court,name=Food%20%Hall Mw200@',
+  n(41, -44.3000, 33.9000, 'amenity=pub,name=Far%20%Pub')
+].join('\n') + '\n';
+var OPL = path.join(tmp, 'food.opl'), IDX = path.join(tmp, 'food.json');
+fs.writeFileSync(OPL, opl);
+
+function offline() {
+  var r = cp.spawnSync('python3', [path.join(ROOT, 'tools', 'food_index.py'), 'georgia.osm.pbf', IDX,
+                                   BBOX, '--opl', OPL], { encoding: 'utf8' });
+  eq('the exporter runs on OPL with no osmium', r.status, 0);
+  ok_('...and says what it kept and dropped', /kept 12 places \(0 with no name or brand\); dropped 1 relation, 0 no location, 1 outside the box, 1 the same place twice/.test(r.stderr));
+  var doc = JSON.parse(fs.readFileSync(IDX, 'utf8'));
+  eq('the file: its format, and no box or place but the ones given', [doc.format, doc.bbox, doc.places.length],
+     ["uberscan-food/1", [-44.6, 33.85, -44.4, 33.99], 12]);
+  var nook = doc.places.filter(function (p) { return p[3] === 'Noodle Nook'; });
+  eq('a restaurant drawn as its building is kept once, at the middle of its corners',
+     [nook.length, nook[0][0], nook[0][1]], [1, 33899333, -44500267]);
+  ok_('a bank is not a place a delivery app picks up from',
+      !doc.places.some(function (p) { return p[3] === 'Some Bank'; }));
+  var unnamed = doc.places.filter(function (p) { return !p[3]; });
+  eq('a place with a brand and no name keeps the brand', unnamed.map(function (p) { return p[4]; }), ['Burger Barn']);
+
+  var got = F.read(doc);
+  eq('read: every place, with its kind group and the name a driver knows it by',
+     [got.places.length, got.error, got.places.filter(function (p) { return p.group === 'store'; }).length,
+      got.places.filter(function (p) { return p.name === 'Burger Barn'; }).length], [12, null, 3, 2]);
+  eq('read: anything that is not the index is no places, and says so',
+     [F.read({ format: 'uberscan-streets/1' }).places.length, !!F.read(null).error], [0, true]);
+
+  var c = F.cluster(got.places);
+  eq('two commercial areas, biggest first; the lone cafe in neither',
+     [c.areas.map(function (a) { return a.count; }), c.alone], [[6, 5], 1]);
+  var sq = c.areas[0], pk = c.areas[1];
+  eq('the square: what it holds, and the names a driver knows it by, the repeated chain first',
+     [sq.id, sq.groups, sq.names[0], sq.named], [1, { food: 5, drink: 0, store: 1 }, 'Burger Barn', 5]);
+  ok_('the parkway is one area though it is 0.7 km end to end (a corridor)', pk.spanM > 300 && pk.count === 5);
+  var at = F.locator(got.places, c);
+  eq('a pickup at the square\'s door is in the square', at(33.9002, -44.5003).id, 1);
+  eq('a pickup by the parkway\'s far END is in the parkway, though its middle is 350 m off',
+     at(33.9302, -44.4722).id, 2);
+  eq('a pickup by the lone cafe is in no area; one in a field is in nothing',
+     [at(33.9150, -44.5200), at(33.9600, -44.4500)], [null, null]);
+  eq('...and a position that is not one is in nothing', [at(null, 1), at(NaN, NaN)], [null, null]);
+  var tight = F.cluster(got.places, { linkM: 120 });
+  ok_('at a tighter link the parkway falls apart and is no area', tight.areas.length === 1 && tight.areas[0].count >= 4);
+  eq('clustering is the same twice over one file (the numbering does not move)',
+     JSON.stringify(F.cluster(got.places).areas.map(function (a) { return [a.id, a.count, a.lat]; })),
+     JSON.stringify(c.areas.map(function (a) { return [a.id, a.count, a.lat]; })));
+
+  // Advice.chainOf, the key the map ranks chains by.
+  eq('chainOf: every branch of a chain is one key',
+     ['Burger King (1450 Oak St)', 'Burger King - Main', 'BURGER KING #212', 'Burger King, Elmford']
+       .map(A.chainOf), ['burger king', 'burger king', 'burger king', 'burger king']);
+  eq('chainOf: a curly apostrophe is the straight one', A.chainOf('Steak \u2019n Shake'), "steak 'n shake");
+  eq('chainOf: an address, a scrap, or nothing is not a restaurant',
+     [A.chainOf('1450 Oak St'), A.chainOf('Ab'), A.chainOf(''), A.chainOf(null)], [null, null, null, null]);
+}
+
+function freePort() {
+  return new Promise(function (resolve) {
+    var s = net.createServer().listen(0, '127.0.0.1', function () {
+      var p = s.address().port;
+      s.close(function () { resolve(p); });
+    });
+  });
+}
+async function serve(env) {
+  var port = await freePort();
+  var out = '';
+  var proc = cp.spawn('node', [path.join(ROOT, 'server.js')], {
+    env: Object.assign({}, process.env, { NUCBOX_FOOD_FILE: '', LITE: '' }, env,
+      { PORT: String(port), HTTPS_PORT: '0', SCANNER: '0', JOURNAL: path.join(tmp, 'j' + port + '.jsonl') }) });
+  proc.stdout.on('data', function (d) { out += d; });
+  proc.stderr.on('data', function (d) { out += d; });
+  var base = 'http://127.0.0.1:' + port;
+  for (var i = 0; i < 100; i++) {
+    try { await fetch(base + '/api/status'); break; } catch (e) {
+      await new Promise(function (r2) { setTimeout(r2, 100); });
+    }
+  }
+  var gone = new Promise(function (r3) { proc.on('exit', r3); });
+  return { base: base, said: function () { return out; },
+           stop: function () { proc.kill(); return gone; } };
+}
+async function get(srv, u) {
+  var res = await fetch(srv.base + u);
+  var body = await res.json().catch(function () { return null; });
+  return { status: res.status, body: body };
+}
+
+(async function () {
+  try { offline(); } catch (e) {
+    fail++;
+    console.log('FAIL  the checks before the server threw: ' + (e && e.stack || e));
+  }
+  var bad = path.join(tmp, 'bad.json');
+  fs.writeFileSync(bad, '{"format":"uberscan-streets/1"}');
+  var nuc = await serve({ NUCBOX_FOOD_FILE: IDX });
+  var none = await serve({});
+  var broken = await serve({ NUCBOX_FOOD_FILE: bad });
+  var lite = await serve({ NUCBOX_FOOD_FILE: IDX, LITE: '1' });
+  try {
+    var g = await get(nuc, '/api/food');
+    eq('/api/food on the NucBox: the whole index', [g.status, g.body && g.body.format, g.body && g.body.places.length],
+       [200, "uberscan-food/1", 12]);
+    ok_('...and it says what it loaded at start', /Restaurant index: 12 places/.test(nuc.said()));
+    var gz = await fetch(nuc.base + '/api/food', { headers: { 'Accept-Encoding': 'gzip' } });
+    eq('...a HEAD or GET answers 200, a POST is not this endpoint',
+       [gz.status, (await fetch(nuc.base + '/api/food', { method: 'HEAD' })).status,
+        (await fetch(nuc.base + '/api/food', { method: 'POST' })).status !== 200], [200, 200, true]);
+    g = await get(none, '/api/food');
+    eq('unset (the rig): 404, configured false, and the map draws no layer',
+       [g.status, g.body && g.body.configured], [404, false]);
+    g = await get(broken, '/api/food');
+    ok_('a file that is not an index: 503 and why, never an area with no restaurants',
+        g.status === 503 && /not a restaurant index/.test(g.body && g.body.error));
+    g = await get(lite, '/api/food');
+    eq('lite never loads it, whatever is set', g.status, 404);
+  } catch (e) {
+    fail++;
+    console.log('FAIL  the server checks threw: ' + (e && e.stack || e));
+  } finally {
+    await Promise.all([nuc.stop(), none.stop(), broken.stop(), lite.stop()]);
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+  console.log(fail ? '\n' + pass + ' passed, ' + fail + ' FAILED'
+                   : '\nAll ' + pass + ' restaurant map checks passed');
+  process.exit(fail ? 1 : 0);
+})().catch(function (e) {
+  console.log('FAIL  the suite itself threw: ' + (e && e.stack || e));
+  process.exit(1);
+});

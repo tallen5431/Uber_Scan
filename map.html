@@ -254,6 +254,12 @@
          and so the only thing that can say a pin is in the wrong place without
          being in the wrong place itself. -->
     <button id="trail" aria-pressed="false" title="Draw where the rig's GPS said the car was">◍ Where you were</button>
+    <!-- Where the restaurants are, off the NucBox's OpenStreetMap extract
+         (/api/food, tools/food_index.py), and the commercial areas they
+         cluster in (food-areas.js). Hidden until the server says it has an
+         index: the rig has none, and a button that draws nothing is worse
+         than no button. -->
+    <button id="food" aria-pressed="false" hidden title="Draw every restaurant and the commercial areas they cluster in">🍴 Restaurants</button>
     <!-- The miles nobody pays for: from the end of one job you took to the
          start of the next. Needs no geocoder beyond the pins already placed,
          and only ever joins offers you ticked as taken. -->
@@ -292,12 +298,13 @@
      loaded by every other page here. -->
 <script src="advice.js"></script>
 <script src="map-view.js"></script>
+<script src="food-areas.js"></script>
 <script>
 (function () {
   'use strict';
 
   var el = {};
-  ['days', 'hint', 'block', 'load', 'place', 'forget', 'trail', 'chain', 'status',
+  ['days', 'hint', 'block', 'load', 'place', 'forget', 'trail', 'food', 'chain', 'status',
    'map', 'side', 'sideEmpty', 'sideBody', 'hereNote'].forEach(function (id) { el[id] = document.getElementById(id); });
 
   var offers = [];
@@ -913,6 +920,7 @@
     placedNow = placed || [];
     if (layer) { map.removeLayer(layer); }
     layer = L.layerGroup().addTo(map);
+    drawFood();
     strays = strays || {};
     var bounds = [];
     marks = {};
@@ -1632,12 +1640,147 @@
     return html;
   }
 
+
+  /* --- the restaurants, and where they cluster ------------------------------
+   *
+   * The owner, Dec 2026: "a map of restaurants could be used to visualize
+   * where they are clustered, since they're usually concentrated in
+   * commercial areas, and it would help me find where those are around me
+   * instead of guessing." Every place a delivery app picks up from, off the
+   * NucBox's OpenStreetMap extract, as a faint dot; the commercial areas they
+   * chain into (food-areas.js) as outlined circles, numbered biggest first.
+   * A count of restaurants is where the work CAN start, never what it pays:
+   * no colour here is a rate (AUDITS.md, Settled, the heat map). What the
+   * areas and the chains paid is the panel's, on Advice.areas' test. */
+  var food = null, foodLayer = null;
+  function loadFood() {
+    fetch('/api/food').then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (doc) {
+        if (!doc) return;
+        var got = FoodAreas.read(doc);
+        if (!got.places.length) return;
+        var c = FoodAreas.cluster(got.places);
+        food = { places: got.places, clustered: c, areaOf: FoodAreas.locator(got.places, c) };
+        el.food.hidden = false;
+        drawFood();
+        sidebar(view().placed, view().strays, view().found);
+      })
+      .catch(function () { /* no index here: the button stays hidden */ });
+  }
+  function foodLine(a) {
+    return 'Area ' + a.id + ' · ' + a.count + ' places'
+      + (a.groups.food ? ' · ' + a.groups.food + ' to eat' : '')
+      + (a.groups.store ? ' · ' + a.groups.store + ' shops' : '');
+  }
+  function drawFood() {
+    if (!map) return;
+    if (foodLayer) { map.removeLayer(foodLayer); foodLayer = null; }
+    if (!food || el.food.getAttribute('aria-pressed') !== 'true') return;
+    foodLayer = L.layerGroup().addTo(map);
+    // Canvas, not SVG: a metro is thousands of dots, and an SVG element each
+    // made panning stutter on a phone.
+    var cv = L.canvas({ padding: 0.3 });
+    food.places.forEach(function (p) {
+      L.circleMarker([p.lat, p.lon], { renderer: cv, radius: 2.5, weight: 0,
+        fillColor: p.group === 'store' ? '#7dcfff' : '#c0a6ff', fillOpacity: 0.75,
+        interactive: false }).addTo(foodLayer);
+    });
+    food.clustered.areas.forEach(function (a) {
+      L.circle([a.lat, a.lon], { radius: Math.max(150, a.spanM + 80), weight: 1.5,
+        color: '#c0a6ff', opacity: 0.8, fillColor: '#c0a6ff', fillOpacity: 0.06 })
+        .bindTooltip('<b>' + esc(foodLine(a)) + '</b>'
+                     + (a.names.length ? '<br>' + esc(a.names.join(', '))
+                       + (a.named > a.names.length ? ', …' : '') : ''), { sticky: true })
+        .addTo(foodLayer);
+    });
+  }
+  function foodNote() {
+    if (!food) return;
+    var c = food.clustered;
+    say(food.places.length + ' restaurants and shops · ' + c.areas.length
+        + ' commercial areas of ' + c.min + ' or more within ' + c.link + ' m of each other · '
+        + c.alone + ' on their own');
+  }
+
+  /* Ranked the way the towns are (Advice.areas: the hour held still, the
+   * permutation test, the floor), on two other groupings. CHAIN_FLOOR is
+   * higher than a town's: 113 chains cleared 12 offers on the rig's three
+   * months, and a single figure on 12 is a wide guess even when the ranking
+   * as a whole beats chance. */
+  var CHAIN_FLOOR = 20, CHAIN_DAYS = 3, FOODAREA_FLOOR = 12;
+  function rankRows(r, label) {
+    var shownRows = r.groups.length > 14 ? r.groups.slice(0, 8).concat([null], r.groups.slice(-5)) : r.groups;
+    var html = '<div class="rank">';
+    shownRows.forEach(function (g) {
+      if (!g) { html += '<div class="note">…</div>'; return; }
+      var i = r.groups.indexOf(g);
+      var lead = MV.rankLead(g, !!r.matched);
+      html += '<div class="row rankrow"' + (g.area ? ' data-foodarea="' + g.area.id + '"' : '') + '>'
+        + '<span class="pip" style="background:'
+        + (r.real ? rankColour(i, r.groups.length) : '#54606f') + '"></span>'
+        + '<b>' + esc(label(g)) + '</b>'
+        + '<span class="money">' + lead.text + (lead.unit ? '<i>/hr</i>' : '') + '</span>'
+        + '<span class="note">' + (r.matched ? '$' + g.median.toFixed(2) + ' median · ' : '')
+        + g.n + ' offers on ' + g.days + ' days</span></div>';
+    });
+    return html + '</div>';
+  }
+  function verdict(r, what) {
+    if (r.groups.length < 2) return '';
+    return r.real
+      ? '<div class="note">These ' + r.groups.length + ' ' + what + ' paid differently beyond chance, '
+        + 'with the hour held still; best first, the big figure against the same hours.</div>'
+      : '<div class="note"><b>Not worth acting on:</b> dealing these rates out between these '
+        + r.groups.length + ' ' + what + ' at random does as well ' + Math.round((r.p || 0) * 100)
+        + '% of the time. Load more days.</div>';
+  }
+  function foodPanel(placed) {
+    var sub = shown(), html = '';
+    var chains = Advice.areas(sub, { key: function (o) { return Advice.chainOf(o.pickup); },
+                                     strata: function (o) { return Advice.blockOf(o.at); },
+                                     floor: CHAIN_FLOOR, days: CHAIN_DAYS });
+    html += '<h2>By restaurant chain</h2>';
+    html += chains.groups.length
+      ? verdict(chains, 'chains') + rankRows(chains, function (g) { return g.name; })
+      : '<div class="note">No chain reached ' + CHAIN_FLOOR + ' offers on ' + CHAIN_DAYS
+        + ' separate days in these ' + sub.length + ' offers. Load 30 days or more.</div>';
+    html += '<div class="note">Every branch of a chain together, so this is what kind of '
+      + 'place pays, not which branch. What was offered, not what was earned.</div>';
+    if (!food) return html;
+    html += '<h2>By restaurant area</h2>';
+    if (!placed || !placed.length) {
+      return html + '<div class="note">' + food.clustered.areas.length + ' commercial areas are '
+        + 'on the 🍴 Restaurants layer. Press “Place them on a map” to rank them by what '
+        + 'their pickups paid.</div>';
+    }
+    var areaOfOffer = {};
+    placed.forEach(function (p) {
+      var a = p.from ? food.areaOf(p.from.lat, p.from.lon) : null;
+      if (a && p.offer && p.offer.id) areaOfOffer[p.offer.id] = a;
+    });
+    var areas = Advice.areas(sub, { key: function (o) {
+      var a = areaOfOffer[o.id]; return a ? 'Area ' + a.id : null; },
+      strata: function (o) { return Advice.blockOf(o.at); }, floor: FOODAREA_FLOOR });
+    areas.groups.forEach(function (g) {
+      g.area = food.clustered.areas[Number(g.name.slice(5)) - 1];
+    });
+    html += areas.groups.length
+      ? verdict(areas, 'areas') + rankRows(areas, function (g) {
+          return g.name + (g.area && g.area.names.length ? ' · ' + g.area.names.slice(0, 3).join(', ') : '');
+        })
+      : '<div class="note">No area reached ' + FOODAREA_FLOOR + ' placed pickups here. '
+        + 'Place more days.</div>';
+    return html + '<div class="note">A pickup is in an area when it was placed within '
+      + FoodAreas.NEAR_M + ' m of one of its restaurants. Where good offers START, '
+      + 'not where to wait.</div>';
+  }
+
   function sidebar(placed, strays, found) {
     // The ranking does not need a single pin, so the sidebar is no longer
     // empty before "Place them on a map" is pressed. It used to say "Load a
     // few days, then place them" over a window whose best answer was already
     // computable without asking anybody anything.
-    var money = offers.length ? moneyPanel() : '';
+    var money = offers.length ? moneyPanel() + foodPanel(placed) : '';
     if (!placed.length) {
       if (!money) { el.sideEmpty.hidden = false; el.sideBody.hidden = true; return; }
       el.sideEmpty.hidden = true;
@@ -1864,6 +2007,30 @@
     if (on) say('positions hidden');
     else trailNote();
   });
+  el.food.addEventListener('click', function () {
+    var on = el.food.getAttribute('aria-pressed') === 'true';
+    el.food.setAttribute('aria-pressed', on ? 'false' : 'true');
+    if (!on && !map) ensureMap();
+    drawFood();
+    // Opened on the restaurants when nothing else has set the view: a map
+    // of the whole state with a few specks on it answers nothing.
+    if (!on && map && food && !pinBounds.length) {
+      map.fitBounds(food.places.map(function (p) { return [p.lat, p.lon]; }), { maxZoom: 13 });
+    }
+    if (on) say('restaurants hidden');
+    else foodNote();
+  });
+  el.side.addEventListener('click', function (e) {
+    var row = e.target.closest && e.target.closest('[data-foodarea]');
+    if (!row || !food || !map) return;
+    var a = food.clustered.areas[Number(row.getAttribute('data-foodarea')) - 1];
+    if (!a) return;
+    if (el.food.getAttribute('aria-pressed') !== 'true') {
+      el.food.setAttribute('aria-pressed', 'true');
+      drawFood();
+    }
+    map.setView([a.lat, a.lon], 15);
+  });
   el.chain.addEventListener('click', function () {
     var on = el.chain.getAttribute('aria-pressed') === 'true';
     el.chain.setAttribute('aria-pressed', on ? 'false' : 'true');
@@ -1899,6 +2066,7 @@
 
   startLeaflet();
   load();
+  loadFood();
   // Where the car is now, and again every HERE_EVERY_MS while the page is on
   // screen; the label's age and its grey move every second without asking.
   askWhere();

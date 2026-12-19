@@ -14642,6 +14642,48 @@ if (STREETS_FILE) {
   }
 }
 
+/* The NucBox's restaurant index: every place a delivery app picks up from in
+ * the driver's area, off the OpenStreetMap extract (tools/food_index.py), for
+ * the map page's restaurants layer and its commercial areas (food-areas.js).
+ * The owner, Dec 2026: "it would help me find where those are around me
+ * instead of guessing."
+ *
+ *   NUCBOX_FOOD_FILE   the index, on the NucBox (e.g. ~/food.json)
+ *
+ * Read once at start and served whole: a metro's few thousand places are a
+ * few hundred kB, gzipped to a fraction, and the page clusters them itself.
+ * Set on the NucBox only; unset — the rig, and every install that has not
+ * built one — it answers 404 and the map draws no layer. Never in lite: no
+ * map page, no memory for it. A file that is set and cannot be read is said,
+ * at start and on every ask, not answered as an area with no restaurants. */
+var FOOD_FILE = LITE ? '' : String(process.env.NUCBOX_FOOD_FILE || '').trim();
+var FOOD = { body: null, count: 0, why: null };
+if (FOOD_FILE) {
+  try {
+    var foodDoc = JSON.parse(fs.readFileSync(FOOD_FILE, 'utf8'));
+    if (!foodDoc || foodDoc.format !== 'uberscan-food/1' || !Array.isArray(foodDoc.places)) {
+      throw new Error('not a restaurant index (uberscan-food/1)');
+    }
+    FOOD.count = foodDoc.places.length;
+    FOOD.body = Buffer.from(JSON.stringify(foodDoc));
+    foodDoc = null;
+  } catch (e) {
+    FOOD.why = 'the restaurant index at ' + FOOD_FILE + ' could not be read ('
+             + String((e && (e.code || e.message)) || e).slice(0, 120) + ')';
+  }
+}
+
+function foodRoute(req, res) {
+  if (FOOD.body) {
+    return sendGzipped(req, res, 200, FOOD.body,
+                       { 'Content-Type': 'application/json; charset=utf-8',
+                         'Cache-Control': 'no-cache' }, 6);
+  }
+  return FOOD.why ? sendJson(res, 503, { ok: false, error: FOOD.why })
+    : sendJson(res, 404, { ok: false, configured: false,
+                           error: 'no restaurant index is loaded here (NUCBOX_FOOD_FILE)' });
+}
+
 function streetsRoute(req, res, p) {
   var reply = function (code, body) {
     sendJson(res, code, body);
@@ -16073,6 +16115,10 @@ function route(req, res) {
   // ...and the street index, on the machine that has it — see streetsRoute.
   if (req.method === 'GET' && /^\/api\/streets(\/|$)/.test(p)) {
     return streetsRoute(req, res, p);
+  }
+  // ...and the restaurant index, likewise — see foodRoute.
+  if ((req.method === 'GET' || req.method === 'HEAD') && p === '/api/food') {
+    return foodRoute(req, res);
   }
 
   if (p === '/api/places') {
@@ -18519,6 +18565,12 @@ if (STREETS.ix) {
               + STREETS.heapMb + ' MB');
 } else if (STREETS.why) {
   console.error('\n' + STREETS.why + ' — /api/streets answers that, not "no such street".');
+}
+if (FOOD.body) {
+  console.log('Restaurant index: ' + FOOD.count + ' places from ' + FOOD_FILE
+              + ' (' + Math.round(FOOD.body.length / 1024) + ' kB) — the map page draws them');
+} else if (FOOD.why) {
+  console.error(FOOD.why + ' — /api/food answers that.');
 }
 
 if (scannerEnabled()) {

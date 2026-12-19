@@ -231,7 +231,7 @@ a case.
 | The target the offers argue for | `advice.js` | `tests/advice.test.js` |
 | The Trends tab's figures | `trends.js` | `tests/trends.test.js` |
 | What the app paid, off its earnings screenshots | `earnings.js` | `tests/earnings.test.js`, `rpi/test_earnings.py` |
-| Both maps' deciding, and the NucBox's street index | `map-view.js`, `streets.js` | `tests/mapview.test.js`, `tests/streets.test.js`, `rpi/test_map.py` |
+| Both maps' deciding, the NucBox's street index and its restaurant map | `map-view.js`, `streets.js`, `food-areas.js`, `tools/food_index.py` | `tests/mapview.test.js`, `tests/streets.test.js`, `tests/foodareas.test.js`, `rpi/test_map.py` |
 | Every page served and every `/api` answer; the journal on disk | `server.js` | `rpi/test_server.py`, `rpi/test_watchdog.py` |
 | What lite shuts | `lite/lite.js` (server), `rpi/lite.py` (scanner) | `rpi/test_lite.py` |
 | The offline shell: which pages a phone keeps | `sw.js` (`ASSETS`) | `tests/sw.test.js`, `rpi/test_scanjs.py` |
@@ -9831,6 +9831,12 @@ node tests/mapview.test.js      # 638 on the deciding behind both maps, with
                                 #     cases — two walks in a row, a cache hit
                                 #     mid-walk, a hotspot that drops — cost
                                 #     milliseconds instead of seconds
+node tests/foodareas.test.js    # 26 on the restaurant map: invented places
+                                #     through the real exporter, the
+                                #     clustering into commercial areas, the
+                                #     pickup matched by its nearest place,
+                                #     chainOf, and /api/food (unset, broken,
+                                #     lite)
 node tests/streets.test.js      # 106 on the NucBox's street index, from a
                                 #     handful of invented streets through the
                                 #     real exporter (osmium-tool when it is
