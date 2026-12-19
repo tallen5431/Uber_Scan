@@ -6047,7 +6047,13 @@ try:
             # is the honest answer there, the same one the offer log gives
             # everywhere; the panels a driver actually bolts this to are still
             # held to the glass.
-            may_scroll = name in SCROLLS or (name == 'map.html' and h < 400)
+            # An upright phone scrolls too, on purpose (the owner's phone,
+            # 19 Dec 2026): held to one screen, the map page's grid gave the map
+            # 0px under the controls at 430 wide and 24% at 390x844. There the
+            # map takes most of the screen and the controls follow below it;
+            # the share check further down holds the map to that.
+            phone_up = w <= 760 and h >= 600
+            may_scroll = name in SCROLLS or (name == 'map.html' and (h < 400 or phone_up))
             if not may_scroll:
                 eq('%s at %s fits the glass' % (name, panel),
                    r['scrollH'] <= r['clientH'] + 1, True)
@@ -6552,7 +6558,7 @@ try:
                 share = r['subject'] / float(r['clientH'])
                 ok_('map.html at %s gives the map itself a usable share of the '
                     'glass (%.0f%%, %.0fpx)' % (panel, share * 100, r['subject']),
-                    share >= 0.25)
+                    share >= (0.6 if w <= 760 and h >= 600 else 0.25))
 
             # ...and its "you are here" label, every form of it, across the
             # map clear of the zoom buttons and whole on every panel. Inside
