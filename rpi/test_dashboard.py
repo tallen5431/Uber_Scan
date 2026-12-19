@@ -11012,8 +11012,8 @@ try:
     eq('...a second press puts it away', ((_sr.get('closed') or {}).get('sheet'),
                                           (_sr.get('closed') or {}).get('expanded')),
        (False, 'false'))
-    _w = [['Targets', 'index.html#targets'], ["Today's shift", 'shift.html'],
-          ['Snaps', 'snaps.html'], ['Map check', 'map.html']]
+    _w = [['Targets', 'index.html#targets'], ['Shift', 'shift.html'],
+          ['Snaps', 'snaps.html'], ['Map', 'map.html']]
     eq('...and under its lines the ways off the panel, last on the sheet, In car not '
        'among them with nothing held', ((_o.get('ways')), _o.get('waysLast'), _o.get('offers')),
        (_w, True, 'journal.html'))

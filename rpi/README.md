@@ -33,6 +33,13 @@ lite glass has nothing to touch, so its pages are opened from a phone on the
 rig's Wi-Fi. `rpi/test_lint.py` fails if a page the rig serves has no row
 here.
 
+The parked pages (Offers, Shift, Map, Snaps) share one bar, in one order:
+◂ Live · ▤ Offers · ◷ Shift · ⚑ Map · 📷 Snaps, less the page itself, plus
+that page's own (Offers: ⌨ Type and ⤳ Route; Shift: ⤳ Route). Live and
+Route are taken off where there is no scanner (the NucBox), Shift and Map on
+lite (`pagebar.js`). From the panel the same four are also in the "…" sheet
+on the status row: Targets, Shift, Snaps, Map.
+
 | Page | What it answers | Who opens it, and where | Presses from the panel | Lite |
 |---|---|---|---|---|
 | `live.html`, the driving panel | Is this offer worth taking? What is in the car, and where does it go next? | The driver, on the car glass, while driving | 0: it is the panel | The glass shows `lite/lite.html` instead. `/live.html` is still served to a phone on the rig's Wi-Fi, for ▣ Set box |
@@ -45,11 +52,11 @@ here.
 | ↳ Runs tab (`#runs`) | Runs of scanning, second jobs taken with one in the car, restaurant waits | The phone or a laptop, parked | 1 or 2 | Kept |
 | ↳ Trends tab (`#trends`) | When to drive and how it is changing; needs 7 days, 30 days or All pressed | A laptop at home, weekly | 1 or 2, plus a range press | Hidden |
 | ↳ All (`#all`) | Every tab in one scroll, the old page (what the suites read) | Anyone who wants it all at once | 1 or 2 | Kept, without Trends |
-| `shift.html`, Shift | Today's shift as `tools/shift_report.py` tells it: totals off the GPS log, each order's card against what it took, how each end was pinned | The phone, parked or waiting at a restaurant | 2 or 3: ▤ Offers, the Today tab, then its shift link. Also ◷ Shift on the route view's bar | Shut |
-| `map.html`, Map check | Where the rig thinks a range of jobs went, with pins looked up from your own browser on a press | The owner, parked or at home on a laptop | 2: ▤ Offers, then Map check on the offers page's bar | Shut |
-| `snaps.html`, Snaps | Every 📷 Snap the rig kept: open it, add a note, save it as one file | The phone, parked | 2: ▤ Offers, then 📷 Snaps. Taking a snap is 1 (📷 Snap on the status row) | The list stays readable; taking a snap is refused |
+| `shift.html`, Shift | Today's shift as `tools/shift_report.py` tells it: totals off the GPS log, each order's card against what it took, how each end was pinned | The phone, parked or waiting at a restaurant | 2: "…" then Shift, or ▤ Offers then ◷ Shift. Also ◷ Shift on the route view's bar | Shut |
+| `map.html`, Map | Where the rig thinks a range of jobs went, with pins looked up from your own browser on a press; the 🍴 Restaurants layer and its rankings | The owner, parked or at home on a laptop | 2: "…" then Map, or ▤ Offers then ⚑ Map | Shut |
+| `snaps.html`, Snaps | Every 📷 Snap the rig kept: open it, add a note, save it as one file | The phone, parked | 2: "…" then Snaps, or ▤ Offers then 📷 Snaps. Taking a snap is 1 (📷 Snap on the status row) | The list stays readable; taking a snap is refused |
 | `index.html`, the keypad (⌨ Type) | What an offer pays an hour from pay, minutes and miles typed by hand; the ⚙︎ Targets sheet; ☰ History | A phone with no rig; on the rig, the panel when the camera cannot read | 1: ⌨ Type. 2 when the bar is full (▤ Offers, then ⌨ Type) | Kept at `/index.html` (`/` goes to the card), for the settings |
-| `scan.html`, the phone's camera scanner | The same verdict, read by the phone's own browser camera (see SCANNING.md) | A phone with no rig. It cannot work on the Pi: the browser finds no webcam | Not meant for the rig: the keypad's Camera link, on a phone | Served as in the full rig; lite does not use it |
+| `scan.html`, the phone's camera scanner | The same verdict, read by the phone's own browser camera (see SCANNING.md) | A phone with no rig. It cannot work on the Pi: the browser finds no webcam | None on the rig, on purpose: the keypad's 📷 Camera link shows only where there is no scanner | Served as in the full rig; lite does not use it |
 | `lite/lite.html`, the lite card | The verdict on one big card, with nothing to touch | The lite rig's own display, from boot | 0 on a lite rig (`/` goes there). The full rig does not link it | It is lite's panel |
 | `lite/waiting.html` | Nothing yet: the server is still starting | The lite display, at boot, opened from the checkout as a file | 0: it replaces itself with the card | Lite only |
 | `/places/`, Places report (NucBox) | Where and when the good offers start, over weeks: Overview, What to take, Where & when, Record | The owner at home on a laptop, or the phone | 2 or 3: ▤ Offers, the Today, Strategy or Trends tab, then its link. It works only on the NucBox's copy; the rig answers 404 | Refused |
@@ -234,6 +241,7 @@ a case.
 | Both maps' deciding, the NucBox's street index and its restaurant map | `map-view.js`, `streets.js`, `food-areas.js`, `tools/food_index.py` | `tests/mapview.test.js`, `tests/streets.test.js`, `tests/foodareas.test.js`, `rpi/test_map.py` |
 | Every page served and every `/api` answer; the journal on disk | `server.js` | `rpi/test_server.py`, `rpi/test_watchdog.py` |
 | What lite shuts | `lite/lite.js` (server), `rpi/lite.py` (scanner) | `rpi/test_lite.py` |
+| The parked pages' shared bar: one order, one name each, and what is taken off where | `pagebar.js`, the bars in `journal.html`, `shift.html`, `snaps.html`, `map.html` | `tests/pagebar.test.js`, `rpi/test_lite.py` |
 | The offline shell: which pages a phone keeps | `sw.js` (`ASSETS`) | `tests/sw.test.js`, `rpi/test_scanjs.py` |
 | When an open panel loads a new build | `build-watch.js` | `tests/buildstamp.test.js` |
 | The keypad, and the phone's own scanner | `ui.js`, `scan.js` | `rpi/test_keypad.py`, `rpi/test_scanjs.py` |
@@ -9831,7 +9839,11 @@ node tests/mapview.test.js      # 638 on the deciding behind both maps, with
                                 #     cases — two walks in a row, a cache hit
                                 #     mid-walk, a hotspot that drops — cost
                                 #     milliseconds instead of seconds
-node tests/foodareas.test.js    # 30 on the restaurant map: invented places
+node tests/pagebar.test.js      # 23 on the parked pages' shared bar: the
+                                #     one order and names, and every way
+                                #     that leads nowhere somewhere marked so
+                                #     it can be taken off there
+node tests/foodareas.test.js    # 37 on the restaurant map: invented places
                                 #     through the real exporter, the
                                 #     clustering into commercial areas, the
                                 #     pickup matched by its nearest place,

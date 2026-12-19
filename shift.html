@@ -101,13 +101,15 @@
     <h2 id="summaryHead">Over the reliable orders</h2>
     <ul class="list" id="summaryList"></ul>
   </section>
-  <!-- ◂ Live first, as snaps.html has it (the navigation round, Dec 2026):
-       opened on the car glass from the offers page, the way back to the panel
-       was two presses, through the offers. -->
+  <!-- The parked pages' one bar (pagebar.js says which ways go where):
+       ◂ Live first (the navigation round, Dec 2026), then the others, so
+       the map and the snaps are a press from here and not two. -->
   <nav class="bottombar">
-    <a class="linkbtn" href="live.html">◂ Live</a>
-    <a class="linkbtn" href="live.html?route">⤳ Route</a>
+    <a class="linkbtn" href="live.html" data-needs="scanner">◂ Live</a>
+    <a class="linkbtn" href="live.html?route" data-needs="scanner">⤳ Route</a>
     <a class="linkbtn" href="journal.html">▤ Offers</a>
+    <a class="linkbtn" href="map.html" data-lite="shut">⚑ Map</a>
+    <a class="linkbtn" href="snaps.html">📷 Snaps</a>
   </nav>
 </main>
 
@@ -406,5 +408,6 @@
   load();
 })();
 </script>
+<script src="pagebar.js"></script>
 </body>
 </html>

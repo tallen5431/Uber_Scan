@@ -1708,6 +1708,18 @@ development box, and the Pi's need measuring.
 
 ### The offers page
 
+**The parked pages each had a bar of their own, so the shift page could reach neither the map nor the snaps, and two links went nowhere on the machine serving them (the owner, 19 Dec 2026: "a review of the layout of the program to make everything more coherent and removing dead ends").** A read of every page and every link first, then each claim checked against the code. What was wrong:
+
+- *The bars.* Offers carried Live, Type, Map check, Route, CSV and Snaps; Shift carried Live, Route and Offers; Snaps carried Live and Offers; the map's header carried the offer log and Live. Getting from Shift to the map took two presses.
+- *Three names for one page.* The shift page was "Today's shift", "◷ Shift" and "Tonight's totals". The map was "Map check", a name from before it held the restaurants.
+- *Dead ends.* The Trends tab's "When & where" link was always shown, so on every rig, which has no places/, it was a 404. Live and Route were shown on the NucBox, where they open a blank panel; only the offers page's ◂ Live was ever taken off there.
+
+Now the parked pages share one bar, in one order: ◂ Live · ▤ Offers · ◷ Shift · ⚑ Map · 📷 Snaps, less the page itself, plus the page's own ways (Offers: ⌨ Type and ⤳ Route; Shift: ⤳ Route). The map keeps the same ways inline in its header, so it loses no height. The links stay in each page's markup, so they work with no script. `pagebar.js` only takes off what leads nowhere where the page is served: Live and Route with no scanner, Shift and Map on lite, as journal.html already did for its own. ⤓ CSV moved into the Offers tab beside the every-offer file, so the offers page's bar stays at the six that fit at 360px. One name each everywhere, the panel's "…" sheet included: "Shift" and "Map". The Trends link waits for /api/placeslink, as its neighbour did.
+
+Refused: merging the features that exist twice (the shift totals on Today and on the Shift page; ☰ History on the keypad against the Offers tab). That moves things the owner already knows where to find, and it is its own decision.
+
+Check: tests/pagebar.test.js (23: the order and the names off every parked page's markup, every way that leads nowhere somewhere marked, pagebar.js loaded, no "Map check" left on a link); test_lite's shut links now include the bar's ◷ Shift; test_dashboard's "…" sheet reads Shift and Map; test_map's title and heading; rpi/README.md's Where is what table, with the "…" sheet's presses counted. Seen in a browser against a server with no scanner, at 360 and 1024: Live and Route gone on all four pages, nothing wider than the glass.
+
 **The cost sweep's footnote read a two-sided test as a one-sided one, and
 contradicted the table four lines above it.** `holds` is `target >= low &&
 target <= high`, so a line can be too HIGH for a cheap mile and land inside once

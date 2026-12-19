@@ -1275,9 +1275,8 @@
   </section>
 
   <!-- Today's shift as the end-of-shift report has it (shift.html; the
-       owner, 22 Oct): here and on the route view's bar, not on this page's
-       bar, which already holds six links at 360px. -->
-  <p class="hint" id="toShiftLine"><a id="toShift" href="shift.html">◷ Today's shift: totals, orders, pinning</a></p>
+       owner, 22 Oct), and on the bar as ◷ Shift: one name for one page. -->
+  <p class="hint" id="toShiftLine"><a id="toShift" href="shift.html">◷ Shift: today's totals, orders, pinning</a></p>
 
 
   <!-- Percentiles, not an average. $/hour is a ratio with a small noisy
@@ -1359,7 +1358,7 @@
       <li id="endClose"><a href="#review"><span class="n">&#9313;</span><span class="what">Close
         the shift</span><span class="state" id="endCloseSays"></span></a></li>
       <li id="endTotals"><a href="shift.html"><span class="n">&#9314;</span><span class="what">Tonight&rsquo;s
-        totals</span><span class="state">shift page</span></a></li>
+        totals</span><span class="state">◷ Shift</span></a></li>
     </ol>
   </div>
 
@@ -1500,6 +1499,14 @@
        Made here on the press, by trends.js offersCsv, from the rows this page
        asks /api/journal for; nothing goes anywhere else. Hidden in lite,
        which never loads trends.js. -->
+  <!-- The window's rows as the rig keeps them; on the bar until the bar
+       became the parked pages' shared one. Rewritten by load() on every range
+       press; this is only what it says before the first one lands, and it
+       has to agree with the button that is pressed above or a driver who
+       exports before the page settles gets a week when the page says Today.
+       Kept on lite, which keeps the list itself. -->
+  <p class="hint" id="csvLine"><a id="csv" href="/api/journal.csv?limit=0&days=1">⤓ This range (CSV)</a>
+    <span>the offers as the rig wrote them, one row each.</span></p>
   <p class="hint" id="offersCsvLine"><a id="offersCsv" href="#" download="every-offer.csv">⤓ Every offer (CSV)</a>
     <span id="offersCsvSays">One row per offer in this range, for a spreadsheet: Excel dates, the car's GPS fix
       where the card has one.</span></p>
@@ -2122,7 +2129,9 @@
       <a class="linkbtn" id="trCsvDays" href="#" download="trends-daily.csv">⤓ Daily table (CSV)</a>
       <a class="linkbtn" id="trCsvHours" href="#" download="trends-hourly.csv">⤓ Hourly table (CSV)</a>
     </div>
-    <p class="hint" id="trToPlaces">Where you waited, by the car's own GPS fix:
+    <!-- Hidden until /api/placeslink says where the report is (placesLink):
+         shown always, it was a 404 on every rig, which has no places/. -->
+    <p class="hint" id="trToPlaces" hidden>Where you waited, by the car's own GPS fix:
       <a id="trToWw" href="places/#whenwhere">When &amp; where</a> (which area at the day and hours you pick) in the
       Places report (NucBox).</p>
   </div>
@@ -2142,34 +2151,30 @@
     <button type="button" id="undoGo">Undo</button>
   </div>
 
+  <!-- THE PARKED PAGES' ONE BAR (the owner, 19 Dec 2026: "a review of the
+       layout of the program to make everything more coherent and removing
+       dead ends"). Offers, ◷ Shift, 📷 Snaps and the map each carry the same
+       ways, in the same order — ◂ Live, ▤ Offers, ◷ Shift, ⚑ Map, 📷 Snaps —
+       less the page itself, plus what is that page's own (here ⌨ Type and
+       ⤳ Route). Before, the shift page could not reach the map or the
+       snaps, the snaps page neither, and the map page only the offers and
+       the panel. ⤓ CSV left for the Offers tab, beside the other file, to
+       keep this bar at the six links that fit at 360px. Live and Route are
+       gone where there is no scanner (the NucBox: they open a blank panel);
+       Shift and Map on lite, which shuts both (lite/lite.js SHUT_PAGES).
+       The map page's link is a parked page's: it asks a public geocoder on
+       a press, a thing to do on a monitor and not at a red light. ⚑, not
+       ⌖: on the panel ⌖ is the scan of the destination, and ⚑ is in DejaVu
+       Sans, the rig's font. -->
   <nav class="bottombar">
     <a class="linkbtn" id="toLive" href="live.html">◂ Live</a>
     <a class="linkbtn" href="index.html">⌨ Type</a>
-    <!-- The map page was reachable only by typing its address. It is a parked
-         page — it asks a public geocoder about the places on the cards, which
-         is a thing to do on a monitor and not at a red light — so this list,
-         which is the parked list, is where it belongs. A page nothing links to
-         is a page nobody knows is there.
-         Named as the page heads itself, "Map check", among four screens
-         called some kind of map; and ⚑, not the ⌖ it had: on the panel ⌖ is
-         the scan of the destination, pressed while driving, and one glyph
-         for two things a press apart is one too many. ⚑ is in DejaVu Sans,
-         the rig's font (⌖ is not, and fell back to whatever had it).
-         Hidden on lite, which shuts map.html (lite/lite.js SHUT_PAGES). -->
-    <a class="linkbtn" id="toMap" href="map.html">⚑ Map check</a>
+    <a class="linkbtn" id="toShiftBar" href="shift.html">◷ Shift</a>
+    <a class="linkbtn" id="toMap" href="map.html">⚑ Map</a>
     <!-- The driving screen's Map view alone and read-only (live.html?route):
          the held order's route and the offer on the panel, for the phone
          while waiting at a restaurant. Marking stays here. -->
-    <a class="linkbtn" href="live.html?route">⤳ Route</a>
-    <!-- Rewritten by load() on every range press; this is only what it says
-         before the first one lands, and it has to agree with the button that
-         is pressed above or a driver who exports before the page settles gets
-         a week when the page says Today. -->
-    <a class="linkbtn" id="csv" href="/api/journal.csv?limit=0&days=1">⤓ CSV</a>
-    <!-- What the driving screen looked like each time 📷 Snap was pressed.
-         Here, on the parked list, because that is where a driver is when they
-         go looking for a picture to share; the control that takes them is on
-         the driving screen, whose bar has no seventh slot for a link. -->
+    <a class="linkbtn" id="toRoute" href="live.html?route">⤳ Route</a>
     <a class="linkbtn" href="snaps.html">📷 Snaps</a>
   </nav>
 </main>
@@ -8213,6 +8218,8 @@
     .then(function (s) {
       if (s && s.scanner && s.scanner.enabled === false) {
         document.getElementById('toLive').hidden = true;
+        // ...and the route view, which is the same panel and as blank.
+        document.getElementById('toRoute').hidden = true;
       }
     })
     .catch(function () {});
@@ -8394,7 +8401,7 @@
         // SHUT_PAGES: map.html and shift.html), which only led to its
         // refusal. The line goes with Today's shift, not just the link.
         // End of the night's ③ is the same link, and goes the same way.
-        ['toMap', 'toShiftLine', 'endTotals'].forEach(function (id) {
+        ['toMap', 'toShiftLine', 'endTotals', 'toShiftBar'].forEach(function (id) {
           var n = document.getElementById(id);
           if (n) n.hidden = true;
         });
@@ -9319,6 +9326,7 @@
         $('trOvPlaces').setAttribute('href', base + '#whenwhere');
         $('trToWw').setAttribute('href', base + '#whenwhere');
         $('trOvWhereLink').hidden = false;
+        $('trToPlaces').hidden = false;
       }).catch(function () {});
     }
     // A window pressed: "Every chart" opened on the grid in good per hour,

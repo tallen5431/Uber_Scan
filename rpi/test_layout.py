@@ -5200,7 +5200,7 @@ try:
             eq('...every letter of it inside it at %s' % where, _p.get('sheetOut'), '')
             _ws = _p.get('ways') or []
             eq('...with the four ways off the panel on it at %s' % where,
-               [x.get('text') for x in _ws], ['Targets', "Today's shift", 'Snaps', 'Map check'])
+               [x.get('text') for x in _ws], ['Targets', 'Shift', 'Snaps', 'Map'])
             eq('...each whole inside the sheet, 44px tall or more, in 12px words or more at '
                '%s (%r)' % (where, [(x.get('text'), x.get('h'), x.get('px')) for x in _ws]),
                [x.get('text') for x in _ws if not (x.get('inSheet') and x.get('whole')

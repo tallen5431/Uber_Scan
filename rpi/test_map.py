@@ -900,8 +900,8 @@ try:
         and _hd.index('href="journal.html"') < _hd.index('href="live.html"')
         and re.search(r'<div class="sub"><span><a href="journal.html">[^<]*</a>[^<]*'
                       r'<a href="live.html">', _hd) is not None)
-    ok_('...and its title is "Uber Scan — Map check", as its heading says',
-        '<title>Uber Scan \u2014 Map check</title>' in map_page and '<h1>Map check</h1>' in map_page)
+    ok_('...and its title is "Uber Scan — Map", as its heading says',
+        '<title>Uber Scan \u2014 Map</title>' in map_page and '<h1>\u2691 Map</h1>' in map_page)
 
     driver = os.path.join(work, 'mapdrive.js')
     open(driver, 'w').write(DRIVER)

@@ -55,6 +55,7 @@ var ASSETS = [
   // (food-areas.js); the map draws nothing without it, and nothing else
   // needs it.
   'food-areas.js',
+  'pagebar.js',
   // ...and the words and raw figures the driving panel shares with lite's
   // card. live.html draws "--" without it rather than failing, but a panel
   // that came up from the shell with no signal would show no raw $/hr or

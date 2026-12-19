@@ -5861,8 +5861,8 @@ try:
         _cap = _t.get('cap') or {}
         eq('[ranges] the range row is captioned "Look back:", above it, so it does not read as a second row of tabs',
            (_cap.get('cap'), _cap.get('capFirst'), _cap.get('capShown')), ('Look back:', True, True))
-        eq('[bar] the map page\'s link is "Map check", as the page heads itself, with a flag and not the panel\'s '
-           'scan glyph', (_cap.get('map'), _cap.get('mapShown')), ('\u2691 Map check', True))
+        eq('[bar] the map page\'s link is "Map", as the page heads itself, with a flag and not the panel\'s '
+           'scan glyph', (_cap.get('map'), _cap.get('mapShown')), ('\u2691 Map', True))
         for _w in (390, 360):
             _rw = _t.get('row %d' % _w) or {}
             eq('[tab row] at %dpx every tab is on the glass, none narrower or shorter than 44px (%r), no cue, '

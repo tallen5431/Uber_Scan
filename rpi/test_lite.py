@@ -1372,8 +1372,10 @@ const { chromium } = require('playwright');
                   const m = document.querySelector('.bottombar a[href="map.html"]');
                   const s = document.getElementById('toShift');
                   const u = document.getElementById('reviewUpload');
+                  const b = document.querySelector('.bottombar a[href="shift.html"]');
                   return { map: m ? getComputedStyle(m).display !== 'none' : null,
                            shift: s ? !s.closest('[hidden]') : null,
+                           shiftBar: b ? getComputedStyle(b).display !== 'none' : null,
                            upload: u ? !u.hidden : null };
                 }),
                 // Today's End of the night strip: its ③ is a link to
@@ -1447,8 +1449,9 @@ else:
     eq('[lite] ...and the Trends tab is gone from the page', _l.get('trendsTab'), False)
     eq('[lite] the offers page links to neither page lite shuts (map.html, shift.html) and never says to upload '
        'earnings it refuses; the full program keeps both links',
-       [_l.get('shut'), (_f.get('shut') or {}).get('map'), (_f.get('shut') or {}).get('shift')],
-       [{'map': False, 'shift': False, 'upload': False}, True, True])
+       [_l.get('shut'), (_f.get('shut') or {}).get('map'), (_f.get('shut') or {}).get('shift'),
+        (_f.get('shut') or {}).get('shiftBar')],
+       [{'map': False, 'shift': False, 'shiftBar': False, 'upload': False}, True, True, True])
     eq('[lite] the Money tab\'s earnings box stays shut, and with it what the app paid and rides against deliveries; '
        'the full program shows the box (empty: no earnings here)', [_l.get('money'), _f.get('money')],
        [[False, False, False], [True, False, False]])

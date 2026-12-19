@@ -114,9 +114,12 @@
   <p id="snapSaid" hidden></p>
   <p id="empty" hidden></p>
   <div id="shelf"></div>
+  <!-- The parked pages' one bar (pagebar.js says which ways go where). -->
   <nav class="bottombar">
-    <a class="linkbtn" href="live.html">◂ Live</a>
+    <a class="linkbtn" href="live.html" data-needs="scanner">◂ Live</a>
     <a class="linkbtn" href="journal.html">▤ Offers</a>
+    <a class="linkbtn" href="shift.html" data-lite="shut">◷ Shift</a>
+    <a class="linkbtn" href="map.html" data-lite="shut">⚑ Map</a>
     <!-- The snaps ticked below, as one file, oldest first. Here rather than at
          the top so it is in reach wherever the list has been scrolled to, and
          only drawn once something is ticked. -->
@@ -438,5 +441,6 @@
   load();
 }());
 </script>
+<script src="pagebar.js"></script>
 </body>
 </html>

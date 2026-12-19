@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Uber Scan — Map check</title>
+<title>Uber Scan — Map</title>
 <!-- The same chrome as every other page here. This one had none of it: no
      icon, no home-screen icon, no theme colour, so the browser painted its own
      bar a different shade around this page alone and a driver who saved it to
@@ -222,7 +222,7 @@
 
 <div id="app">
   <header>
-    <h1>Map check</h1>
+    <h1>⚑ Map</h1>
     <div class="sub">Where the rig thinks your jobs went, put on a map so you can
       see whether it is right. Nothing here changes the journal.</div>
     <!-- The way back. This page was a dead end: nothing linked to it and it
@@ -236,7 +236,11 @@
          One <span> round both: the shared .sub is a flex column
          (styles.css), which stacked the two links and the dot between them
          as three rows. -->
-    <div class="sub"><span><a href="journal.html">◂ back to the offer log</a> · <a href="live.html">◂ Live</a></span></div>
+    <!-- ...and the parked pages' one set of ways since (pagebar.js), inline
+         in the header still, so the map keeps its height. -->
+    <div class="sub"><span><a href="live.html" data-needs="scanner">◂ Live</a> · <a
+      href="journal.html">▤ Offers</a> · <a href="shift.html">◷ Shift</a> · <a
+      href="snaps.html">📷 Snaps</a></span></div>
   </header>
 
   <!-- Nothing is searched until this is pressed. The rig never sends a place
@@ -318,6 +322,7 @@
 <script src="advice.js"></script>
 <script src="map-view.js"></script>
 <script src="food-areas.js"></script>
+<script src="pagebar.js"></script>
 <script>
 (function () {
   'use strict';
