@@ -1717,7 +1717,7 @@
     fetch('/api/offered').then(function (r) { return r.ok ? r.json() : null; })
       .then(function (got) {
         if (!got || !Array.isArray(got.rows) || !food) return;
-        offered = FoodAreas.offeredPlaces(food.places, Advice.chainOf, got.rows, food.branch);
+        offered = FoodAreas.offeredPlaces(food.places, Advice.chainOf, got.rows);
         if (offered.places < FoodAreas.OFFERED_MIN) { offered = null; return; }
         el.foodOnly.hidden = false;
         el.foodOnly.setAttribute('aria-pressed', 'true');
@@ -2194,7 +2194,7 @@
     el.foodOnly.setAttribute('aria-pressed', on ? 'false' : 'true');
     drawFood();
     say(on ? 'every place OpenStreetMap has' : offered.places + ' places your cards have named ('
-        + offered.tied + ' of ' + offered.offers + ' offers with a fix tied to one)');
+        + offered.names + ' of the ' + offered.of + ' names on your cards are on the map)');
   });
   el.side.addEventListener('click', function (e) {
     var row = e.target.closest && e.target.closest('[data-foodarea]');

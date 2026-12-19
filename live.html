@@ -8772,10 +8772,11 @@
 
   /* ONLY THE PLACES THE CARDS HAVE NAMED (the owner, 19 Dec 2026: "it
      should be based on scanned offers, and the list of places can be
-     expanded if a new restaurant is scanned from an uber card"). The
-     server lists each card's pickup and where the car was (/api/offered);
-     FoodAreas.offeredPlaces ties them to places, and once OFFERED_MIN are
-     tied the counts, shading, dots and the next-area line count those
+     expanded if a new restaurant is scanned from an uber card"; no GPS fix
+     needed). The server lists the pickup names on the cards
+     (/api/offered); FoodAreas.offeredPlaces finds the places of those
+     names, every branch of a chain, and once OFFERED_MIN are found the
+     counts, shading, dots and the next-area line count those
      only — the nearest big area then needs BIG_OFFERED of them. Fewer than
      that (a new rig, a fresh journal) and the map stays every place
      OpenStreetMap has. Asked again every LIVE_FOOD_OFFERED_MS, so a
@@ -8804,8 +8805,8 @@
     fetch('/api/offered').then(function (r) { return r.ok ? r.json() : null; })
       .then(function (got) {
         if (!got || !Array.isArray(got.rows) || !liveFood) return;
-        if (!liveFood.finder) liveFood.finder = FoodAreas.branchFinder(liveFood.places, Advice.chainOf);
-        var o = FoodAreas.offeredPlaces(liveFood.places, Advice.chainOf, got.rows, liveFood.finder);
+        if (!liveFood.names) liveFood.names = FoodAreas.nameIndex(liveFood.places, Advice.chainOf);
+        var o = FoodAreas.offeredPlaces(liveFood.places, Advice.chainOf, got.rows, liveFood.names);
         var only = o.places >= FoodAreas.OFFERED_MIN ? o.only : null;
         if (JSON.stringify(only) === JSON.stringify(liveFood.only || null)) return;
         liveFood.only = only;

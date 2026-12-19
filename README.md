@@ -415,8 +415,8 @@ its foot: the nearest area with 20 or more places open, how far and which
 way, and an OpenStreetMap address in it to type into the phone; the area
 it names is ringed in yellow with a dashed line from the car, and a tap on
 another area names that one instead (a tap off every area, the nearest again).
-Once 30 places have been tied to scanned cards (`/api/offered`: each card's
-pickup and where the car was), both maps count only those — the restaurants
+Once 30 places match a name on your scanned cards (`/api/offered`, no GPS
+fix needed; a chain's every branch), both maps count only those — the restaurants
 that actually send you work — and a new one joins when a card first names it;
 map.html's "Only places on your cards" switches back to every place. Hours and
 addresses arrived with the index of 19 Dec 2026: an older `food.json` has

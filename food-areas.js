@@ -578,27 +578,35 @@
    *
    * The owner, 19 Dec 2026: "it should be based on scanned offers, and the
    * list of places can be expanded if a new restaurant is scanned from an
-   * uber card". OpenStreetMap lists pharmacies, bars and kitchens that are on
-   * no delivery app; the cards say which send work. `rows` are the server's
-   * /api/offered: [pickup, lat, lon, n], a card's pickup and where the car
-   * was. Each is tied by branchFinder — the nearest branch when clearly the
-   * one, never a guess between two — and the set of places so tied is what
-   * the maps count. A new restaurant on a card joins it at the next ask.
-   * Returns { only: {placeIndex: offers}, places: how many, tied, rows }. */
+   * uber card" — and then: "it doesn't need to have a GPS fix as well, just a
+   * record in the offers database that matches a restaurant that uber eats
+   * services". OpenStreetMap lists pharmacies, bars and kitchens on no
+   * delivery app; a name on a card says the app serves it. So every place
+   * whose name is a card's pickup (sameName, the matcher the branches use:
+   * punctuation, "&", extra words, never one word every menu has, never a
+   * street) is in — every branch of a chain the cards have named, since the
+   * app lists a chain at its branches, and the one place a local name means.
+   * Which branch a card came from is not asked here: that is branchFinder's
+   * question, for the ties, and it needs the car's fix. `rows` are the
+   * server's /api/offered: [pickup, offers]. A new restaurant on a card joins
+   * at the next ask. Returns { only: {placeIndex: offers naming it}, places:
+   * how many, names: card names that matched a place, of: card names }. */
   var OFFERED_MIN = 30;
-  function offeredPlaces(places, keyOf, rows, finder) {
-    var find = finder || branchFinder(places, keyOf), only = {}, tied = 0, total = 0, count = 0;
+  function offeredPlaces(places, keyOf, rows, index) {
+    var candidates = index || nameIndex(places, keyOf), only = {}, count = 0, named = 0, total = 0;
     (rows || []).forEach(function (r) {
       if (!Array.isArray(r) || typeof r[0] !== 'string') return;
-      var n = typeof r[3] === 'number' ? r[3] : 1;
-      total += n;
-      var got = find(r[0], r[1], r[2]);
-      if (got.place < 0) return;
-      tied += n;
-      if (!only[got.place]) count++;
-      only[got.place] = (only[got.place] || 0) + n;
+      var card = wordsOf(r[0], keyOf);
+      if (!card || !card.length || isStreet(card)) return;
+      total++;
+      var n = typeof r[1] === 'number' ? r[1] : 1, hit = candidates(card);
+      if (hit.length) named++;
+      hit.forEach(function (i) {
+        if (!only[i]) count++;
+        only[i] = (only[i] || 0) + n;
+      });
     });
-    return { only: only, places: count, tied: tied, offers: total };
+    return { only: only, places: count, names: named, of: total };
   }
 
   return { FORMAT: FORMAT, LINK_M: LINK_M, MIN_PLACES: MIN_PLACES, NEAR_M: NEAR_M,
@@ -607,5 +615,5 @@
            branchFinder: branchFinder, visits: visits, openAt: openAt, openCounts: openCounts,
            declutter: declutter, sizeOf: sizeOf, BIG_OPEN: BIG_OPEN, compass: compass,
            nearestBig: nearestBig, describeArea: describeArea, areaNear: areaNear,
-           offeredPlaces: offeredPlaces, OFFERED_MIN: OFFERED_MIN, BIG_OFFERED: BIG_OFFERED };
+           offeredPlaces: offeredPlaces, nameIndex: nameIndex, OFFERED_MIN: OFFERED_MIN, BIG_OFFERED: BIG_OFFERED };
 }));
