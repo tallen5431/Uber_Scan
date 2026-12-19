@@ -5954,8 +5954,8 @@
   var LINE_CHIPS = [
     [/^this card names nowhere yet — /, function () {
       return 'NO PLACES · ⌖ Scan reads them'; }],
-    [/^no card read yet — /, function () { return 'NO CARD YET · nothing to map'; }],
-    [/^no card up — nothing to put on a map$/, function () { return 'NO CARD UP · nothing to map'; }],
+    [/^no card read yet — /, function () { return 'NO CARD YET · showing you'; }],
+    [/^no card up — showing where you are$/, function () { return 'NO CARD UP · showing you'; }],
     [/^no card up — only the order in your car$/, function () {
       return 'NO CARD UP · your order only'; }],
     [/^no signal — /, function () { return 'NO SIGNAL · ⛶ Phone for the picture'; }],

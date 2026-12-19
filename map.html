@@ -99,6 +99,21 @@
             color: var(--text); background: rgba(11, 13, 16, .85);
             pointer-events: none; }
   #mapKey[hidden] { display: none; }
+  /* The restaurant layer (drawFood): the street map greyed under it, the
+     areas' counts, the pickups the GPS reached, and its own key. */
+  #map.muted .leaflet-tile-pane { filter: grayscale(1) brightness(.93) contrast(.95); }
+  .food-count span { display: inline-block; transform: translate(-50%, -50%);
+    background: #5f3dc4; color: #fff; border: 2px solid #fff; border-radius: 10px;
+    padding: 0 6px; font: 700 12px/16px system-ui, sans-serif; white-space: nowrap; }
+  .food-took span { display: block; width: 22px; height: 22px; box-sizing: border-box;
+    border-radius: 50%; background: #0b0d10; border: 2px solid #fff; color: #fff;
+    font: 700 12px/18px system-ui, sans-serif; text-align: center; }
+  #foodKey { position: absolute; right: 8px; top: 8px; z-index: 1001; max-width: 60%;
+    background: rgba(11, 13, 16, .85); color: #e6e8eb; border-radius: 8px;
+    padding: 6px 9px; font-size: 12px; line-height: 1.7; }
+  #foodKey[hidden] { display: none; }
+  #foodKey i { display: inline-block; width: 10px; height: 10px; border-radius: 50%;
+    vertical-align: -1px; margin-right: 4px; border: 1px solid #fff; }
   #mapKey .k-pick { color: #17c964; }
   #mapKey .k-drop { color: #f5a524; }
   #mapKey .k-stray { color: #f31260; }
@@ -278,7 +293,11 @@
   <div class="split">
     <!-- The "you are here" label lives inside the map's box so it sits over
          its corner; Leaflet adds its panes beside it and leaves it alone. -->
-    <div id="map"><div id="hereNote" hidden></div><div id="mapKey" hidden><span
+    <div id="map"><div id="hereNote" hidden></div><div id="foodKey" hidden><span><i style="background:#6741d9"></i>to eat</span>
+      · <span><i style="background:#1971c2"></i>shop</span>
+      · <span><i style="background:rgba(121,80,242,.3);border-color:#5f3dc4;width:14px;height:14px"></i>area, places in it</span><br><span><i
+      style="background:#0b0d10;border:2px solid #fff;width:14px;height:14px;font:700 9px/10px system-ui;color:#fff;text-align:center;font-style:normal">✓</i>you picked up here (GPS)</span>
+      · <span><i style="background:#fff;border:2px solid #8a8f98"></i>the only branch near the car (zoom in)</span></div><div id="mapKey" hidden><span
       class="k-item" data-k="pick"><span class="k-pick">●</span> pickup</span><span
       class="k-item" data-k="drop"><span class="k-sep"> · </span><span class="k-drop">●</span> dropoff</span><span
       class="k-item" data-k="stray"><span class="k-sep"> · </span><span class="k-stray">●</span> stray</span><span
@@ -622,6 +641,9 @@
         var body = both[0], lostLookups = both[1];
         if (body && body.unreadable) throw new Error('the journal could not be read (' + body.unreadable + ')');
         offers = (body && body.offers) || [];
+        // The order rows, for where the GPS says each taken order really
+        // picked up (foodWhere).
+        records = body && Array.isArray(body.records) ? body.records : [];
         // A map that opened on the neutral view for want of anywhere goes to
         // the newest of these that carries a fix (openOnWhatIsHere).
         openOnWhatIsHere();
@@ -868,6 +890,11 @@
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19, attribution: '© OpenStreetMap'
     }).addTo(map);
+    // The restaurant layer draws for the zoom it is at (drawFood). A Leaflet
+    // with no events (an old one, a suite's stand-in) keeps the map without it.
+    if (typeof map.on === 'function') map.on('zoomend', function () {
+      if (food && el.food.getAttribute('aria-pressed') === 'true') drawFood();
+    });
     return true;
   }
 
@@ -1652,7 +1679,7 @@
    * A count of restaurants is where the work CAN start, never what it pays:
    * no colour here is a rate (AUDITS.md, Settled, the heat map). What the
    * areas and the chains paid is the panel's, on Advice.areas' test. */
-  var food = null, foodLayer = null;
+  var food = null, foodLayer = null, records = [], whereMemo = null;
   function loadFood() {
     fetch('/api/food').then(function (r) { return r.ok ? r.json() : null; })
       .then(function (doc) {
@@ -1660,7 +1687,9 @@
         var got = FoodAreas.read(doc);
         if (!got.places.length) return;
         var c = FoodAreas.cluster(got.places);
-        food = { places: got.places, clustered: c, areaOf: FoodAreas.locator(got.places, c) };
+        food = { places: got.places, clustered: c, areaOf: FoodAreas.locator(got.places, c),
+                 branch: FoodAreas.branchFinder(got.places, Advice.chainOf) };
+        whereMemo = null;
         el.food.hidden = false;
         drawFood();
         sidebar(view().placed, view().strays, view().found);
@@ -1672,25 +1701,104 @@
       + (a.groups.food ? ' · ' + a.groups.food + ' to eat' : '')
       + (a.groups.store ? ' · ' + a.groups.store + ' shops' : '');
   }
+
+  /* Where each loaded offer started, as far as it can be said without a
+     lookup (FoodAreas.visits and branchFinder; the reasons are there):
+     {byId: {offerId: {lat, lon, how, place}}, spots, branches, drove, only}.
+     'drove' for an order the GPS reached the pickup of, 'branch' for a chain
+     with one branch near the car. Kept until the offers, the order rows or
+     the index change. */
+  function foodWhere() {
+    if (!food) return null;
+    if (whereMemo && whereMemo.offers === offers && whereMemo.records === records) return whereMemo.out;
+    var seen = FoodAreas.visits(records, food.places, Advice.chainOf);
+    var byId = {}, branches = {}, drove = 0, only = 0;
+    offers.forEach(function (o) {
+      if (!o || !o.id) return;
+      var s = seen.byOffer[o.id];
+      if (s) { byId[o.id] = { lat: s.lat, lon: s.lon, how: 'drove', place: s.place }; drove++; return; }
+      var fix = MV.fixOf(o);
+      if (!fix) return;
+      var f = food.branch(o.pickup, fix.lat, fix.lon);
+      if (f.place < 0) return;
+      var p = food.places[f.place];
+      byId[o.id] = { lat: p.lat, lon: p.lon, how: 'branch', place: f.place };
+      only++;
+      var b = branches[f.place] = branches[f.place] || { place: f.place, n: 0, name: p.name };
+      b.n++;
+    });
+    var out = { byId: byId, spots: seen.spots, branches: branches, drove: drove, only: only };
+    whereMemo = { offers: offers, records: records, out: out };
+    return out;
+  }
+
+  /* Drawn to be read over a street map from the driving seat (the owner,
+     Dec 2026: "It can be hard to see when everything is light colors"). The
+     tiles go grey while the layer is on, so nothing of theirs is mistaken for
+     a mark; the marks are dark-edged and saturated; the dots wait for a zoom
+     at which a dot is one building, and below it the areas carry their counts.
+     Violet for somewhere to eat, blue for a shop, the pins' green, amber and
+     red left to the pins. Still no colour is a rate (the comment above). */
+  var FOOD_DOTS_AT = 13, FOOD_LABEL_MIN = 10, FOOD_SMALL_AT = 12;
   function drawFood() {
     if (!map) return;
     if (foodLayer) { map.removeLayer(foodLayer); foodLayer = null; }
-    if (!food || el.food.getAttribute('aria-pressed') !== 'true') return;
+    var on = !!food && el.food.getAttribute('aria-pressed') === 'true';
+    el.map.classList.toggle('muted', on);
+    var key = document.getElementById('foodKey');
+    if (key) key.hidden = !on;
+    if (!on) return;
     foodLayer = L.layerGroup().addTo(map);
+    var z = map.getZoom();
     // Canvas, not SVG: a metro is thousands of dots, and an SVG element each
     // made panning stutter on a phone.
     var cv = L.canvas({ padding: 0.3 });
-    food.places.forEach(function (p) {
-      L.circleMarker([p.lat, p.lon], { renderer: cv, radius: 2.5, weight: 0,
-        fillColor: p.group === 'store' ? '#7dcfff' : '#c0a6ff', fillOpacity: 0.75,
-        interactive: false }).addTo(foodLayer);
-    });
     food.clustered.areas.forEach(function (a) {
-      L.circle([a.lat, a.lon], { radius: Math.max(150, a.spanM + 80), weight: 1.5,
-        color: '#c0a6ff', opacity: 0.8, fillColor: '#c0a6ff', fillOpacity: 0.06 })
+      if (z < FOOD_SMALL_AT && a.count < FOOD_LABEL_MIN) return;
+      L.circle([a.lat, a.lon], { radius: Math.max(150, a.spanM + 80), weight: 2,
+        color: '#5f3dc4', opacity: 0.9, fillColor: '#7950f2', fillOpacity: 0.12 })
         .bindTooltip('<b>' + esc(foodLine(a)) + '</b>'
                      + (a.names.length ? '<br>' + esc(a.names.join(', '))
                        + (a.named > a.names.length ? ', …' : '') : ''), { sticky: true })
+        .addTo(foodLayer);
+      if (a.count >= FOOD_LABEL_MIN && z >= 10 && z < 16) {
+        L.marker([a.lat, a.lon], { interactive: false, keyboard: false,
+          icon: L.divIcon({ className: 'food-count', iconSize: null,
+                            html: '<span>' + a.count + '</span>' }) }).addTo(foodLayer);
+      }
+    });
+    if (z >= FOOD_DOTS_AT) {
+      var r = z >= 16 ? 5 : z >= 15 ? 4 : 3;
+      food.places.forEach(function (p) {
+        L.circleMarker([p.lat, p.lon], { renderer: cv, radius: r, weight: 1, color: '#ffffff',
+          opacity: 0.9, fillColor: p.group === 'store' ? '#1971c2' : '#6741d9', fillOpacity: 0.95,
+          interactive: false }).addTo(foodLayer);
+      });
+    }
+    var w = foodWhere();
+    if (!w) return;
+    // The branches the cards named, found by the car's own fix: a dark ring,
+    // with how many offers came from it. At the dots' zoom only: below it
+    // there are hundreds and they bury the areas they are inside.
+    if (z >= FOOD_DOTS_AT) Object.keys(w.branches).forEach(function (k) {
+      var b = w.branches[k], p = food.places[b.place];
+      L.circleMarker([p.lat, p.lon], { radius: z >= 14 ? 7 : 5, weight: 2.5, color: '#0b0d10',
+        fillColor: '#ffffff', fillOpacity: 0.9 })
+        .bindTooltip('<b>' + esc(p.name || 'unnamed') + '</b><br>' + b.n + ' offer'
+                     + (b.n === 1 ? '' : 's') + ' from here · the only branch within '
+                     + Math.round(FoodAreas.REACH_M / 1609.344) + ' mi of the car', { sticky: true })
+        .addTo(foodLayer);
+    });
+    // ...and where the GPS says the car really picked up: the strongest mark.
+    w.spots.forEach(function (s) {
+      var n = s.took.length;
+      var pays = s.took.map(function (t) { return typeof t.pay === 'number' ? '$' + t.pay.toFixed(2) : '?'; });
+      L.marker([s.lat, s.lon], { zIndexOffset: 1000,
+        icon: L.divIcon({ className: 'food-took', iconSize: [22, 22],
+                          html: '<span>' + (n > 1 ? n : '✓') + '</span>' }) })
+        .bindTooltip('<b>' + esc(s.name || 'pickup') + '</b><br>you picked up here '
+                     + (n === 1 ? 'once' : n + ' times') + ' (GPS) · '
+                     + esc(pays.slice(0, 6).join(', ')) + (pays.length > 6 ? ', …' : ''), { sticky: true })
         .addTo(foodLayer);
     });
   }
@@ -1748,15 +1856,21 @@
       + 'place pays, not which branch. What was offered, not what was earned.</div>';
     if (!food) return html;
     html += '<h2>By restaurant area</h2>';
-    if (!placed || !placed.length) {
-      return html + '<div class="note">' + food.clustered.areas.length + ' commercial areas are '
-        + 'on the 🍴 Restaurants layer. Press “Place them on a map” to rank them by what '
-        + 'their pickups paid.</div>';
-    }
-    var areaOfOffer = {};
-    placed.forEach(function (p) {
+    // Each offer's start: where the GPS says the car picked it up, else the
+    // only branch of its chain near the car, else where "Place them on a
+    // map" searched it to. The first two need no lookup, so the ranking is
+    // there as soon as the offers are.
+    var w = foodWhere() || { byId: {} };
+    var areaOfOffer = {}, how = { drove: 0, branch: 0, searched: 0 };
+    sub.forEach(function (o) {
+      var at = w.byId[o.id];
+      var a = at ? food.areaOf(at.lat, at.lon) : null;
+      if (a) { areaOfOffer[o.id] = a; how[at.how]++; }
+    });
+    (placed || []).forEach(function (p) {
+      if (!p.offer || !p.offer.id || areaOfOffer[p.offer.id] || w.byId[p.offer.id]) return;
       var a = p.from ? food.areaOf(p.from.lat, p.from.lon) : null;
-      if (a && p.offer && p.offer.id) areaOfOffer[p.offer.id] = a;
+      if (a) { areaOfOffer[p.offer.id] = a; how.searched++; }
     });
     var areas = Advice.areas(sub, { key: function (o) {
       var a = areaOfOffer[o.id]; return a ? 'Area ' + a.id : null; },
@@ -1768,9 +1882,15 @@
       ? verdict(areas, 'areas') + rankRows(areas, function (g) {
           return g.name + (g.area && g.area.names.length ? ' · ' + g.area.names.slice(0, 3).join(', ') : '');
         })
-      : '<div class="note">No area reached ' + FOODAREA_FLOOR + ' placed pickups here. '
-        + 'Place more days.</div>';
-    return html + '<div class="note">A pickup is in an area when it was placed within '
+      : '<div class="note">No area reached ' + FOODAREA_FLOOR + ' offers here. Load more days'
+        + (placed && placed.length ? '' : ', or press “Place them on a map” to search the rest') + '.</div>';
+    var tied = how.drove + how.branch + how.searched;
+    html += '<div class="note">' + tied + ' of ' + sub.length + ' offers are in an area: '
+      + how.drove + ' where your GPS reached the pickup, ' + how.branch + ' at the only branch of '
+      + 'their chain within ' + Math.round(FoodAreas.REACH_M / 1609.344) + ' mi of the car'
+      + (how.searched ? ', ' + how.searched + ' where the search placed them' : '')
+      + '. A chain with two branches near the car is left out rather than guessed.</div>';
+    return html + '<div class="note">An offer is in an area when it starts within '
       + FoodAreas.NEAR_M + ' m of one of its restaurants. Where good offers START, '
       + 'not where to wait.</div>';
   }

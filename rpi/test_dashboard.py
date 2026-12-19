@@ -6754,22 +6754,17 @@ const framed = (page) => page.waitForFunction(
     await page.close();
   }
 
-  /* --- a stored map mode, which the page must refuse to honour -------------
+  /* --- a stored map mode: honoured, and asking the public map nothing -----
    *
-   * Two guards keep the privacy gate: the mode is never WRITTEN to storage,
-   * and a stored one is never READ back. The second is the one that matters
-   * when the first is bypassed, and it can be — localStorage survives a build,
-   * so a value left by an older one, a hand edit, or a tab that died mid-write
-   * all put 'map' there without this page having agreed to it.
-   *
-   * Honoured, the panel would ask a public geocoder about places customers
-   * live on page LOAD, with nobody pressing anything. That is the exact
-   * decision the press exists to leave with the driver, and a check that only
-   * ever sees the first guard working cannot tell whether the second is there
-   * at all.
+   * The owner, 19 Dec 2026, asked which way: "Remember Map; NucBox only". So
+   * Map view comes back on load, and the gate moved from the mode to the
+   * lookup: a map nobody pressed for in this page asks the public geocoder
+   * nothing (live.html, mapPressed), and says how many places it left for a
+   * press. Here a card names two places, there is no NucBox, and the
+   * geocoder must not hear a word.
    */
   {
-    stage = 'a stored map mode is not honoured';
+    stage = 'a stored map mode is honoured, the public map not asked';
     const page = await browser.newContext({ viewport: { width: 800, height: 480 } })
                               .then((c) => c.newPage());
     await page.addInitScript(STUB.replace('REPLAY_BODY', 'null'));
@@ -6798,6 +6793,7 @@ const framed = (page) => page.waitForFunction(
       label: document.getElementById('viewMode').textContent.trim(),
       mapShown: getComputedStyle(document.getElementById('liveMap')).display !== 'none',
       imgShown: getComputedStyle(document.getElementById('view')).display !== 'none',
+      note: ((n) => (n.classList.contains('chipped') ? n.title : n.textContent))(document.getElementById('viewNote')).trim(),
       drew: (window.__marks || []).length }));
     out.mapStored.askedOnLoad = askedOnLoad;
     await page.close();
@@ -12441,10 +12437,9 @@ try:
     # being small is not an exemption.
     ok_('...with the attribution those tiles are given away on the condition of',
         'OpenStreetMap' in (on.get('attribution') or ''))
-    # The mode itself is deliberately NOT remembered: a stored map mode would
-    # ask a public geocoder on the next page load with nobody pressing
-    # anything, which is the same fault as asking on load.
-    eq('the map is not written into the remembered view', on.get('stored'), 'scene')
+    # Remembered now (the owner, 19 Dec 2026), the public lookups held back
+    # on a map that came back by itself (the stored-mode check above).
+    eq('the map is written into the remembered view', on.get('stored'), 'map')
 
     # Closing the stream points the picture at a blank pixel, and a blank pixel
     # LOADS — so the frame handler runs while the map is up. Unguarded it
@@ -13448,21 +13443,19 @@ try:
     eq('...and nothing looked up, because there was nothing to look up',
        nowhere.get('asked'), 0)
 
-    # Two guards keep the privacy gate and only one of them is exercised by the
-    # press: the mode is never written to storage, and a stored one is never
-    # read back. localStorage survives a build, so a value left by an older
-    # one — or a hand edit, or a tab that died mid-write — puts 'map' there
-    # without this page having agreed to it. Honoured, the panel asks a public
-    # geocoder about places customers live on LOAD, with nobody pressing
-    # anything, which is the whole of what the press exists to decide.
+    # Map view is remembered (the owner, 19 Dec 2026: "Remember Map; NucBox
+    # only"), and the privacy gate is the lookup's now: a map that came back
+    # by itself asks the public geocoder about no place a customer lives
+    # until ⛶ Map is pressed in the page, and says what it left unasked.
     stored = got.get('mapStored') or {}
-    eq('a stored map mode looks nothing up on load',
+    eq('a stored map mode asks the public map nothing on load',
        stored.get('askedOnLoad'), 0)
-    ok_('...and the pane opens on the picture, not the map',
-        stored.get('imgShown') and not stored.get('mapShown'))
-    eq('...with nothing drawn on a map nobody asked for', stored.get('drew'), 0)
-    ok_('...and the button offers the scene, as on any other load (%r)'
-        % stored.get('label'), 'Scene' in (stored.get('label') or ''))
+    ok_('...and the pane opens on the map, as it was left',
+        stored.get('mapShown') and not stored.get('imgShown'))
+    ok_('...saying the card\'s places wait for a press (%r)' % stored.get('note'),
+        'not looked up' in (stored.get('note') or ''))
+    ok_('...and the button offers the phone next, as from any Map view (%r)'
+        % stored.get('label'), 'Phone' in (stored.get('label') or ''))
 
     # The car goes up before a single question is answered, because it is the
     # one mark here that was MEASURED rather than looked up. Press to first

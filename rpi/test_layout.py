@@ -519,12 +519,12 @@ CAPTION_LINES = [
     ('a card naming nowhere',
      'this card names nowhere yet — ⌖ Scan reads it off your phone'),
     ('no card at all',
-     'no card read yet — nothing to put on a map'),
+     'no card read yet — showing where you are'),
     # ...and a card that has gone: its reading stale (cardOnMap), its pins and
     # figure dropped, with nothing in the car, or with an order whose run is
     # what the map then shows.
     ('no card up',
-     'no card up — nothing to put on a map'),
+     'no card up — showing where you are'),
     ('no card up, an order in the car',
      'no card up — only the order in your car'),
     ('loading',
@@ -1089,9 +1089,9 @@ CAPTION_CHIPS = {
     "a card naming nowhere":
         "NO PLACES · ⌖ Scan reads them",
     "no card at all":
-        "NO CARD YET · nothing to map",
+        "NO CARD YET · showing you",
     "no card up":
-        "NO CARD UP · nothing to map",
+        "NO CARD UP · showing you",
     "no card up, an order in the car":
         "NO CARD UP · your order only",
     "no signal":
@@ -5522,7 +5522,7 @@ try:
     # back after 20 s (the notices' WARN_OPEN_MS), on a second tap, and when
     # the line changes to another.
     _ct = got.get('caption tap') or {}
-    _no_card = 'no card read yet — nothing to put on a map'
+    _no_card = 'no card read yet — showing where you are'
     _nowhere = 'this card names nowhere yet — ⌖ Scan reads it off your phone'
     eq('the map caption\'s refusal is a chip, its sentence on its title',
        [(_ct.get('before') or {}).get(k) for k in ('chip', 'title', 'expanded')],

@@ -70,7 +70,8 @@
       if (!Array.isArray(p) || typeof p[0] !== 'number' || typeof p[1] !== 'number') return;
       var kind = kinds[p[2]] || null;
       places.push({ lat: p[0] / scale, lon: p[1] / scale, kind: kind,
-                    group: GROUP[kind] || 'food', name: p[3] || p[4] || null });
+                    group: GROUP[kind] || 'food', name: p[3] || p[4] || null,
+                    brand: p[4] || null });
     });
     return { places: places, error: null };
   }
@@ -184,6 +185,123 @@
     };
   }
 
+  /* WHICH BRANCH AN OFFER CAME FROM. The owner, Dec 2026: "would it be
+   * possible to start tying orders to specific locations? ... orders I did do
+   * should have GPS information that I actually drove to right?" Two ways, the
+   * first one sure and the second one careful; anything else is left unplaced.
+   *
+   * DROVE THERE (visits). An order row (server.js orderDraft) keeps each
+   * pickup's pin and whether the GPS reached it (`visited`: the car stopped
+   * at the pin and left again, visitPickups). That pin, matched to the
+   * restaurant of the same name within VISIT_M, is where that order started,
+   * measured. Only taken orders have one.
+   *
+   * THE ONLY BRANCH NEAR THE CAR (branchFinder). Every offer carries the
+   * car's own fix when it came in. A card naming a chain that has exactly one
+   * branch within REACH_M of the car is that branch; with two inside it the
+   * card could be either, and it is left alone rather than given the nearer
+   * one — the geocoder's fault the heat map's entry measured (AUDITS.md,
+   * Settled) was exactly a confident answer naming the wrong branch.
+   *
+   * The name test is the caller's (`keyOf`, Advice.chainOf on the map page),
+   * so the card's "Chick-fil-A (Tallett Pkwy)" and OpenStreetMap's "Chick-fil-A"
+   * are one key by the same function the chain ranking groups with. */
+  // 150 m: the search's pin for a door line against the restaurant's OSM
+  // point — the door, the building's middle or the car park's.
+  var VISIT_M = 150;
+  // Five miles: past what a delivery app offers a pickup at from where the car
+  // sits on the owner's three months (a 5-mile pickup is already a long one),
+  // so the branch the card meant is inside it. A second branch inside it
+  // makes the card ambiguous, and then nothing is said.
+  var REACH_M = 8047;
+
+  function keysOf(p, keyOf) {
+    var out = [];
+    [p.name, p.brand].forEach(function (s) {
+      var k = typeof s === 'string' && s ? keyOf(s) : null;
+      if (k && out.indexOf(k) === -1) out.push(k);
+    });
+    return out;
+  }
+  function fixed(lat, lon) {
+    return typeof lat === 'number' && typeof lon === 'number' && isFinite(lat) && isFinite(lon);
+  }
+
+  function branchFinder(places, keyOf, reachM) {
+    var reach = reachM || REACH_M;
+    var by = {};
+    places.forEach(function (p, n) {
+      keysOf(p, keyOf).forEach(function (k) { (by[k] = by[k] || []).push(n); });
+    });
+    return function find(name, lat, lon) {
+      var k = typeof name === 'string' && name ? keyOf(name) : null;
+      if (!k) return { place: -1, why: 'no chain name' };
+      if (!by[k]) return { place: -1, why: 'not in the index' };
+      if (!fixed(lat, lon)) return { place: -1, why: 'no fix' };
+      var inside = by[k].filter(function (n) {
+        return metres(lat, lon, places[n].lat, places[n].lon) <= reach;
+      });
+      if (!inside.length) return { place: -1, why: 'none near the car' };
+      // One branch mapped twice (its node and its building, a few dozen
+      // metres apart) is still one branch.
+      var first = places[inside[0]];
+      var one = inside.every(function (n) {
+        return metres(first.lat, first.lon, places[n].lat, places[n].lon) <= VISIT_M;
+      });
+      if (!one) return { place: -1, why: 'two near the car' };
+      return { place: inside[0], why: null };
+    };
+  }
+
+  /* The pickups the car really reached, off the order rows: one spot per
+     restaurant, {lat, lon, place, name, took: [{offer, pay, at}]}, biggest
+     first; and `byOffer`, the spot each offer id started at. A pin with no
+     restaurant of its name within VISIT_M is kept where the pin is (place
+     -1): the GPS was there whatever OpenStreetMap calls it. */
+  function visits(records, places, keyOf) {
+    var grid = gridOf(places, VISIT_M);
+    var spots = {}, byOffer = {}, list = [];
+    (Array.isArray(records) ? records : []).forEach(function (r) {
+      if (!r || r.kind !== 'order' || r.places === false || !Array.isArray(r.pickups)) return;
+      var card = r.card || {};
+      var cardKey = typeof card.pickup === 'string' ? keyOf(card.pickup) : null;
+      var mine = null;
+      r.pickups.forEach(function (p) {
+        if (!p || !p.visited || !p.at || !fixed(p.at.lat, p.at.lon)) return;
+        var k = typeof p.name === 'string' && p.name ? keyOf(p.name) : cardKey;
+        var best = -1, bestM = Infinity;
+        grid.near(p.at.lat, p.at.lon).forEach(function (n) {
+          var d = metres(p.at.lat, p.at.lon, places[n].lat, places[n].lon);
+          if (d <= VISIT_M && d < bestM && k && keysOf(places[n], keyOf).indexOf(k) !== -1) {
+            best = n; bestM = d;
+          }
+        });
+        var id = best >= 0 ? 'p' + best
+          : 'q' + p.at.lat.toFixed(4) + ',' + p.at.lon.toFixed(4) + '|' + (k || '');
+        var s = spots[id];
+        if (!s) {
+          s = spots[id] = { lat: best >= 0 ? places[best].lat : p.at.lat,
+                            lon: best >= 0 ? places[best].lon : p.at.lon,
+                            place: best, name: p.name || (best >= 0 ? places[best].name : null),
+                            took: [] };
+          list.push(s);
+        }
+        if (typeof r.offer === 'string' && !s.took.some(function (t) { return t.offer === r.offer; })) {
+          s.took.push({ offer: r.offer, pay: typeof card.pay === 'number' ? card.pay : null,
+                        at: r.times && typeof r.times.took === 'number' ? r.times.took : r.at || null });
+        }
+        // The pickup the card named, when it has two (an add-on's): else the
+        // first the car reached.
+        if (!mine || (cardKey && k === cardKey)) mine = s;
+      });
+      if (mine && typeof r.offer === 'string') byOffer[r.offer] = mine;
+    });
+    list.sort(function (a, b) { return b.took.length - a.took.length || a.lat - b.lat || a.lon - b.lon; });
+    return { spots: list, byOffer: byOffer };
+  }
+
   return { FORMAT: FORMAT, LINK_M: LINK_M, MIN_PLACES: MIN_PLACES, NEAR_M: NEAR_M,
-           GROUP: GROUP, metres: metres, read: read, cluster: cluster, locator: locator };
+           VISIT_M: VISIT_M, REACH_M: REACH_M,
+           GROUP: GROUP, metres: metres, read: read, cluster: cluster, locator: locator,
+           branchFinder: branchFinder, visits: visits };
 }));

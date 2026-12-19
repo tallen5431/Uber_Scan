@@ -956,6 +956,11 @@
     display: block; width: 48px; height: 48px; line-height: 48px;
     font-size: 26px; text-align: center;
   }
+  /* A restaurant area's count of places (drawLiveFoodNow): a number on the
+     map, never a colour. */
+  .food-count span { display: inline-block; transform: translate(-50%, -50%);
+    background: #5f3dc4; color: #fff; border: 2px solid #fff; border-radius: 10px;
+    padding: 0 6px; font: 700 13px/17px system-ui, sans-serif; white-space: nowrap; }
   #hereNote { position: absolute; top: 8px; right: 8px; z-index: 1001;
               max-width: calc(100% - 80px); box-sizing: border-box;
               padding: 2px 8px; border-radius: 10px; font-size: 13px;
@@ -7262,12 +7267,25 @@
    * the phone is about a third of a 640px-wide thumbnail of a car interior.
    */
   var viewMode = 'screen';
+  /* MAP IS REMEMBERED NOW, AND ASKS ONLY THE NUCBOX UNTIL IT IS PRESSED (the
+   * owner, 19 Dec 2026: "have the map just show by default on the live view
+   * to browse while I am driving", asked which way and answering "Remember
+   * Map; NucBox only"). It used to be refused on load, because a map that
+   * came back on its own asked the public geocoder about places customers
+   * live with nobody pressing anything. That decision was the owner's, and
+   * this is it, narrowed: a map that came back by itself looks a card's
+   * places up on the owner's own NucBox and nowhere else (`mapPressed`,
+   * showMap); the public map is asked only after ⛶ Map is pressed in this
+   * page, as before. With no card it needs no lookup at all: the car and
+   * the restaurant areas (idleMap). */
+  var mapPressed = false;
   try {
     var stored = localStorage.getItem(VIEW_KEY);
-    if (stored === 'screen' || stored === 'scene') viewMode = stored;
+    if (stored === 'screen' || stored === 'scene' || stored === 'map') viewMode = stored;
   } catch (e) { viewMode = 'screen'; }
-  // ...and the route view is Map view and nothing else, never remembered.
-  if (ROUTE_VIEW) viewMode = 'map';
+  // ...and the route view is Map view and nothing else, never remembered: a
+  // link the driver opened, so the press is theirs.
+  if (ROUTE_VIEW) { viewMode = 'map'; mapPressed = true; }
 
   /* Which picture to ask the rig for. In map mode there is no picture: the
      frame requests stop, which is also what tells the scanner nobody is
@@ -7623,13 +7641,12 @@
 
   viewModeBtn.addEventListener('click', function () {
     viewMode = NEXT[viewMode] || 'screen';
-    // The map is deliberately NOT remembered. Switching to it is what asks a
-    // public geocoder about places customers live, and a remembered map mode
-    // would make the next page load ask without anybody pressing anything —
-    // which moves that decision away from the person whose decision it is.
-    // The two pictures are remembered exactly as before.
+    // Remembered, all three (see mapPressed): this press is what lets the
+    // map ask the public geocoder, and a map that comes back on the next
+    // load without one asks the NucBox only.
+    if (viewMode === 'map') mapPressed = true;
     try {
-      if (viewMode !== 'map') localStorage.setItem(VIEW_KEY, viewMode);
+      localStorage.setItem(VIEW_KEY, viewMode);
     } catch (e) { /* private mode */ }
     applyViewMode();
     // The mode rides on the request for a frame, so the rig does not hear
@@ -7744,7 +7761,7 @@
   function cardOnMap() {
     return !!onRecord && Date.now() - cardReadAt <= READ_STALE_MS;
   }
-  var NO_CARD_UP = 'no card up — nothing to put on a map';
+  var NO_CARD_UP = 'no card up — showing where you are';
   var NO_CARD_HELD = 'no card up — only the order in your car';
 
   /* The words under the map, and the last of them that described what is
@@ -8650,28 +8667,50 @@
         if (!got || !got.places.length) return;
         liveFood = { places: got.places, clustered: FoodAreas.cluster(got.places) };
         drawLiveFood();
+        try { liveFoodFrame(); } catch (e) { /* the frame only */ }
       })
       .catch(function () { /* no NucBox, or no index there: nothing drawn */ });
   }
   function drawLiveFood() {
     try { drawLiveFoodNow(); } catch (e) { /* the overlay only; the map is drawn */ }
   }
+  /* Darker than it was (the owner, 19 Dec 2026: "It can be hard to see when
+     everything is light colors"): the map page's violet and blue, edged, and
+     each big area's count of places on it — a number, not a colour, so the
+     heat map's refusal stands — from LIVE_FOOD_LABEL_AT. Still under the
+     pins and the car, and still never tappable. */
+  var LIVE_FOOD_LABEL_AT = 11, LIVE_FOOD_LABEL_MIN = 10;
   function drawLiveFoodNow() {
     if (!theMap || !liveFood) return;
     if (liveFoodLayer) { theMap.removeLayer(liveFoodLayer); liveFoodLayer = null; }
     liveFoodLayer = L.layerGroup().addTo(theMap);
     var cv = L.canvas({ pane: 'food', padding: 0.3 });
+    var z = theMap.getZoom();
     liveFood.clustered.areas.forEach(function (a) {
       L.circle([a.lat, a.lon], { pane: 'food', renderer: cv, interactive: false,
-        radius: Math.max(150, a.spanM + 80), weight: 1.5, color: '#c0a6ff', opacity: 0.55,
-        fillColor: '#c0a6ff', fillOpacity: 0.07 }).addTo(liveFoodLayer);
+        radius: Math.max(150, a.spanM + 80), weight: 2, color: '#5f3dc4', opacity: 0.8,
+        fillColor: '#7950f2', fillOpacity: 0.12 }).addTo(liveFoodLayer);
+      if (a.count >= LIVE_FOOD_LABEL_MIN && z >= LIVE_FOOD_LABEL_AT && z < LIVE_FOOD_DOTS_AT) {
+        L.marker([a.lat, a.lon], { pane: 'food', interactive: false, keyboard: false,
+          icon: L.divIcon({ className: 'food-count', iconSize: null,
+                            html: '<span>' + a.count + '</span>' }) }).addTo(liveFoodLayer);
+      }
     });
-    if (theMap.getZoom() < LIVE_FOOD_DOTS_AT) return;
+    if (z < LIVE_FOOD_DOTS_AT) return;
     liveFood.places.forEach(function (p) {
       L.circleMarker([p.lat, p.lon], { pane: 'food', renderer: cv, interactive: false,
-        radius: 3, weight: 0, fillColor: p.group === 'store' ? '#7dcfff' : '#c0a6ff',
-        fillOpacity: 0.7 }).addTo(liveFoodLayer);
+        radius: 4, weight: 1, color: '#ffffff', opacity: 0.9,
+        fillColor: p.group === 'store' ? '#1971c2' : '#6741d9', fillOpacity: 0.95 }).addTo(liveFoodLayer);
     });
+  }
+
+  /* A map opened with no fix and no card is the whole world: once the areas
+     are in, it goes to the biggest of them, where the work is, until a dot
+     or a card frames it properly. */
+  function liveFoodFrame() {
+    if (!theMap || !liveFood || lastBounds || hereAnchor || theMap.getZoom() > 6) return;
+    var top = liveFood.clustered.areas.slice(0, 12).map(function (a) { return [a.lat, a.lon]; });
+    if (top.length) moveMap(function () { theMap.fitBounds(top, { padding: [20, 20], maxZoom: 12 }); });
   }
 
   function disc2Of(want) {
@@ -8749,6 +8788,78 @@
     return gone() ? WALK_LEFT : road;
   }
 
+  /* The map, made once: opened on where this card was read, else the car's
+     newest dot, else the neutral view (MV.openingView); drawMap fits to the
+     pins and the car the moment it has them. A map-view.js older than this
+     page (sw.js can hand one over) has no openingView: the whole world, then
+     the fit. Its own function since a map with no card is made too (idleMap). */
+  function makeMap(card) {
+    var here0 = MV.hereDot && gpsNow ? MV.hereDot(gpsNow.fix, Date.now() - gpsAt) : null;
+    var opening = MV.openingView
+      ? MV.openingView([card ? MV.cardFix(card).at : null, here0 && !here0.line ? here0 : null], 12)
+      : null;
+    theMap = L.map(liveMap, { zoomControl: true });
+    if (opening) theMap.setView(opening.center, opening.zoom);
+    else theMap.fitWorld();
+    watchHands(theMap);
+    // A tapped mark's words go when the map itself is tapped: on a touch
+    // panel there is no pointer to leave the mark. drawHow's marks do not
+    // pass their own taps on to the map (bubblingMouseEvents), so this is
+    // never the same tap that showed them.
+    theMap.on('click', function () { mapTip.hidden = true; });
+    // A card's disc is shown only while it is no bigger than the view;
+    // every zoom and pan, the page's own fits included, ends here.
+    theMap.on('moveend', sizeDiscs);
+    // The attribution stays. These tiles are given away on the condition
+    // that it does, and a panel being small is not an exemption.
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '© OpenStreetMap'
+    }).addTo(theMap);
+    liveFoodStart();
+    mapGeo = new MV.Geocoder({
+      // No "near" box on this panel and nothing to type one into at the
+      // wheel. The box around the car's own position is the better answer
+      // anyway and is what this page uses — see boxFor below.
+      hint: function () { return ''; },
+      store: {
+        get: function () { return localStorage.getItem('uberscan.geocode.v1'); },
+        set: function (s) { localStorage.setItem('uberscan.geocode.v1', s); },
+        clear: function () { localStorage.removeItem('uberscan.geocode.v1'); }
+      }
+    });
+  }
+
+  /* Map view with no card to draw (the owner, 19 Dec 2026: the map "to
+     browse while I am driving to navigate to hot spots for orders"): the map
+     made if it is not, the car's dot and the restaurant areas, and nothing
+     looked up — no card, no names, no geocoder. */
+  async function idleMap(key, card) {
+    if (mapBusy) return;
+    if (!theMap) {
+      if (leafletFailedAt && Date.now() - leafletFailedAt < LEAFLET_AGAIN_MS) return;
+      mapBusy = true;
+      try {
+        var ready = await MV.needLeaflet(document, {
+          css: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
+          js: 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'
+        });
+        // No signal: the no-card line stays, which is the news here.
+        if (!ready) { leafletFailedAt = Date.now(); return; }
+        leafletFailedAt = 0;
+        if (viewMode !== 'map' || mapFor !== key || theMap) return;
+        makeMap(card);
+      } catch (e) {
+        return;
+      } finally {
+        mapBusy = false;
+      }
+    }
+    if (viewMode !== 'map' || mapFor !== key) return;
+    theMap.invalidateSize();
+    requestAnimationFrame(function () { if (theMap) theMap.invalidateSize(); });
+    drawHere();
+  }
+
   async function showMap() {
     if (!MV) {
       // map-view.js is same-origin and in the service worker's shell, so this
@@ -8809,7 +8920,10 @@
       // restate the LAST card's detour over an empty map.
       mapDrew(want.card
         ? 'this card names nowhere yet — ⌖ Scan reads it off your phone'
-        : onRecord ? NO_CARD_UP : 'no card read yet — nothing to put on a map');
+        : onRecord ? NO_CARD_UP : 'no card read yet — showing where you are');
+      // ...but the map itself stays up: the car and the restaurant areas,
+      // which need no lookup (idleMap).
+      idleMap(key, want.card);
       return;
     }
 
@@ -8838,45 +8952,7 @@
       leafletFailedAt = 0;
       if (viewMode !== 'map' || mapFor !== key) return;
 
-      if (!theMap) {
-        // Opened on where this card was read, else the car's newest dot, else
-        // the neutral view (MV.openingView); drawMap fits to the pins and the
-        // car the moment it has them. A map-view.js older than this page (sw.js
-        // can hand one over) has no openingView: the whole world, then the fit.
-        var here0 = MV.hereDot && gpsNow ? MV.hereDot(gpsNow.fix, Date.now() - gpsAt) : null;
-        var opening = MV.openingView
-          ? MV.openingView([MV.cardFix(want.card).at, here0 && !here0.line ? here0 : null], 12)
-          : null;
-        theMap = L.map(liveMap, { zoomControl: true });
-        if (opening) theMap.setView(opening.center, opening.zoom);
-        else theMap.fitWorld();
-        watchHands(theMap);
-        // A tapped mark's words go when the map itself is tapped: on a touch
-        // panel there is no pointer to leave the mark. drawHow's marks do not
-        // pass their own taps on to the map (bubblingMouseEvents), so this is
-        // never the same tap that showed them.
-        theMap.on('click', function () { mapTip.hidden = true; });
-        // A card's disc is shown only while it is no bigger than the view;
-        // every zoom and pan, the page's own fits included, ends here.
-        theMap.on('moveend', sizeDiscs);
-        // The attribution stays. These tiles are given away on the condition
-        // that it does, and a panel being small is not an exemption.
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-          maxZoom: 19, attribution: '© OpenStreetMap'
-        }).addTo(theMap);
-        liveFoodStart();
-        mapGeo = new MV.Geocoder({
-          // No "near" box on this panel and nothing to type one into at the
-          // wheel. The box around the car's own position is the better answer
-          // anyway and is what this page uses — see boxFor below.
-          hint: function () { return ''; },
-          store: {
-            get: function () { return localStorage.getItem('uberscan.geocode.v1'); },
-            set: function (s) { localStorage.setItem('uberscan.geocode.v1', s); },
-            clear: function () { localStorage.removeItem('uberscan.geocode.v1'); }
-          }
-        });
-      }
+      if (!theMap) makeMap(want.card);
       // The pane was display:none when the map was made, so Leaflet measured a
       // box of zero and drew one tile in the corner. Asked again now it is on
       // screen, and again after the next frame, because the grid row it lives
@@ -8943,6 +9019,17 @@
         askPublic = await askNucBox(want, want.names, here, nbx, found, gone, landed, true);
         if (askPublic === null) return;
       }
+      // A map that came back on its own (see mapPressed) asks the public map
+      // nothing: what this device already has the answer to is used, and the
+      // rest waits for ⛶ Map, said after the caption (`unasked`).
+      var unasked = 0;
+      if (!mapPressed) {
+        var known = askPublic.filter(function (q) {
+          return mapGeo.knows(q, box) || mapGeo.knows(q, null);
+        });
+        unasked = askPublic.length - known.length;
+        askPublic = known;
+      }
       if (askPublic.length) {
         await mapGeo.walk(askPublic, function () { return box; }, found, landed);
         // Asked again without the box, exactly as the other two pages do it: a
@@ -8950,7 +9037,9 @@
         // genuinely distant dropoff must not be lost to a feature meant to find
         // things. Never for a place the NucBox answered: its disc IS the
         // claim, and asking wide is how a wrong branch gets a pin.
-        var refused = askPublic.filter(function (q) { return box && !found[q]; });
+        var refused = askPublic.filter(function (q) {
+          return box && !found[q] && (mapPressed || mapGeo.knows(q, null));
+        });
         if (refused.length) {
           await mapGeo.walk(refused, function () { return null; }, found, landed);
         }
@@ -8990,6 +9079,7 @@
       // (MV.routeLadder), and the car -> pickup road of a card with nothing
       // in the car and no end to draw its trip to.
       var notes = [], pickRoad = null;
+      if (unasked) notes.push(unasked + ' not looked up — ⛶ Map to ask the public map');
       // ...and the ends refused and routed to their general area (areaEnd),
       // which drawMap marks "≈" — the held order's, and this card's own.
       var areas = { held: null, drop: null, pick: null, picks: [], guess: null,

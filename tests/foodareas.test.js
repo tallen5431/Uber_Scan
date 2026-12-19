@@ -121,6 +121,47 @@ function offline() {
   eq('chainOf: a curly apostrophe is the straight one', A.chainOf('Steak \u2019n Shake'), "steak 'n shake");
   eq('chainOf: an address, a scrap, or nothing is not a restaurant',
      [A.chainOf('1450 Oak St'), A.chainOf('Ab'), A.chainOf(''), A.chainOf(null)], [null, null, null, null]);
+
+  // Which branch an offer came from, by the car's own fix.
+  var P = got.places;
+  function idx(name) { return P.map(function (p) { return p.name; }).indexOf(name); }
+  var find = F.branchFinder(P, A.chainOf);
+  eq('a chain with one branch near the car is that branch (2.4 km off)',
+     find('Fancy Steakhouse (Kestrel Pkwy)', 33.95, -44.49), { place: idx('Fancy Steakhouse'), why: null });
+  eq('two branches near the car, 0.7 km apart, are left alone rather than the nearer taken',
+     find('Taco Town', 33.9300, -44.4799), { place: -1, why: 'two near the car' });
+  eq('one branch mapped twice, by its name and by its brand 90 m apart, is one branch',
+     find('Burger Barn', 33.95, -44.49).place, idx('Burger Barn'));
+  eq('a car past five miles, a name not in the index, no name and no fix: nothing, and why',
+     [find('Fancy Steakhouse', 33.93, -44.60).why, find('Mystery Wings', 33.93, -44.48).why,
+      find(null, 33.93, -44.48).why, find('Taco Town', null, null).why],
+     ['none near the car', 'not in the index', 'no chain name', 'no fix']);
+
+  // Where the GPS says taken orders really picked up, off the order rows.
+  function order(offer, pay, pickups, extra) {
+    return Object.assign({ kind: 'order', id: 'h-' + offer, offer: offer, places: true, at: 5,
+                           card: { pay: pay, pickup: pickups[0] && pickups[0].name },
+                           times: { took: 1 }, pickups: pickups }, extra || {});
+  }
+  var seen = F.visits([
+    // an add-on: the card's own pickup, and a second store on the way
+    order('o1', 23.07, [{ name: 'Pretend Pizza', at: { lat: 33.9001, lon: -44.5001 }, visited: true },
+                        { name: 'Corner Cafe', at: { lat: 33.9009, lon: -44.5001 }, visited: true }]),
+    order('o2', 7.31, [{ name: 'Pretend Pizza', at: { lat: 33.8999, lon: -44.4999 }, visited: true }]),
+    order('o3', 9.00, [{ name: 'Taco Town', at: { lat: 33.9300, lon: -44.4800 }, visited: false }]),
+    order('o4', 9.00, [{ name: 'Taco Town', at: { lat: 33.9300, lon: -44.4800 }, visited: true }],
+          { places: false }),
+    order('o5', 12.50, [{ name: 'Mystery Wings', at: { lat: 33.9600, lon: -44.4500 }, visited: true }]),
+    { kind: 'drop', offer: 'o6' }, null
+  ], P, A.chainOf);
+  eq('visits: one spot a restaurant the car reached, the most used first, a pin with no restaurant kept where it is',
+     seen.spots.map(function (s) { return [s.name, s.place, s.took.map(function (t) { return t.pay; })]; }),
+     [['Pretend Pizza', idx('Pretend Pizza'), [23.07, 7.31]], ['Corner Cafe', idx('Corner Cafe'), [23.07]],
+      ['Mystery Wings', -1, [12.5]]]);
+  eq('visits: each offer starts at the pickup its card named, not an add-on\'s second store',
+     [seen.byOffer.o1.name, seen.byOffer.o2.name, seen.byOffer.o5.lat], ['Pretend Pizza', 'Pretend Pizza', 33.96]);
+  ok_('visits: a pickup never reached, or an order kept without places, ties nothing',
+      !seen.byOffer.o3 && !seen.byOffer.o4 && !seen.byOffer.o6);
 }
 
 function freePort() {
