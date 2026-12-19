@@ -43,7 +43,8 @@ function n(id, x, y, tags) {
 }
 var opl = [
   // Harrowen Square
-  n(1, -44.5000, 33.9000, 'amenity=restaurant,name=Pretend%20%Pizza'),
+  n(1, -44.5000, 33.9000, 'amenity=restaurant,name=Pretend%20%Pizza,opening_hours=Mo-Su%20%11%3a%00-22%3a%00,'
+    + 'addr:housenumber=12,addr:street=Harrowen%20%Square,addr:city=Harrowen'),
   n(2, -44.5007, 33.9000, 'amenity=fast_food,name=Burger%20%Barn,brand=Burger%20%Barn'),
   n(3, -44.5000, 33.9008, 'amenity=cafe,name=Corner%20%Cafe'),
   n(4, -44.5010, 33.9010, 'shop=convenience,name=Quick%20%Stop'),
@@ -57,7 +58,8 @@ var opl = [
   n(6, -44.50028, 33.89932, 'amenity=restaurant,name=Noodle%20%Nook'),
   // Kestrel Parkway: 0.0019 degrees of longitude apart, about 175 m
   n(10, -44.4800, 33.9300, 'amenity=fast_food,name=Taco%20%Town'),
-  n(11, -44.4781, 33.9300, 'amenity=restaurant,name=Fancy%20%Steakhouse'),
+  n(11, -44.4781, 33.9300, 'amenity=restaurant,name=Fancy%20%Steakhouse,'
+    + 'opening_hours=Mo-Sa%20%17%3a%00-23%3a%00%3b%%20%Su%20%off,addr:street=Kestrel%20%Parkway'),
   n(12, -44.4762, 33.9300, 'amenity=pharmacy,name=Pill%20%Place'),
   n(13, -44.4743, 33.9300, 'shop=supermarket,name=Big%20%Grocer'),
   n(14, -44.4724, 33.9300, 'amenity=fast_food,name=Taco%20%Town'),
@@ -75,7 +77,7 @@ function offline() {
   var r = cp.spawnSync('python3', [path.join(ROOT, 'tools', 'food_index.py'), 'georgia.osm.pbf', IDX,
                                    BBOX, '--opl', OPL], { encoding: 'utf8' });
   eq('the exporter runs on OPL with no osmium', r.status, 0);
-  ok_('...and says what it kept and dropped', /kept 12 places \(0 with no name or brand\); dropped 1 relation, 0 no location, 1 outside the box, 1 the same place twice/.test(r.stderr));
+  ok_('...and says what it kept and dropped', /kept 12 places \(0 with no name or brand, 2 with opening hours, 1 with an address\); dropped 1 relation, 0 no location, 1 outside the box, 1 the same place twice/.test(r.stderr));
   var doc = JSON.parse(fs.readFileSync(IDX, 'utf8'));
   eq('the file: its format, and no box or place but the ones given', [doc.format, doc.bbox, doc.places.length],
      ["uberscan-food/1", [-44.6, 33.85, -44.4, 33.99], 12]);
@@ -137,6 +139,37 @@ function offline() {
       find(null, 33.93, -44.48).why, find('Taco Town', null, null).why],
      ['none near the car', 'not in the index', 'no chain name', 'no fix']);
 
+  // Open now, off OpenStreetMap's hours (Dec 13 2026 is a Sunday).
+  function on(d, h, m) { return new Date(2026, 11, 13 + d, h, m || 0); }
+  eq('opening hours: the common forms, past midnight, a day off, a later rule over an earlier one',
+     [F.openAt('24/7', on(0, 3)), F.openAt('Mo-Fr 10:00-22:00; Sa,Su 11:00-23:00', on(1, 23)),
+      F.openAt('Mo-Fr 10:00-22:00; Sa,Su 11:00-23:00', on(0, 22, 30)), F.openAt('Mo-Su 10:30-02:00', on(2, 1, 30)),
+      F.openAt('Mo-Su 10:30-02:00', on(2, 2, 30)), F.openAt('Mo-Su 11:00-21:00; Fr off', on(5, 12)),
+      F.openAt('Mo-Th 11:00-14:00,17:00-21:00', on(1, 15)), F.openAt('Su-Tu 09:00-17:00', on(0, 10)),
+      F.openAt('Mo-Fr 06:00-21:00; PH off', on(1, 7))],
+     [true, false, true, true, false, false, false, true, true]);
+  eq('...and what the reader does not follow is not known, never shut',
+     [F.openAt('sunrise-sunset', on(1, 12)), F.openAt('Jan-Mar Mo 10:00-12:00', on(1, 11)),
+      F.openAt('10:00+', on(1, 11)), F.openAt(null, on(1, 11))], [null, null, null, null]);
+  var gotP = got.places;
+  eq('the index keeps a place\'s hours and its address (a number and a street, and the town)',
+     [gotP[idx0('Pretend Pizza')].hours, gotP[idx0('Pretend Pizza')].addr, gotP[idx0('Fancy Steakhouse')].addr],
+     ['Mo-Su 11:00-22:00', '12 Harrowen Square, Harrowen', null]);
+  function idx0(name) { return gotP.map(function (p) { return p.name; }).indexOf(name); }
+  var oc = F.openCounts(gotP, c, on(1, 22, 30));
+  eq('a Monday at 22:30: the square counts all but its shut pizza; the parkway keeps its steakhouse',
+     oc.map(function (o) { return [o.open, o.unknown, o.shown]; }), [[0, 5, 5], [1, 4, 5]]);
+  eq('labels: the big one always, a small one on top of it never, one with room kept',
+     F.declutter([{ x: 100, y: 100, w: 40, h: 20, rank: 74 }, { x: 110, y: 104, w: 30, h: 20, rank: 12 },
+                  { x: 300, y: 100, w: 30, h: 20, rank: 11 }]), [0, 2]);
+  eq('badge sizes by how many', [F.sizeOf(10), F.sizeOf(20), F.sizeOf(74)], ['s', 'm', 'l']);
+  var nb = F.nearestBig(gotP, c, null, 33.9000, -44.5300, on(1, 12), 5);
+  eq('the nearest big area from 2.7 km west: east, its address to type, and how many',
+     [nb.area.id, nb.toward, nb.addr, nb.by, nb.shown, nb.inside], [1, 'E', '12 Harrowen Square, Harrowen', 'Pretend Pizza', 6, false]);
+  eq('...inside it, it says so; with no fix, nothing',
+     [F.nearestBig(gotP, c, null, 33.9003, -44.5005, on(1, 12), 5).inside, F.nearestBig(gotP, c, null, null, null)],
+     [true, null]);
+
   // One restaurant spelt two ways (the owner's thirty commonest misses).
   function same(card, osm) { return F.sameName(F.words(A.chainOf(card)), F.words(A.chainOf(osm))); }
   eq('the card longer, OpenStreetMap longer, an apostrophe, an "&", two words run together: one place',
@@ -196,7 +229,7 @@ async function serve(env) {
   var out = '';
   var proc = cp.spawn('node', [path.join(ROOT, 'server.js')], {
     env: Object.assign({}, process.env, { NUCBOX_FOOD_FILE: '', NUCBOX_STREETS: '', LITE: '' }, env,
-      { PORT: String(port), HTTPS_PORT: '0', SCANNER: '0', JOURNAL: path.join(tmp, 'j' + port + '.jsonl') }) });
+      { PORT: String(port), HTTPS_PORT: '0', SCANNER: '0', JOURNAL: env.JOURNAL || path.join(tmp, 'j' + port + '.jsonl') }) });
   proc.stdout.on('data', function (d) { out += d; });
   proc.stderr.on('data', function (d) { out += d; });
   var base = 'http://127.0.0.1:' + port;
@@ -243,6 +276,30 @@ async function get(srv, u) {
         g.status === 503 && /not a restaurant index/.test(g.body && g.body.error));
     g = await get(lite, '/api/food');
     eq('lite never loads it, whatever is set', g.status, 404);
+
+    // Where the car really picked up, for the panel's ✓ (pickupsRoute).
+    var J = path.join(tmp, 'orders.jsonl'), now = Date.now();
+    function row(id, took, pickups, extra) {
+      return JSON.stringify(Object.assign({ kind: 'order', id: id, offer: 'o' + id, at: took + 60000,
+        places: true, times: { took: took }, card: { pay: 9 }, pickups: pickups }, extra || {}));
+    }
+    fs.writeFileSync(J, [
+      row('a', now - 3600000, [{ name: 'Pretend Pizza', at: { lat: 33.90001, lon: -44.50001 }, visited: true },
+                               { name: 'Corner Cafe', at: { lat: 33.9008, lon: -44.5 }, visited: false }]),
+      row('b', now - 7200000, [{ name: 'Pretend Pizza', at: { lat: 33.90003, lon: -44.49999 }, visited: true }]),
+      row('c', now - 7200000, [{ name: 'Taco Town', at: { lat: 33.93, lon: -44.48 }, visited: true }], { places: false }),
+      row('d', now - 200 * 86400000, [{ name: 'Taco Town', at: { lat: 33.93, lon: -44.48 }, visited: true }])
+    ].join('\n') + '\n');
+    var orders = await serve({ JOURNAL: J });
+    var orderLite = await serve({ JOURNAL: J, LITE: '1' });
+    try {
+      g = await get(orders, '/api/pickups');
+      eq('/api/pickups: one spot where two orders started (at the first pin), no unreached, placeless or old pickup, and no pay',
+         g.body && g.body.spots, [{ lat: 33.90003, lon: -44.49999, name: 'Pretend Pizza', n: 2 }]);
+      eq('...and lite has no map to mark', (await get(orderLite, '/api/pickups')).status, 404);
+    } finally {
+      await Promise.all([orders.stop(), orderLite.stop()]);
+    }
 
     // The rig: no index of its own, the NucBox's relayed (foodRoute).
     var rig = await serve({ NUCBOX_STREETS: nuc.base });

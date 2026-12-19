@@ -2118,6 +2118,15 @@ Check: tests/foodareas.test.js (37: branches unique near the car, ambiguous ones
 
 Check: tests/foodareas.test.js (41: the owner's misspellings, invented, matched; generic words, short names and a different second word not; the 3x rule both ways; a street refused). Measured by rerunning the check on the NucBox after release.
 
+**At night the rig's map counted every restaurant open or shut, sixty identical badges buried the big strips, and with no card up nothing said which way the food was (the owner, 19 Dec 2026, over a snap of the idle map: "Could the map view readability be improved on to make it easy for me to figure out where I should drive to after completing an order?").**
+
+- *Open now.* `tools/food_index.py` keeps each place's `opening_hours` and, with a number and a street, its address. `FoodAreas.openAt` reads the common forms (day ranges, several spans, past midnight, "off", a later rule over an earlier, "24/7", holiday rules skipped); anything else is "not known" and still counted, never taken as shut. Counts and dots on both maps leave out the places shut now, worked out again every five minutes on the panel.
+- *Shaded and sized by how many.* Each area's fill and badge come in three steps by that count (`sizeOf`: under 20, under 50, 50 and over). It is density of restaurants, not pay; AUDITS.md, Settled, now says why the heat-map refusal does not reach it. `declutter` keeps a badge only where it clears every bigger one, so the 74 always shows and a 12 beside it does not.
+- *✓ on the rig.* `/api/pickups` serves the pins of pickups this rig's own order rows say the GPS reached, 120 days, grouped by name within about 40 m, with no pay or times. The panel draws them from zoom 12, under the counts.
+- *Which way, and where to type.* With no card up and a fix, one line over the map's foot: the nearest area with 20 or more places open, its distance and compass point, and an address in it off OpenStreetMap for the phone's own navigation. It says where restaurants are, nothing more.
+
+Check: tests/foodareas.test.js (51: the exporter keeps hours and an address; opening hours both ways and the forms it will not guess; open counts at an hour; declutter; badge sizes; the nearest area east with its address, inside it, no fix; /api/pickups on a written journal, lite 404). Seen at 1024x600 against an invented index with hours: 17 badges, the ✓ under them, "Nearest big area · 2.1 mi N · 34 places · …". A `food.json` built before this has no hours or addresses: rebuild it on the NucBox.
+
 ### The advice
 
 **The page said where to draw the line and never what holding one costs.**

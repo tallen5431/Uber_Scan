@@ -71,7 +71,9 @@
       var kind = kinds[p[2]] || null;
       places.push({ lat: p[0] / scale, lon: p[1] / scale, kind: kind,
                     group: GROUP[kind] || 'food', name: p[3] || p[4] || null,
-                    brand: p[4] || null });
+                    brand: p[4] || null,
+                    hours: typeof p[5] === 'string' && p[5] ? p[5] : null,
+                    addr: typeof p[6] === 'string' && p[6] ? p[6] : null });
     });
     return { places: places, error: null };
   }
@@ -382,8 +384,164 @@
     return { spots: list, byOffer: byOffer };
   }
 
+  /* --- open now ------------------------------------------------------------
+   *
+   * OpenStreetMap's opening_hours, the common part of it (the owner, 19 Dec
+   * 2026, over the rig's map at night: the counts were every restaurant,
+   * open or not, and after ten most of a strip is shut). Rules split on ";",
+   * each "[days] [times]" or "[days] off"; a later rule naming a day replaces
+   * what an earlier one said of it, as the format has it; "24/7"; times past
+   * midnight ("17:00-02:00", "26:00") run into the next morning. Anything
+   * else — months, weeks, sunrise, a comment, "10:00+" — is not
+   * guessed at: openAt answers null, "the map does not know", and such a
+   * place is counted as the places with no hours are, never as closed. */
+  var DAYS = { su: 0, mo: 1, tu: 2, we: 3, th: 4, fr: 5, sa: 6 };
+  var HOURS_MEMO = {};
+  function hm(t) {
+    var m = /^(\d{1,2}):(\d{2})$/.exec(t);
+    return m && +m[2] < 60 && +m[1] <= 48 ? +m[1] * 60 + +m[2] : null;
+  }
+  function weekOf(text) {
+    if (Object.prototype.hasOwnProperty.call(HOURS_MEMO, text)) return HOURS_MEMO[text];
+    var week = null;
+    var t = text.trim().toLowerCase();
+    if (t === '24/7') {
+      week = [0, 1, 2, 3, 4, 5, 6].map(function () { return [[0, 1440]]; });
+    } else {
+      week = [[], [], [], [], [], [], []];
+      var known = [false, false, false, false, false, false, false];
+      var rules = t.split(';');
+      for (var r = 0; r < rules.length && week; r++) {
+        var rule = rules[r].trim();
+        // A holiday rule: the map does not know the holidays, so an ordinary
+        // day's hours stand.
+        if (!rule || /^(ph|sh)\b/.test(rule)) continue;
+        var m = /^((?:(?:mo|tu|we|th|fr|sa|su)(?:-(?:mo|tu|we|th|fr|sa|su))?)(?:\s*,\s*(?:mo|tu|we|th|fr|sa|su)(?:-(?:mo|tu|we|th|fr|sa|su))?)*)?\s*(.*)$/.exec(rule);
+        var days = [], body = m[2].trim();
+        if (m[1]) {
+          m[1].split(',').forEach(function (part) {
+            var ab = part.trim().split('-'), a = DAYS[ab[0]], b = ab[1] ? DAYS[ab[1]] : a;
+            for (var d = a, k = 0; k < 7; d = (d + 1) % 7, k++) { days.push(d); if (d === b) break; }
+          });
+        } else days = [0, 1, 2, 3, 4, 5, 6];
+        var spans = [];
+        if (body === 'off' || body === 'closed') {
+          spans = [];
+        } else if (body === '24/7' || body === '00:00-24:00') {
+          spans = [[0, 1440]];
+        } else {
+          var parts = body.split(/\s*,\s*/);
+          for (var i = 0; i < parts.length; i++) {
+            var ab2 = parts[i].split('-');
+            var s0 = ab2.length === 2 ? hm(ab2[0]) : null, e0 = ab2.length === 2 ? hm(ab2[1]) : null;
+            if (s0 === null || e0 === null) { week = null; break; }
+            if (e0 <= s0) e0 += 1440;
+            spans.push([s0, e0]);
+          }
+        }
+        if (!week) break;
+        days.forEach(function (d) { week[d] = spans.slice(); known[d] = true; });
+      }
+      // A day no rule named, in hours that name some days, is closed — but
+      // only once at least one rule was read at all.
+      if (week && !known.some(Boolean)) week = null;
+    }
+    HOURS_MEMO[text] = week;
+    return week;
+  }
+  // true open, false shut, null not known — at `when` (a Date, local time).
+  function openAt(hours, when) {
+    if (typeof hours !== 'string' || !hours) return null;
+    var week = weekOf(hours);
+    if (!week) return null;
+    var d = when.getDay(), m = when.getHours() * 60 + when.getMinutes();
+    var today = week[d], yday = week[(d + 6) % 7];
+    for (var i = 0; i < today.length; i++) if (m >= today[i][0] && m < today[i][1]) return true;
+    for (var j = 0; j < yday.length; j++) if (m + 1440 >= yday[j][0] && m + 1440 < yday[j][1]) return true;
+    return false;
+  }
+  // Each area's places that are not known to be shut at `when`, and of
+  // those how many the map knows are open.
+  function openCounts(places, clustered, when) {
+    return clustered.areas.map(function (a) {
+      var open = 0, unknown = 0;
+      a.members.forEach(function (n) {
+        var o = openAt(places[n].hours, when);
+        if (o === true) open++; else if (o === null) unknown++;
+      });
+      return { open: open, unknown: unknown, shown: open + unknown };
+    });
+  }
+
+  /* --- labels that do not sit on each other --------------------------------
+   *
+   * At zoom 11 the owner's snap had sixty badges, an area of twelve as loud as
+   * one of seventy-four. Each label is {x, y, w, h} in screen pixels with a
+   * `rank` (bigger first); a label is kept when its box clears every one
+   * already kept, so the big areas always speak and the small ones only
+   * where there is room. Returns the kept labels' indices. */
+  function declutter(labels, gapPx) {
+    var gap = gapPx || 4, kept = [];
+    var order = labels.map(function (l, i) { return i; })
+      .sort(function (a, b) { return labels[b].rank - labels[a].rank || a - b; });
+    order.forEach(function (i) {
+      var l = labels[i];
+      var clear = kept.every(function (k) {
+        var o = labels[k];
+        return Math.abs(l.x - o.x) * 2 >= l.w + o.w + gap * 2 || Math.abs(l.y - o.y) * 2 >= l.h + o.h + gap * 2;
+      });
+      if (clear) kept.push(i);
+    });
+    return kept;
+  }
+  // A badge's size from its count: three steps, so the eye finds the big ones.
+  function sizeOf(count) { return count >= 50 ? 'l' : count >= 20 ? 'm' : 's'; }
+
+  /* --- where the next big area is -------------------------------------------
+   *
+   * The owner, 19 Dec 2026: "It would also be good if the map could give me
+   * an address to drive to", out of the thin side of town toward the strips.
+   * The nearest area with at least BIG_OPEN places not known to be shut, as
+   * the crow flies, with a compass point and an address to type into the
+   * phone's own navigation: a place in it with a street address, the one
+   * nearest its middle; else its best-known name. It says where FOOD is, the
+   * same fact the counts say — never that orders or pay are better there
+   * (Settled, the heat map; AUDITS.md: "where to sit and wait" is a claim
+   * the offers cannot make). Inside such an area already, it says so. */
+  var BIG_OPEN = 20;
+  var POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  function compass(lat1, lon1, lat2, lon2) {
+    var y = Math.sin((lon2 - lon1) * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180);
+    var x = Math.cos(lat1 * Math.PI / 180) * Math.sin(lat2 * Math.PI / 180)
+      - Math.sin(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) * Math.cos((lon2 - lon1) * Math.PI / 180);
+    var deg = (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+    return POINTS[Math.round(deg / 45) % 8];
+  }
+  function nearestBig(places, clustered, counts, lat, lon, when, minOpen) {
+    if (!fixed(lat, lon)) return null;
+    var min = minOpen || BIG_OPEN, best = null;
+    clustered.areas.forEach(function (a, i) {
+      var c = counts ? counts[i].shown : a.count;
+      if (c < min) return;
+      var d = metres(lat, lon, a.lat, a.lon);
+      var edge = Math.max(0, d - a.spanM);
+      if (!best || edge < best.edgeM) best = { area: a, index: i, shown: c, metres: d, edgeM: edge };
+    });
+    if (!best) return null;
+    var a = best.area, addr = null, by = null, addrM = Infinity;
+    a.members.forEach(function (n) {
+      var p = places[n];
+      var d = metres(a.lat, a.lon, p.lat, p.lon);
+      if (p.addr && d < addrM && (!when || openAt(p.hours, when) !== false)) { addrM = d; addr = p.addr; by = p.name; }
+    });
+    return { area: a, shown: best.shown, metres: best.metres, inside: best.edgeM === 0,
+             toward: compass(lat, lon, a.lat, a.lon), addr: addr, by: by || a.names[0] || null };
+  }
+
   return { FORMAT: FORMAT, LINK_M: LINK_M, MIN_PLACES: MIN_PLACES, NEAR_M: NEAR_M,
            VISIT_M: VISIT_M, REACH_M: REACH_M, APART: APART, sameName: sameName, words: words,
            GROUP: GROUP, metres: metres, read: read, cluster: cluster, locator: locator,
-           branchFinder: branchFinder, visits: visits };
+           branchFinder: branchFinder, visits: visits, openAt: openAt, openCounts: openCounts,
+           declutter: declutter, sizeOf: sizeOf, BIG_OPEN: BIG_OPEN, compass: compass,
+           nearestBig: nearestBig };
 }));

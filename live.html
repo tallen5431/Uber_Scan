@@ -961,6 +961,22 @@
   .food-count span { display: inline-block; transform: translate(-50%, -50%);
     background: #5f3dc4; color: #fff; border: 2px solid #fff; border-radius: 10px;
     padding: 0 6px; font: 700 13px/17px system-ui, sans-serif; white-space: nowrap; }
+  /* ...three sizes by how many (FoodAreas.sizeOf), so the eye finds the big
+     strips first; and the small ones only where there is room (declutter). */
+  .food-count.s span { font-size: 11px; line-height: 14px; padding: 0 4px; opacity: .85; }
+  .food-count.l span { font-size: 17px; line-height: 22px; padding: 1px 8px; background: #3b1f99; }
+  /* Where the car has really picked up (/api/pickups): a mark, no figure. */
+  .food-took span { display: inline-block; transform: translate(-50%, -50%);
+    background: #2b8a3e; color: #fff; border: 2px solid #fff; border-radius: 50%;
+    width: 14px; height: 14px; font: 700 10px/14px system-ui, sans-serif; text-align: center; }
+  /* The nearest big restaurant area and an address to type into the phone's
+     own navigation (drawFoodNext): only with no card up, over the map's foot. */
+  #foodNext { position: absolute; left: 8px; bottom: 22px; z-index: 1001;
+              max-width: calc(100% - 16px); box-sizing: border-box;
+              padding: 3px 9px; border-radius: 10px; font-size: 14px; line-height: 1.35;
+              color: var(--text); background: rgba(11, 13, 16, .88); pointer-events: none; }
+  #foodNext b { color: #b197fc; }
+  #foodNext[hidden] { display: none; }
   #hereNote { position: absolute; top: 8px; right: 8px; z-index: 1001;
               max-width: calc(100% - 80px); box-sizing: border-box;
               padding: 2px 8px; border-radius: 10px; font-size: 13px;
@@ -2226,6 +2242,7 @@
          and is clamped to what that line needs. Shown only in Map view, and
          only with a map under it. See drawHere. -->
     <div id="hereNote" hidden></div>
+    <div id="foodNext" hidden></div>
     <!-- Where the driver says the card is, when the scanner cannot find it. -->
     <div id="drawnScreen" hidden></div>
     <div id="drawn" hidden></div>
@@ -7921,6 +7938,7 @@
     } else if (key && onMap) {
       followDot(d);
     }
+    try { drawFoodNext(); } catch (e) { /* the line only */ }
   }
 
   /* The caption's words. A refusal under the map is a CHIP, the way the
@@ -8667,6 +8685,11 @@
         if (!got || !got.places.length) return;
         liveFood = { places: got.places, clustered: FoodAreas.cluster(got.places) };
         drawLiveFood();
+        liveFoodTook();
+        drawFoodNext();
+        // Places open and shut through a shift: the counts again on the hour's
+        // turns, the same draw a zoom makes.
+        setInterval(drawLiveFood, LIVE_FOOD_OPEN_MS + 1000);
         try { liveFoodFrame(); } catch (e) { /* the frame only */ }
       })
       .catch(function () { /* no NucBox, or no index there: nothing drawn */ });
@@ -8680,28 +8703,118 @@
      heat map's refusal stands — from LIVE_FOOD_LABEL_AT. Still under the
      pins and the car, and still never tappable. */
   var LIVE_FOOD_LABEL_AT = 11, LIVE_FOOD_LABEL_MIN = 10;
+  /* OPEN NOW, SHADED BY HOW MANY, AND ROOM FOR THE BIG ONES (the owner, 19
+     Dec 2026, over a snap of sixty identical badges at night: "a heat map
+     function would make it easy to compare the commercial density of
+     different areas at a glance"). Each count leaves out the places whose
+     OpenStreetMap hours say they are shut now (FoodAreas.openAt; a place with
+     no hours, or hours the reader does not follow, still counts), and so do
+     the dots. Each area is shaded by that count in three steps — DENSITY OF
+     RESTAURANTS, a fact off the map, never pay: the heat map Settled refuses
+     is one of $/hr, and nothing here is read off an offer. Its badge is sized
+     the same way, and a badge that would sit on a bigger one is left out.
+     The counts are worked out again every LIVE_FOOD_OPEN_MS, as places
+     open and shut. */
+  var LIVE_FOOD_OPEN_MS = 5 * 60000;
+  var SHADE = { s: 0.10, m: 0.22, l: 0.38 };
+  function liveFoodOpen() {
+    var now = Date.now();
+    if (!liveFood.open || now - liveFood.openAt > LIVE_FOOD_OPEN_MS) {
+      var when = new Date(now);
+      liveFood.open = FoodAreas.openCounts(liveFood.places, liveFood.clustered, when);
+      liveFood.shut = liveFood.places.map(function (p) { return FoodAreas.openAt(p.hours, when) === false; });
+      liveFood.openAt = now;
+    }
+    return liveFood.open;
+  }
   function drawLiveFoodNow() {
     if (!theMap || !liveFood) return;
     if (liveFoodLayer) { theMap.removeLayer(liveFoodLayer); liveFoodLayer = null; }
     liveFoodLayer = L.layerGroup().addTo(theMap);
     var cv = L.canvas({ pane: 'food', padding: 0.3 });
-    var z = theMap.getZoom();
-    liveFood.clustered.areas.forEach(function (a) {
+    var z = theMap.getZoom(), open = liveFoodOpen(), labels = [];
+    liveFood.clustered.areas.forEach(function (a, i) {
+      var n = open[i].shown, size = FoodAreas.sizeOf(n);
+      if (!n) return;
       L.circle([a.lat, a.lon], { pane: 'food', renderer: cv, interactive: false,
-        radius: Math.max(150, a.spanM + 80), weight: 2, color: '#5f3dc4', opacity: 0.8,
-        fillColor: '#7950f2', fillOpacity: 0.12 }).addTo(liveFoodLayer);
-      if (a.count >= LIVE_FOOD_LABEL_MIN && z >= LIVE_FOOD_LABEL_AT && z < LIVE_FOOD_DOTS_AT) {
-        L.marker([a.lat, a.lon], { pane: 'food', interactive: false, keyboard: false,
-          icon: L.divIcon({ className: 'food-count', iconSize: null,
-                            html: '<span>' + a.count + '</span>' }) }).addTo(liveFoodLayer);
+        radius: Math.max(150, a.spanM + 80), weight: size === 'l' ? 2.5 : 2, color: '#5f3dc4', opacity: 0.8,
+        fillColor: size === 'l' ? '#5f3dc4' : '#7950f2', fillOpacity: SHADE[size] }).addTo(liveFoodLayer);
+      if (n >= LIVE_FOOD_LABEL_MIN && z >= LIVE_FOOD_LABEL_AT && z < LIVE_FOOD_DOTS_AT
+          && typeof theMap.latLngToContainerPoint === 'function') {
+        var pt = theMap.latLngToContainerPoint([a.lat, a.lon]), w = String(n).length * 9 + 14;
+        var big = size === 'l' ? 1.35 : size === 's' ? 0.8 : 1;
+        labels.push({ x: pt.x, y: pt.y, w: w * big, h: 20 * big, rank: n, a: a, n: n, size: size });
       }
     });
+    // Under the counts: a mark must never hide how many.
+    if (z >= LIVE_FOOD_TOOK_AT) (liveFood.took || []).forEach(function (t) {
+      L.marker([t.lat, t.lon], { pane: 'food', interactive: false, keyboard: false, zIndexOffset: -5000,
+        icon: L.divIcon({ className: 'food-took', iconSize: null, html: '<span>✓</span>' }) })
+        .addTo(liveFoodLayer);
+    });
+    FoodAreas.declutter(labels).forEach(function (k) {
+      var l = labels[k];
+      L.marker([l.a.lat, l.a.lon], { pane: 'food', interactive: false, keyboard: false, zIndexOffset: 5000,
+        icon: L.divIcon({ className: 'food-count ' + l.size, iconSize: null,
+                          html: '<span>' + l.n + '</span>' }) }).addTo(liveFoodLayer);
+    });
     if (z < LIVE_FOOD_DOTS_AT) return;
-    liveFood.places.forEach(function (p) {
+    liveFood.places.forEach(function (p, n) {
+      if (liveFood.shut[n]) return;
       L.circleMarker([p.lat, p.lon], { pane: 'food', renderer: cv, interactive: false,
         radius: 4, weight: 1, color: '#ffffff', opacity: 0.9,
         fillColor: p.group === 'store' ? '#1971c2' : '#6741d9', fillOpacity: 0.95 }).addTo(liveFoodLayer);
     });
+  }
+
+  /* The ✓ marks: where this rig's own order rows say the GPS reached the
+     pickup (/api/pickups), from LIVE_FOOD_TOOK_AT in. Asked once a page. */
+  var LIVE_FOOD_TOOK_AT = 12;
+  function liveFoodTook() {
+    fetch('/api/pickups').then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (got) {
+        if (!got || !Array.isArray(got.spots) || !liveFood) return;
+        liveFood.took = got.spots.filter(function (t) {
+          return typeof t.lat === 'number' && typeof t.lon === 'number';
+        });
+        drawLiveFood();
+      })
+      .catch(function () { /* no marks: the map is the same map */ });
+  }
+
+  /* THE NEXT BIG AREA, AND WHERE TO TYPE (the owner, 19 Dec 2026: "It would
+     also be good if the map could give me an address to drive to", out of
+     the thin side of town). With no card up and a fix in hand, one line over
+     the map's foot: the nearest area with FoodAreas.BIG_OPEN places not shut
+     now, how far and which way as the crow flies, and an address in it off
+     OpenStreetMap to type into the phone's own navigation — the rig never
+     touches the phone (Settled). It says where restaurants are, the fact the
+     counts say; never that the offers are better there. Hidden with a card
+     up: the map is that job's then. */
+  var foodIdle = false, foodNextKey = '';
+  var foodNext = document.getElementById('foodNext');
+  function drawFoodNext() {
+    var fix = gpsNow && gpsNow.fix;
+    var show = foodIdle && viewMode === 'map' && !!theMap && !!liveFood && !!fix
+      && typeof fix.lat === 'number' && typeof fix.lon === 'number';
+    var line = '';
+    if (show) {
+      var nb = FoodAreas.nearestBig(liveFood.places, liveFood.clustered, liveFoodOpen(),
+                                    fix.lat, fix.lon, new Date());
+      if (nb && nb.inside) {
+        line = '<b>In a big restaurant area</b> · ' + nb.shown + ' places open';
+      } else if (nb) {
+        var mi = nb.metres / 1609.344;
+        line = '<b>Nearest big area</b> · ' + (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi ' + nb.toward
+          + ' · ' + nb.shown + ' places'
+          + (nb.addr ? ' · ' + esc(nb.addr) + (nb.by ? ' (' + esc(nb.by) + ')' : '')
+             : nb.by ? ' · by ' + esc(nb.by) : '');
+      }
+    }
+    if (line === foodNextKey) return;
+    foodNextKey = line;
+    foodNext.innerHTML = line;
+    setHidden(foodNext, !line);
   }
 
   /* A map opened with no fix and no card is the whole world: once the areas
@@ -8923,9 +9036,13 @@
         : onRecord ? NO_CARD_UP : 'no card read yet — showing where you are');
       // ...but the map itself stays up: the car and the restaurant areas,
       // which need no lookup (idleMap).
+      foodIdle = !want.card;
+      drawFoodNext();
       idleMap(key, want.card);
       return;
     }
+    foodIdle = false;
+    drawFoodNext();
 
     mapBusy = true;
     try {

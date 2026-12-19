@@ -25,7 +25,10 @@ places a delivery app picks up from. A way (a restaurant drawn as its
 building) is kept at the middle of its corners. Relations (a food court drawn
 as a multipolygon) are counted and dropped: a handful in a metro, and their
 members are usually tagged themselves. A place with no name is kept — a row
-of unnamed takeaways is still a commercial strip — and counted.
+of unnamed takeaways is still a commercial strip — and counted. Its
+opening_hours, as written, for the maps' open-now counts (FoodAreas.openAt),
+and a street address when it has a number and a street, for the panel's
+"nearest big area" line (the owner, 19 Dec 2026).
 
     --bbox=W,S,E,N   the area, in degrees (required; never stored here, the
                      privacy rule street_index.py gives)
@@ -88,6 +91,18 @@ def kind_of(tags):
     return None
 
 
+def address_of(tags):
+    """A street address a phone's navigation takes: the number and the street,
+    and the town when the mapper gave one; None without a number and a street
+    (a bare street sends the phone to its middle)."""
+    num = (tags.get('addr:housenumber') or '').strip()
+    street = (tags.get('addr:street') or '').strip()
+    if not num or not street:
+        return None
+    town = (tags.get('addr:city') or '').strip()
+    return '%s %s%s' % (num, street, ', ' + town if town else '')
+
+
 def index_of(lines, bbox, source):
     """The index, and what was dropped and why, from OPL lines."""
     w, s, e, n = bbox
@@ -134,7 +149,8 @@ def index_of(lines, bbox, source):
         brand = (tags.get('brand') or '').strip() or None
         if not name and not brand:
             unnamed += 1
-        places.append([round(y * 1e6), round(x * 1e6), k, name, brand])
+        hours = (tags.get('opening_hours') or '').strip() or None
+        places.append([round(y * 1e6), round(x * 1e6), k, name, brand, hours, address_of(tags)])
     # The same spot and name twice is one place drawn twice (a node inside its
     # own building's way, which mappers do): kept once.
     seen, out = set(), []
@@ -143,11 +159,15 @@ def index_of(lines, bbox, source):
         if key in seen:
             continue
         seen.add(key)
+        # Two trailing nulls are not written: an index with no hours or
+        # addresses anywhere is the size it was.
+        while len(p) > 5 and p[-1] is None:
+            p.pop()
         out.append(p)
     dropped['the same place twice'] = len(places) - len(out)
     doc = {'format': FORMAT, 'e': 6, 'bbox': list(bbox), 'source': os.path.basename(source),
            'kinds': ['%s=%s' % kv for kv in KINDS],
-           'fields': ['lat', 'lon', 'kind', 'name', 'brand'],
+           'fields': ['lat', 'lon', 'kind', 'name', 'brand', 'hours', 'address'],
            'places': out}
     return doc, dropped, unnamed
 
@@ -183,9 +203,11 @@ def main(argv=None):
     with open(tmp, 'w', encoding='utf-8') as f:
         json.dump(doc, f, separators=(',', ':'), ensure_ascii=False)
     os.replace(tmp, a.out)
-    print('kept %d places (%d with no name or brand); dropped %s; %.1f s; '
-          'wrote %d bytes to %s'
-          % (len(doc['places']), unnamed,
+    hours = sum(1 for p in doc['places'] if len(p) > 5 and p[5])
+    addrs = sum(1 for p in doc['places'] if len(p) > 6 and p[6])
+    print('kept %d places (%d with no name or brand, %d with opening hours, %d with an address); '
+          'dropped %s; %.1f s; wrote %d bytes to %s'
+          % (len(doc['places']), unnamed, hours, addrs,
              ', '.join('%d %s' % (v, k) for k, v in dropped.items()),
              time.time() - t0, os.path.getsize(a.out), a.out), file=sys.stderr)
     return 0

@@ -14744,6 +14744,39 @@ function foodRoute(req, res) {
                                      + 'and no NucBox to ask (NUCBOX_STREETS)' });
 }
 
+/* The pickups the GPS says the car reached, for the panel's map (the owner,
+ * 19 Dec 2026: the ✓ the map page draws, on the rig's map too, to see where
+ * work has really started). Off the order rows this machine wrote
+ * (orderRecords): each pickup with a pin and `visited`, grouped where the
+ * same name sits within a few metres, with how many orders started there.
+ * Pins only — no pay, no times — so the panel draws a mark and nothing it
+ * could read as a rate (Settled, the heat map). Lite has no map: 404. */
+var PICKUPS_DAYS = 120;
+function pickupsRoute(req, res) {
+  if (LITE) return sendJson(res, 404, { ok: false, error: 'not in lite' });
+  readJournal(function (rows) {
+    var floor = Date.now() - PICKUPS_DAYS * 86400000, spots = {}, list = [];
+    orderRecords(rows || [], floor).forEach(function (r) {
+      if (r.places === false || !Array.isArray(r.pickups)) return;
+      r.pickups.forEach(function (p) {
+        if (!p || !p.visited || !p.at || typeof p.at.lat !== 'number' || typeof p.at.lon !== 'number') return;
+        // ~40 m cells: one restaurant's pins, the door or the car park, as one.
+        var key = Math.round(p.at.lat * 2500) + ':' + Math.round(p.at.lon * 2500) + ':'
+          + (typeof p.name === 'string' ? p.name.toLowerCase() : '');
+        var s = spots[key];
+        if (!s) {
+          s = spots[key] = { lat: +p.at.lat.toFixed(5), lon: +p.at.lon.toFixed(5),
+                             name: typeof p.name === 'string' ? p.name : null, n: 0 };
+          list.push(s);
+        }
+        s.n++;
+      });
+    });
+    list.sort(function (a, b) { return b.n - a.n || a.lat - b.lat; });
+    sendJson(res, 200, { ok: true, days: PICKUPS_DAYS, spots: list });
+  }, function () { sendJson(res, 200, { ok: true, days: PICKUPS_DAYS, spots: [] }); });
+}
+
 function streetsRoute(req, res, p) {
   var reply = function (code, body) {
     sendJson(res, code, body);
@@ -16179,6 +16212,10 @@ function route(req, res) {
   // ...and the restaurant index, likewise — see foodRoute.
   if ((req.method === 'GET' || req.method === 'HEAD') && p === '/api/food') {
     return foodRoute(req, res);
+  }
+  // ...and where the car really picked up, for the panel's map — see pickupsRoute.
+  if (req.method === 'GET' && p === '/api/pickups') {
+    return pickupsRoute(req, res);
   }
 
   if (p === '/api/places') {

@@ -68,7 +68,8 @@ Rules:
 
 - No `$/mile` rules and no payout floors.
 - No re-timing an offer at a pace.
-- No heat map on the rig.
+- No heat map of pay on the rig (restaurant density off OpenStreetMap is not
+  one: AUDITS.md, Settled).
 - Silence is never read as an accept.
 - No seventh control on the driving bar.
 - The rig never presses the phone (no Decline, no remapped button, no taps).

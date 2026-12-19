@@ -821,6 +821,21 @@ is $4.20 and $1.09 once each offer is measured against its own block. See "The
 map could not say where the money was" under Done. The rest of this entry
 stands as the record of why the heat map itself is still refused.
 
+**What the refusal does not cover: how many restaurants (the owner, 19 Dec
+2026: "a heat map function would make it easy to compare the commercial
+density of different areas at a glance").** Both maps now shade and size each
+restaurant area by its places not shut now, off OpenStreetMap. Nothing in it
+is read off an offer: no median, no n, no band edge, so the fault above — a
+colour wrong a quarter of the time at n=12 — has nothing to act on, and the
+count is checkable by zooming in and counting the dots. It is still not a
+claim about pay. The owner's reasoning, "I would likely get a better offer in
+an area with lots of restaurants", is a hypothesis this rig has not tested:
+the offers carry the car's fix, so offers an hour by the density round the
+car is measurable on the NucBox once a few weeks of fixes are in, and it is
+that measurement, not the shading, that would say so. Pay by area stays where
+it was: "By restaurant area" on map.html, the hour held still, coloured only
+past its permutation test, never on the rig.
+
 *The cheaper thing to try first.* A **town table** needs no geocoder, no new
 map pane, no ninth control on a bar that already carries eight and wraps on
 the 3.5" hat, and no 24-minute wait: `Advice.area()`

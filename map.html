@@ -105,9 +105,11 @@
   .food-count span { display: inline-block; transform: translate(-50%, -50%);
     background: #5f3dc4; color: #fff; border: 2px solid #fff; border-radius: 10px;
     padding: 0 6px; font: 700 12px/16px system-ui, sans-serif; white-space: nowrap; }
-  .food-took span { display: block; width: 22px; height: 22px; box-sizing: border-box;
+  .food-count.s span { font-size: 10px; line-height: 13px; padding: 0 4px; opacity: .85; }
+  .food-count.l span { font-size: 16px; line-height: 21px; padding: 1px 8px; background: #3b1f99; }
+  .food-took span { display: block; width: 18px; height: 18px; box-sizing: border-box;
     border-radius: 50%; background: #0b0d10; border: 2px solid #fff; color: #fff;
-    font: 700 12px/18px system-ui, sans-serif; text-align: center; }
+    font: 700 10px/14px system-ui, sans-serif; text-align: center; }
   #foodKey { position: absolute; right: 8px; top: 8px; z-index: 1001; max-width: 60%;
     background: rgba(11, 13, 16, .85); color: #e6e8eb; border-radius: 8px;
     padding: 6px 9px; font-size: 12px; line-height: 1.7; }
@@ -299,7 +301,7 @@
          its corner; Leaflet adds its panes beside it and leaves it alone. -->
     <div id="map"><div id="hereNote" hidden></div><div id="foodKey" hidden><span><i style="background:#6741d9"></i>to eat</span>
       · <span><i style="background:#1971c2"></i>shop</span>
-      · <span><i style="background:rgba(121,80,242,.3);border-color:#5f3dc4;width:14px;height:14px"></i>area, places in it</span><br><span><i
+      · <span><i style="background:rgba(121,80,242,.3);border-color:#5f3dc4;width:14px;height:14px"></i>area: shade and number, places open now (OpenStreetMap hours), never pay</span><br><span><i
       style="background:#0b0d10;border:2px solid #fff;width:14px;height:14px;font:700 9px/10px system-ui;color:#fff;text-align:center;font-style:normal">✓</i>you picked up here (GPS)</span>
       · <span><i style="background:#fff;border:2px solid #8a8f98"></i>the branch nearest the car (zoom in)</span></div><div id="mapKey" hidden><span
       class="k-item" data-k="pick"><span class="k-pick">●</span> pickup</span><span
@@ -1761,23 +1763,37 @@
     // Canvas, not SVG: a metro is thousands of dots, and an SVG element each
     // made panning stutter on a phone.
     var cv = L.canvas({ padding: 0.3 });
-    food.clustered.areas.forEach(function (a) {
-      if (z < FOOD_SMALL_AT && a.count < FOOD_LABEL_MIN) return;
-      L.circle([a.lat, a.lon], { radius: Math.max(150, a.spanM + 80), weight: 2,
-        color: '#5f3dc4', opacity: 0.9, fillColor: '#7950f2', fillOpacity: 0.12 })
-        .bindTooltip('<b>' + esc(foodLine(a)) + '</b>'
+    /* Shaded and sized by the places NOT shut now, as the panel's map is
+       (live.html drawLiveFoodNow, and why: restaurant density, never pay),
+       and a badge that would sit on a bigger one left out. */
+    var when = new Date(), open = FoodAreas.openCounts(food.places, food.clustered, when), labels = [];
+    food.clustered.areas.forEach(function (a, i) {
+      var n = open[i].shown, size = FoodAreas.sizeOf(n);
+      if (!n || (z < FOOD_SMALL_AT && n < FOOD_LABEL_MIN)) return;
+      L.circle([a.lat, a.lon], { radius: Math.max(150, a.spanM + 80), weight: size === 'l' ? 2.5 : 2,
+        color: '#5f3dc4', opacity: 0.9, fillColor: size === 'l' ? '#5f3dc4' : '#7950f2',
+        fillOpacity: { s: 0.10, m: 0.22, l: 0.38 }[size] })
+        .bindTooltip('<b>' + esc(foodLine(a)) + '</b><br>' + n + ' not shut now ('
+                     + open[i].open + ' open by their hours, ' + open[i].unknown + ' with no hours on the map)'
                      + (a.names.length ? '<br>' + esc(a.names.join(', '))
                        + (a.named > a.names.length ? ', …' : '') : ''), { sticky: true })
         .addTo(foodLayer);
-      if (a.count >= FOOD_LABEL_MIN && z >= 10 && z < 16) {
-        L.marker([a.lat, a.lon], { interactive: false, keyboard: false,
-          icon: L.divIcon({ className: 'food-count', iconSize: null,
-                            html: '<span>' + a.count + '</span>' }) }).addTo(foodLayer);
+      if (n >= FOOD_LABEL_MIN && z >= 10 && z < 16 && typeof map.latLngToContainerPoint === 'function') {
+        var pt = map.latLngToContainerPoint([a.lat, a.lon]), big = size === 'l' ? 1.35 : size === 's' ? 0.8 : 1;
+        labels.push({ x: pt.x, y: pt.y, w: (String(n).length * 8 + 14) * big, h: 18 * big, rank: n, a: a, n: n, size: size });
       }
+    });
+    FoodAreas.declutter(labels).forEach(function (k) {
+      var l = labels[k];
+      // Over the ✓ marks (zIndexOffset 1000): a mark must never hide how many.
+      L.marker([l.a.lat, l.a.lon], { interactive: false, keyboard: false, zIndexOffset: 3000,
+        icon: L.divIcon({ className: 'food-count ' + l.size, iconSize: null,
+                          html: '<span>' + l.n + '</span>' }) }).addTo(foodLayer);
     });
     if (z >= FOOD_DOTS_AT) {
       var r = z >= 16 ? 5 : z >= 15 ? 4 : 3;
       food.places.forEach(function (p) {
+        if (FoodAreas.openAt(p.hours, when) === false) return;
         L.circleMarker([p.lat, p.lon], { renderer: cv, radius: r, weight: 1, color: '#ffffff',
           opacity: 0.9, fillColor: p.group === 'store' ? '#1971c2' : '#6741d9', fillOpacity: 0.95,
           interactive: false }).addTo(foodLayer);
@@ -1802,7 +1818,7 @@
       var n = s.took.length;
       var pays = s.took.map(function (t) { return typeof t.pay === 'number' ? '$' + t.pay.toFixed(2) : '?'; });
       L.marker([s.lat, s.lon], { zIndexOffset: 1000,
-        icon: L.divIcon({ className: 'food-took', iconSize: [22, 22],
+        icon: L.divIcon({ className: 'food-took', iconSize: [18, 18],
                           html: '<span>' + (n > 1 ? n : '✓') + '</span>' }) })
         .bindTooltip('<b>' + esc(s.name || 'pickup') + '</b><br>you picked up here '
                      + (n === 1 ? 'once' : n + ' times') + ' (GPS) · '

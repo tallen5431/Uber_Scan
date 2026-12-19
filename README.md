@@ -403,8 +403,18 @@ card (your dot and the areas); until ⛶ Map is pressed in that page, a
 card's places are looked up on the NucBox only, never the public map.
 On map.html the layer greys the street map under it, marks with a ✓ every
 pickup the rig's GPS reached on an order you took, and ties an offer to a
-branch when its chain has only one within five miles of the car; the
-"By restaurant area" ranking reads both without a lookup.
+branch when its chain's nearest branch is at least three times as near as
+the next, within six miles of the car (names matched past punctuation, "&"
+and extra words); the "By restaurant area" ranking reads both without a
+lookup. Both maps count, shade and size each area by its places NOT shut now
+by their OpenStreetMap opening hours (a place with no hours still counts) —
+how many restaurants, never pay — and leave out a badge that would sit on a
+bigger one. The panel's map also draws a ✓ where the rig's own orders picked
+up (`/api/pickups`, pins only, 120 days), and with no card up, a line over
+its foot: the nearest area with 20 or more places open, how far and which
+way, and an OpenStreetMap address in it to type into the phone. Hours and
+addresses arrived with the index of 19 Dec 2026: an older `food.json` has
+neither, so rebuild it with the command above.
 It keeps restaurants, fast food, cafes, food courts, ice cream, bars, pubs,
 pharmacies, supermarkets, convenience stores, bakeries, delis and liquor
 stores (`KINDS` in the tool). Places within 200 m of each other chain into
