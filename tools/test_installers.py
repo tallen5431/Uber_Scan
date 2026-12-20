@@ -15,6 +15,7 @@ pointed into a temp dir, test_service.py's own way, so nothing here touches
 the machine. Asked of systemd itself where systemd-analyze is here.
 """
 
+import json
 import os
 import shlex
 import shutil
@@ -223,6 +224,72 @@ try:
     kio = open(os.path.join(ROOT, 'lite', 'kiosk.sh')).read()
     ok_('[panel kiosk] the launcher opens a browser of its own (its own profile), so an open '
         'Chromium does not swallow --kiosk', '--user-data-dir="$PROFILE"' in kio and 'uberscan-kiosk-profile' in kio)
+
+    # --- tools/food-refresh.sh (the review of 20 Dec 2026) -------------------------
+    # The monthly restaurant index rebuild: its unit runs as the checkout's
+    # owner with the path quoted, '--out PATH' is taken as the usage says,
+    # nothing is restarted by default (the servers read the new file
+    # themselves), and a short download or a thin build keeps the old index.
+    fr = os.path.join(work, 'Food Box')
+    os.makedirs(os.path.join(fr, 'tools'))
+    fhome = os.path.join(work, 'fhome')
+    os.makedirs(fhome)
+    fetc = os.path.join(work, 'fetc')
+    os.makedirs(os.path.join(fetc, 'systemd'))
+    with open(os.path.join(ROOT, 'tools', 'food-refresh.sh')) as fh:
+        fsrc = (fh.read().replace('/etc/uberscan', os.path.join(fetc, 'uberscan'))
+                .replace('/etc/systemd/system', os.path.join(fetc, 'systemd'))
+                .replace('home_of() { getent passwd "$1" | cut -d: -f6; }', 'home_of() { echo "$FAKE_HOME"; }')
+                .replace('MIN_BYTES=50000000', 'MIN_BYTES=1000'))
+    fscript = os.path.join(fr, 'tools', 'food-refresh.sh')
+    with open(fscript, 'w') as fh:
+        fh.write(fsrc)
+    # The build: N places, N from the environment.
+    with open(os.path.join(fr, 'tools', 'food_index.py'), 'w') as fh:
+        fh.write('import json, os, sys\n'
+                 'n = int(os.environ.get("FAKE_PLACES", "100"))\n'
+                 'json.dump({"format": "uberscan-food/1", "places": [[0, 0, "x"]] * n}, open(sys.argv[2], "w"))\n'
+                 'print("kept %d places; done" % n, file=sys.stderr)\n')
+    restarts = os.path.join(work, 'restarts.log')
+    stubs(os.path.join(work, 'fbin'), (
+        ('curl', '#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\n'
+                 'head -c "${FAKE_BYTES:-5000}" /dev/zero > "$2"\n'),
+        ('osmium', '#!/bin/sh\nexit 0\n'),
+        ('systemctl', '#!/bin/sh\necho "$@" >> %s\n' % restarts)))
+    fenv = dict(os.environ, FAKE_HOME=fhome,
+                PATH=os.path.join(work, 'fbin') + os.pathsep + os.environ.get('PATH', ''))
+    out_path = os.path.join(fhome, 'food.json')
+    got = subprocess.run(['bash', fscript, 'install', '--bbox=-85,33.5,-83.9,34.4', '--out', out_path],
+                         env=fenv, capture_output=True, text=True, timeout=60)
+    eq('[food] install takes --out PATH, as its usage says (%r)' % got.stderr[-120:], got.returncode, 0)
+    funit = open(os.path.join(fetc, 'systemd', 'uberscan-food.service')).read()
+    eq('[food] ...ExecStart= hands bash the whole path, as one word',
+       shlex.split(value(funit, 'ExecStart') or ''), ['/bin/bash', fscript, 'run'])
+    eq('[food] ...the run is the checkout\'s owner\'s (User=), not a bare root unit\'s',
+       value(funit, 'User'), subprocess.run(['stat', '-c', '%U', fr], capture_output=True, text=True).stdout.strip())
+    fenvf = open(os.path.join(fetc, 'uberscan', 'food-refresh.env')).read()
+    ok_('[food] ...nothing restarted unless asked, and the path as given',
+        'FOOD_RESTART=none' in fenvf and 'FOOD_OUT=' + out_path in fenvf)
+
+    def food_run(**more):
+        e = dict(fenv)
+        e.update({'FOOD_BBOX': '-85,33.5,-83.9,34.4', 'FOOD_OUT': out_path, 'FOOD_RESTART': 'none'})
+        e.update(more)
+        return subprocess.run(['bash', fscript, 'run'], env=e, capture_output=True, text=True, timeout=60)
+    st = os.path.join(fhome, '.food-refresh.status')
+    got = food_run(FAKE_PLACES='100')
+    eq('[food] a run builds the index (%r)' % got.stdout[-160:],
+       (got.returncode, len(json.load(open(out_path))['places']), 'rebuilt: 100 places' in open(st).read()),
+       (0, 100, True))
+    got = food_run(FAKE_BYTES='10')
+    eq('[food] a short download keeps the old index and says so',
+       (got.returncode, len(json.load(open(out_path))['places']), 'too short' in open(st).read()), (1, 100, True))
+    got = food_run(FAKE_PLACES='50')
+    eq('[food] a build with far fewer places keeps the old index and says so',
+       (got.returncode, len(json.load(open(out_path))['places']), 'too few to trust' in open(st).read()), (1, 100, True))
+    eq('[food] ...and no run restarted anything', os.path.exists(restarts) and 'restart' in open(restarts).read(), False)
+    ok_('[food] a changed food-refresh.sh is noted by the update, as the other installers are',
+        'tools/food-refresh.sh; do' in open(os.path.join(ROOT, 'tools', 'autoupdate.sh')).read())
 finally:
     shutil.rmtree(work, ignore_errors=True)
 

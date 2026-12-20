@@ -554,23 +554,33 @@
      (`tied`: {place index: offers}), then the most on the cards by its name
      (`cards`, offeredPlaces' `only`: a chain's count, every branch alike, so
      it orders and is never said as "here"). Places neither has seen are
-     counted, not listed. `shut` (place index: true) leaves a place out of the
-     open count only. Never pay: what an area pays is the map page's ranking
-     with the hour held still (Advice.areas), not this. */
+     counted, not listed. Open is said as the hours say it at `when`: open by
+     its hours, and apart, those with no hours on the map — counted as one
+     "open now" they made a 3 a.m. tap say thirty of thirty-two (the review
+     of 20 Dec 2026). The places counted are the ones the map draws: a shop
+     only where the cards named it. Never pay: what an area pays is the map
+     page's ranking with the hour held still (Advice.areas), not this. */
+  // The street off an OpenStreetMap address: its house number gone, a list
+  // of them too ("282, 284 Tallett Pkwy", "282;284 …"), which named an area
+  // "Taco Hut · 282" before (the review of 20 Dec 2026).
+  var HOUSE = /^\s*\d[\dA-Za-z\/\-]*(\s*[,;]\s*\d[\dA-Za-z\/\-]*)*\s+/;
   function streetOf(addr) {
     if (typeof addr !== 'string') return null;
-    var first = addr.split(',')[0].replace(/^\s*\d+[A-Za-z]?(-\d+)?\s+/, '').trim();
+    var first = addr.replace(HOUSE, '').split(',')[0].trim();
     return first || null;
   }
-  function areaSummary(places, clustered, i, tied, cards, shut) {
+  function areaSummary(places, clustered, i, tied, cards, when) {
     var a = clustered.areas[i];
     if (!a) return null;
     tied = tied || {};
-    var rows = [], byName = {}, offers = 0, open = 0, unseen = 0;
+    var rows = [], byName = {}, offers = 0, open = 0, noHours = 0, drawn = 0, unseen = 0;
     a.members.forEach(function (n) {
       var p = places[n], t = tied[n] || 0, c = cards ? cards[n] || 0 : 0;
       offers += t;
-      if (!(shut && shut[n])) open++;
+      if (p.group === 'store' && !c) return;
+      drawn++;
+      var o = when ? openAt(p.hours, when) : null;
+      if (o === true) open++; else if (o === null) noHours++;
       var name = p.name || p.brand;
       if (!name || (!t && !c)) { unseen++; return; }
       var k = name.toLowerCase();
@@ -591,7 +601,7 @@
     var lead = rows.length ? rows[0].name : a.names[0] || null;
     var name = lead && street ? lead + ' · ' + street : lead || street || 'Area ' + a.id;
     return { id: a.id, index: i, name: name, street: street, offers: offers, open: open,
-             places: a.count, top: rows, unseen: unseen };
+             noHours: noHours, places: drawn, top: rows, unseen: unseen };
   }
   function nearestBig(places, clustered, counts, lat, lon, when, minOpen, only) {
     if (!fixed(lat, lon)) return null;
@@ -709,6 +719,66 @@
     return out.slice(0, DRIVE_ASK);
   }
 
+  /* --- the line under the panel's map, read at a glance -----------------------
+   *
+   * The owner, 20 Dec 2026: "making it easy to read and understand while
+   * driving". The line led with what it was ("Big area by road ·") and put
+   * the one thing acted on, which way and how long, in the middle of fifteen
+   * words. It now leads with an arrow and the minutes ("↗ 7 min"), then the
+   * area and the address to type in. Built here, not in live.html, so a node
+   * suite can run it (it was held by regexes on the page's source).
+   *
+   * `o`: places, clustered, counts (openCounts), only (offeredPlaces' or
+   * null), lat/lon (the car, or the drop with `after`), when, tapped (an area
+   * index, or -1), secs ({area index: seconds by road} or null: the router's
+   * answer, which may lack an area, and a missing one is unknown, not far),
+   * idleLong (idle past the dead-zone wait), deadM. Returns null with no big
+   * area, else { nb, pick, cands, mins, thin, parts }: `parts` is the line,
+   * [{ t, b }] with b for the bold lead, plain text for the page to escape.
+   * Minutes only from the router: as the crow flies is never written as
+   * minutes. Density only: never pay (AUDITS.md, the heat map). */
+  var ARROWS = { N: '↑', NE: '↗', E: '→', SE: '↘', S: '↓', SW: '↙', W: '←', NW: '↖' };
+  var LINE_MINS = 3;
+  function nextLine(o) {
+    var min = o.only ? BIG_OFFERED : BIG_OPEN, secs = o.secs || null;
+    var tapped = typeof o.tapped === 'number' ? o.tapped : -1;
+    var cands = bigNear(o.clustered, o.counts, o.lat, o.lon, min);
+    var pick = tapped, byRoad = false;
+    if (pick < 0 && secs) {
+      var by = pickByDrive(cands.map(function (c) { return { index: c.index, shown: c.shown, sec: secs[c.index] }; }));
+      if (by) { pick = by.index; byRoad = true; }
+    }
+    var nb = pick >= 0
+      ? describeArea(o.places, o.clustered, o.counts, pick, o.lat, o.lon, o.when, o.only)
+      : nearestBig(o.places, o.clustered, o.counts, o.lat, o.lon, o.when, min, o.only);
+    var mins = o.after || !secs ? [] : cands.slice(0, LINE_MINS).filter(function (c) {
+      return typeof secs[c.index] === 'number' && isFinite(secs[c.index]);
+    }).map(function (c) { return { index: c.index, area: o.clustered.areas[c.index], sec: secs[c.index] }; });
+    if (!nb) return null;
+    var sec = secs ? secs[nb.index] : undefined;
+    var road = typeof sec === 'number' && isFinite(sec);
+    var mi = nb.metres / 1609.344;
+    var miles = (mi < 10 ? mi.toFixed(1) : String(Math.round(mi))) + ' mi';
+    var thin = !o.after && tapped < 0 && !nb.inside && !!o.idleLong
+      && (cands.length ? cands[0].edge : Infinity) > (o.deadM || 1609);
+    var parts;
+    if (nb.inside) {
+      parts = [{ b: true, t: '✓ ' + (o.after ? 'The drop is in a busy area' : tapped >= 0 ? 'You are in the tapped area' : 'In a busy area') },
+               { t: ' · ' + nb.shown + ' open' }];
+    } else {
+      var lead = ARROWS[nb.toward] + ' ' + (road ? Math.max(1, Math.round(sec / 60)) + ' min' : miles);
+      var head = o.after ? 'After this drop · ' : tapped >= 0 ? 'Tapped · ' : thin ? 'Thin here · ' : '';
+      var where = nb.addr ? nb.addr + (nb.by ? ' (' + nb.by + ')' : '') : nb.by ? 'by ' + nb.by : '';
+      // Beside the order's card the map is half the panel: the drop line is
+      // the lead and the address, no more (it wrapped past the map's foot).
+      parts = o.after
+        ? [{ b: true, t: head + lead }].concat(where ? [{ t: ' · ' + (nb.addr || where) }] : [])
+        : [{ b: true, t: head + lead }, { t: ' busy area · ' + nb.shown + ' open' + (road ? ' · ' + miles + ' ' + nb.toward : '') }]
+            .concat(where ? [{ t: ' · ' + where }] : []);
+    }
+    return { nb: nb, pick: pick, byRoad: byRoad, cands: cands, mins: mins, thin: thin, parts: parts };
+  }
+
   /* --- where offers come while you wait --------------------------------------
    *
    * The owner, 19 Dec 2026, on whether to stay near the dense strips: the
@@ -804,6 +874,6 @@
            nearestBig: nearestBig, describeArea: describeArea, areaNear: areaNear,
            offeredPlaces: offeredPlaces, nameIndex: nameIndex, dotSize: dotSize, OFFERED_MIN: OFFERED_MIN,
            pickByDrive: pickByDrive, bigNear: bigNear, DRIVE_SLACK_S: DRIVE_SLACK_S,
-           areaSummary: areaSummary, streetOf: streetOf,
+           areaSummary: areaSummary, streetOf: streetOf, nextLine: nextLine, ARROWS: ARROWS, LINE_MINS: LINE_MINS,
            waitRates: waitRates, WAIT_FLOOR_OFFERS: WAIT_FLOOR_OFFERS, WAIT_FLOOR_H: WAIT_FLOOR_H, BIG_OFFERED: BIG_OFFERED };
 }));

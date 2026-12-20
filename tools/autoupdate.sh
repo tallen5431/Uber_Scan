@@ -1025,7 +1025,7 @@ except Exception: print("")' "$STATUS_FILE" 2>/dev/null)"
     # a pull, and a changed installer is the owner's to re-run when convenient.
     local note="" changed
     changed="$(g diff --name-only "$from" "$to")"
-    for f in rpi/install-service.sh lite/install.sh tools/install-sync.sh tools/install-autoupdate.sh; do
+    for f in rpi/install-service.sh lite/install.sh tools/install-sync.sh tools/install-autoupdate.sh tools/food-refresh.sh; do
         if grep -qx "$f" <<< "$changed"; then
             note="${note:+$note, }$f changed (re-run it by hand to rewrite its unit)"
         fi

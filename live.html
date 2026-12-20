@@ -975,7 +975,9 @@
               max-width: calc(100% - 16px); box-sizing: border-box;
               padding: 3px 9px; border-radius: 10px; font-size: 14px; line-height: 1.35;
               color: var(--text); background: rgba(11, 13, 16, .88); pointer-events: none; }
-  #foodNext b { color: #fcc419; }
+  /* The lead, which way and how long ("↗ 7 min"), a size up from the rest:
+     the part read in a glance at a light (the owner, 20 Dec 2026). */
+  #foodNext b { color: #fcc419; font-size: 17px; }
   #foodNext.dead { background: rgba(120, 70, 0, .92); }
   #foodNext.dead b { color: #ffe066; }
   #foodNext[hidden] { display: none; }
@@ -7828,7 +7830,7 @@
      nothing but ⛶ Map round again — the press that already re-frames the
      view — starts it again. No control for it on the bar: there are six,
      and a seventh is settled against. */
-  var hereLayer = null;
+  var hereLayer = null, hereCircle = null, hereDotM = null, hereShape = '';
   var hereAnchor = null;
   var hereWanted = false;
   var hereNote = document.getElementById('hereNote');
@@ -7909,21 +7911,33 @@
     if (!theMap) return;
     var key = d && !d.line ? [d.lat, d.lon, d.err, d.grey].join('|') : '';
     herePos = key ? d.lat + ',' + d.lon : '';
+    /* MOVED, NOT REBUILT (the review of 20 Dec 2026). Every new fix took
+       the dot and its circle off the map and made new ones: two SVG paths
+       churned on each fix all shift, and the "you are here" popup a tap had
+       opened shut at the next one, so the tap seemed to do nothing. A new
+       fix now moves them (setLatLng, setRadius, setPopupContent); they are
+       made again only when the dot goes grey or comes back, or when new pins
+       were drawn (hereKey cleared), so the dot is drawn over them. */
     if (key !== hereKey) {
+      var inPlace = !!(key && hereLayer && hereKey && hereShape === String(d.grey));
       hereKey = key;
-      if (hereLayer) { theMap.removeLayer(hereLayer); hereLayer = null; }
+      if (inPlace) {
+        hereCircle.setLatLng([d.lat, d.lon]).setRadius(d.err);
+        hereDotM.setLatLng([d.lat, d.lon]).setPopupContent('<b>you are here</b><br>±' + Math.round(d.err) + ' m');
+      } else if (hereLayer) { theMap.removeLayer(hereLayer); hereLayer = null; }
     }
     if (key && !hereLayer) {
       hereLayer = L.layerGroup().addTo(theMap);
+      hereShape = String(d.grey);
       var colour = d.grey ? '#8a8f98' : '#38bdf8';
       // The circle is the GPS's own estimate in metres, not a promise: gpsd
       // calls its certainty unknown. It is what the receiver claimed, drawn.
-      L.circle([d.lat, d.lon], {
+      hereCircle = L.circle([d.lat, d.lon], {
         radius: d.err, weight: 1, color: colour, opacity: .8,
         fillColor: colour, fillOpacity: .12, dashArray: d.grey ? '4 5' : null
       }).addTo(hereLayer);
       // The age is the corner's to say; a popup is opened once and read later.
-      L.circleMarker([d.lat, d.lon], {
+      hereDotM = L.circleMarker([d.lat, d.lon], {
         radius: 7, weight: 3, color: '#ffffff', fillColor: colour, fillOpacity: 1
       }).bindPopup('<b>you are here</b><br>±' + Math.round(d.err) + ' m')
         .addTo(hereLayer);
@@ -8691,10 +8705,27 @@
       });
       theMap.on('click', foodTap);
     } catch (e) { return; }
+    liveFoodFetch();
+  }
+  /* ASKED AGAIN UNTIL IT COMES (the review of 20 Dec 2026). It was asked
+     once: a rig that booted before the NucBox could be reached (the kiosk
+     loads at once; Tailscale or the car's link comes later) got a 502 and
+     had no restaurant layer, no minutes and no line for the whole shift,
+     until someone reloaded the panel by hand. Now a failed or empty answer
+     is asked again after 1, 2 and 5 minutes, then every 10, until one is
+     drawn; the hourly redraws start only then. */
+  var LIVE_FOOD_RETRY_MS = [60000, 120000, 300000, 600000], liveFoodTries = 0;
+  function liveFoodAgain() {
+    var wait = LIVE_FOOD_RETRY_MS[Math.min(liveFoodTries, LIVE_FOOD_RETRY_MS.length - 1)];
+    liveFoodTries++;
+    setTimeout(liveFoodFetch, wait);
+  }
+  function liveFoodFetch() {
+    if (liveFood) return;
     fetch('/api/food').then(function (r) { return r.ok ? r.json() : null; })
       .then(function (doc) {
         var got = doc ? FoodAreas.read(doc) : null;
-        if (!got || !got.places.length) return;
+        if (!got || !got.places.length) { liveFoodAgain(); return; }
         liveFood = { places: got.places, clustered: FoodAreas.cluster(got.places) };
         drawLiveFood();
         liveFoodTook();
@@ -8706,7 +8737,7 @@
         setInterval(liveFoodOffered, LIVE_FOOD_OFFERED_MS);
         try { liveFoodFrame(); } catch (e) { /* the frame only */ }
       })
-      .catch(function () { /* no NucBox, or no index there: nothing drawn */ });
+      .catch(function () { liveFoodAgain(); });
   }
   function drawLiveFood() {
     try { drawLiveFoodNow(); } catch (e) { /* the overlay only; the map is drawn */ }
@@ -8892,7 +8923,7 @@
      drawing only, as it is everywhere on this map: never a figure, never
      the GPS drop. True while the map shows the order in the car and no card. */
   var foodAfter = false;
-  var foodMinLayer = null, foodMinKey = '', FOOD_MINS = 3;
+  var foodMinLayer = null, foodMinKey = '';
   var foodNext = document.getElementById('foodNext');
   /* TAP AN AREA TO AIM AT IT (the owner, 19 Dec 2026: "it would be good if
      it also worked by tapping the region so I can see on the map roughly
@@ -8914,19 +8945,42 @@
     foodPick = FoodAreas.areaNear(liveFood.clustered, liveFoodOpen(), e.latlng.lat, e.latlng.lng, tol);
     drawFoodNext();
   }
-  /* BY THE ROAD (FoodAreas.pickByDrive says why). The car and the nearest
-     big areas go to the NucBox router's travel-time table (/api/nbx/table,
-     ten points at most: the car and nine); the answer is kept for this
-     place (to about 300 m) and these areas for FOOD_DRIVE_MS. No router,
-     or one that did not answer, and the line is as the crow flies, as it
-     was — tried again after FOOD_DRIVE_DOWN_MS. */
-  var FOOD_DRIVE_MS = 2 * 60000, FOOD_DRIVE_DOWN_MS = 5 * 60000;
-  var foodDrive = { key: '', at: 0, secs: null, asking: false, down: 0, router: null };
-  function foodDriveAsk(key, fix, indices) {
+  /* BY THE ROAD (FoodAreas.pickByDrive says why). The car (or the drop)
+     and the nearest big areas go to the NucBox router's travel-time table
+     (/api/nbx/table, ten points at most: the car and nine).
+
+     THE ANSWER IS KEPT FOR WHERE IT WAS ASKED FROM, NOT FOR A 300 M CELL.
+     It was kept under a key of the car's ~300 m cell and the areas asked,
+     so the first beat in every new cell had no answer: the minutes went
+     off the map, the line said miles, and the ring and the address jumped
+     to the crow's nearest area — the one the router was asked about to
+     avoid — until the reply came; on a cell's edge GPS jitter asked the
+     NucBox nearly every beat (the review of 20 Dec 2026). Now one answer,
+     with its origin: used while the car is within FOOD_DRIVE_NEAR_M of it,
+     asked again past that, after FOOD_DRIVE_MS, or when one of the nearest
+     LINE_MINS areas is not in it, and the old answer stays up while the
+     new one is on its way. An area not in it is unknown, never far. No
+     router, or one that did not answer, and the line is as the crow flies
+     — tried again after FOOD_DRIVE_DOWN_MS. */
+  var FOOD_DRIVE_MS = 2 * 60000, FOOD_DRIVE_DOWN_MS = 5 * 60000, FOOD_DRIVE_NEAR_M = 800;
+  var foodDrive = { from: null, at: 0, secs: null, asking: false, down: 0, router: null };
+  function foodDriveSecs(from, cands, tapped) {
+    var d = foodDrive, now = Date.now();
+    var near = !!d.from && FoodAreas.metres(d.from.lat, d.from.lon, from.lat, from.lon) <= FOOD_DRIVE_NEAR_M;
+    var usable = near && d.secs && now - d.at < 2 * FOOD_DRIVE_MS ? d.secs : null;
+    var need = cands.slice(0, FoodAreas.LINE_MINS).map(function (c) { return c.index; });
+    if (tapped >= 0) need.push(tapped);
+    var missing = need.some(function (i) { return !usable || !(i in usable); });
+    if (cands.length && (!usable || missing || now - d.at >= FOOD_DRIVE_MS)) {
+      foodDriveAsk(from, cands.map(function (c) { return c.index; }));
+    }
+    return usable;
+  }
+  function foodDriveAsk(fix, indices) {
     if (foodDrive.asking || Date.now() - foodDrive.down < FOOD_DRIVE_DOWN_MS) return;
-    if (foodDrive.key === key && Date.now() - foodDrive.at < FOOD_DRIVE_MS) return;
     foodDrive.asking = true;
     var areas = liveFood.clustered.areas;
+    var origin = { lat: fix.lat, lon: fix.lon };
     var pts = [[fix.lon, fix.lat]].concat(indices.map(function (i) { return [areas[i].lon, areas[i].lat]; }))
       .map(function (p) { return p[0].toFixed(5) + ',' + p[1].toFixed(5); }).join(';');
     var ready = foodDrive.router !== null ? Promise.resolve(foodDrive.router)
@@ -8940,8 +8994,8 @@
       var row = got && got.ok && Array.isArray(got.seconds) ? got.seconds[0] : null;
       if (!row) { foodDrive.down = Date.now(); return; }
       var secs = {};
-      indices.forEach(function (i, k) { secs[i] = row[k + 1]; });
-      foodDrive.key = key; foodDrive.at = Date.now(); foodDrive.secs = secs;
+      indices.forEach(function (i, k) { if (typeof row[k + 1] === 'number') secs[i] = row[k + 1]; });
+      foodDrive.from = origin; foodDrive.at = Date.now(); foodDrive.secs = secs;
       foodNextKey = '';
       drawFoodNext();
     }).catch(function () { foodDrive.asking = false; foodDrive.down = Date.now(); });
@@ -8951,98 +9005,40 @@
      edge, the line turns amber. Words and a colour on the line only: no
      sound, and nothing is pressed. */
   var FOOD_DEAD_MS = 10 * 60000, FOOD_DEAD_M = 1609, foodIdleSince = 0;
+  function foodLineHtml(parts) {
+    return parts.map(function (p) { return p.b ? '<b>' + esc(p.t) + '</b>' : esc(p.t); }).join('');
+  }
   function drawFoodNext() {
     var fix = gpsNow && gpsNow.fix;
-    var show = foodIdle && viewMode === 'map' && !!theMap && !!liveFood && !!fix
-      && typeof fix.lat === 'number' && typeof fix.lon === 'number';
     if (!foodIdle) { foodPick = -1; foodIdleSince = 0; }
     else if (!foodIdleSince) foodIdleSince = Date.now();
-    var line = '', nb = null, dead = false, mins = null;
-    // Read live off the beat: the pin can come after the map was drawn.
-    var end = foodAfter && holdingNow && heldSaid ? heldSaid.endAt : null;
-    var after = !foodIdle && end && viewMode === 'map' && !!theMap && !!liveFood
-      && typeof end.lat === 'number' && typeof end.lon === 'number' ? end : null;
-    if (after) {
-      var aOpen = liveFoodOpen(), aOnly = liveFood.only || null;
-      var aCands = FoodAreas.bigNear(liveFood.clustered, aOpen, after.lat, after.lon,
-                                     aOnly ? FoodAreas.BIG_OFFERED : FoodAreas.BIG_OPEN);
-      var aAsked = aCands.map(function (c) { return c.index; });
-      var aKey = 'drop:' + (after.lat * 333).toFixed(0) + ':' + (after.lon * 333).toFixed(0) + ':' + aAsked.join(',');
-      if (aAsked.length) foodDriveAsk(aKey, after, aAsked);
-      var aSecs = foodDrive.key === aKey ? foodDrive.secs : null, aPick = -1;
-      if (aSecs) {
-        var aBy = FoodAreas.pickByDrive(aCands.map(function (c) {
-          return { index: c.index, shown: c.shown, sec: aSecs[c.index] };
-        }));
-        if (aBy) aPick = aBy.index;
+    var ready = viewMode === 'map' && !!theMap && !!liveFood;
+    // The drop, read live off the beat: the pin can come after the map was
+    // drawn. Not with two orders in the car: heldSaid is the first one, and
+    // "after this drop" measured from its door, with another door still to
+    // go, pointed the wrong way (the review of 20 Dec 2026).
+    var end = foodAfter && holdingNow && heldSaid && !twoHeld() ? heldSaid.endAt : null;
+    var after = !foodIdle && ready && end && typeof end.lat === 'number' && typeof end.lon === 'number' ? end : null;
+    var from = after || (foodIdle && ready && fix && typeof fix.lat === 'number' && typeof fix.lon === 'number' ? fix : null);
+    var got = null;
+    if (from) {
+      var open = liveFoodOpen(), only = liveFood.only || null;
+      var cands = FoodAreas.bigNear(liveFood.clustered, open, from.lat, from.lon,
+                                    only ? FoodAreas.BIG_OFFERED : FoodAreas.BIG_OPEN);
+      // A tapped area is asked about too, so it gets its minutes.
+      if (!after && foodPick >= 0 && !cands.some(function (c) { return c.index === foodPick; })) {
+        cands = cands.slice(0, 8).concat([{ index: foodPick }]);
       }
-      nb = aPick >= 0
-        ? FoodAreas.describeArea(liveFood.places, liveFood.clustered, aOpen, aPick, after.lat, after.lon, new Date(), aOnly)
-        : FoodAreas.nearestBig(liveFood.places, liveFood.clustered, aOpen, after.lat, after.lon, new Date(),
-                               aOnly ? FoodAreas.BIG_OFFERED : FoodAreas.BIG_OPEN, aOnly);
-      if (nb && nb.inside) {
-        line = '<b>After this drop</b> · it is in a big restaurant area · ' + nb.shown + ' places open';
-      } else if (nb) {
-        var aMi = nb.metres / 1609.344, aSec = aSecs ? aSecs[nb.index] : null;
-        var aFar = (aMi < 10 ? aMi.toFixed(1) : Math.round(aMi)) + ' mi ' + nb.toward;
-        // Shorter than the idle line: beside the order's card the map is half
-        // the panel, and the whole idle line wrapped past the map's foot over
-        // the caption. The minutes and the address are what is acted on.
-        line = '<b>After this drop</b> · '
-          + (typeof aSec === 'number' ? Math.max(1, Math.round(aSec / 60)) + ' min' : aFar)
-          + ' · ' + (nb.addr ? esc(nb.addr) : nb.by ? 'by ' + esc(nb.by) : nb.shown + ' places');
-      }
-      drawFoodAim(nb, after);
-      drawFoodMins(null);
-      foodNext.classList.remove('dead');
-      foodNext.classList.add('after');
-      if (line !== foodNextKey) { foodNextKey = line; foodNext.innerHTML = line; setHidden(foodNext, !line); }
-      placeFoodNext();
-      return;
+      var secs = foodDriveSecs(from, cands, after ? -1 : foodPick);
+      got = FoodAreas.nextLine({ places: liveFood.places, clustered: liveFood.clustered, counts: open, only: only,
+        lat: from.lat, lon: from.lon, when: new Date(), tapped: after ? -1 : foodPick, secs: secs, after: !!after,
+        idleLong: !!foodIdleSince && Date.now() - foodIdleSince > FOOD_DEAD_MS, deadM: FOOD_DEAD_M });
     }
-    if (show) {
-      var open = liveFoodOpen(), when = new Date();
-      var only = liveFood.only || null, min = only ? FoodAreas.BIG_OFFERED : FoodAreas.BIG_OPEN;
-      var cands = FoodAreas.bigNear(liveFood.clustered, open, fix.lat, fix.lon, min);
-      var asked = cands.map(function (c) { return c.index; });
-      if (foodPick >= 0 && asked.indexOf(foodPick) < 0) asked = asked.slice(0, 8).concat([foodPick]);
-      var dkey = (fix.lat * 333).toFixed(0) + ':' + (fix.lon * 333).toFixed(0) + ':' + asked.join(',');
-      if (asked.length) foodDriveAsk(dkey, fix, asked);
-      var secs = foodDrive.key === dkey ? foodDrive.secs : null;
-      if (secs) mins = cands.slice(0, FOOD_MINS).map(function (c) {
-        return { area: liveFood.clustered.areas[c.index], sec: secs[c.index] };
-      }).filter(function (m) { return m.area && typeof m.sec === 'number'; });
-      var pick = foodPick;
-      if (pick < 0 && secs) {
-        var by = FoodAreas.pickByDrive(cands.map(function (c) {
-          return { index: c.index, shown: c.shown, sec: secs[c.index] };
-        }));
-        if (by) pick = by.index;
-      }
-      nb = pick >= 0
-        ? FoodAreas.describeArea(liveFood.places, liveFood.clustered, open, pick, fix.lat, fix.lon, when, only)
-        : FoodAreas.nearestBig(liveFood.places, liveFood.clustered, open, fix.lat, fix.lon, when, min, only);
-      var head = foodPick >= 0 ? 'Tapped area' : secs && pick >= 0 ? 'Big area by road' : 'Nearest big area';
-      if (nb && nb.inside) {
-        line = '<b>' + (foodPick >= 0 ? 'You are in the tapped area' : 'In a big restaurant area')
-          + '</b> · ' + nb.shown + ' places open';
-      } else if (nb) {
-        var mi = nb.metres / 1609.344, sec = secs ? secs[nb.index] : null;
-        var far = (mi < 10 ? mi.toFixed(1) : Math.round(mi)) + ' mi ' + nb.toward;
-        line = '<b>' + head + '</b> · '
-          + (typeof sec === 'number' ? Math.max(1, Math.round(sec / 60)) + ' min (' + far + ')' : far)
-          + ' · ' + nb.shown + ' places'
-          + (nb.addr ? ' · ' + esc(nb.addr) + (nb.by ? ' (' + esc(nb.by) + ')' : '')
-             : nb.by ? ' · by ' + esc(nb.by) : '');
-        var near = cands.length ? cands[0].edge : Infinity;
-        dead = foodPick < 0 && near > FOOD_DEAD_M && foodIdleSince && Date.now() - foodIdleSince > FOOD_DEAD_MS;
-        if (dead) line = '<b>Thin here</b> · ' + line.replace(/^<b>[^<]*<\/b> · /, '');
-      }
-    }
-    drawFoodAim(show && nb ? nb : null, fix);
-    drawFoodMins(show ? mins : null);
-    foodNext.classList.remove('after');
-    foodNext.classList.toggle('dead', dead);
+    var line = got ? foodLineHtml(got.parts) : '';
+    drawFoodAim(got ? got.nb : null, from);
+    drawFoodMins(got && !after ? got.mins : null);
+    foodNext.classList.toggle('after', !!after);
+    foodNext.classList.toggle('dead', !!(got && got.thin));
     if (line !== foodNextKey) {
       foodNextKey = line;
       foodNext.innerHTML = line;

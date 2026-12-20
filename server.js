@@ -14650,29 +14650,56 @@ if (STREETS_FILE) {
  *
  *   NUCBOX_FOOD_FILE   the index, on the NucBox (e.g. ~/food.json)
  *
- * Read once at start and served whole: a metro's few thousand places are a
- * few hundred kB, gzipped to a fraction, and the page clusters them itself.
+ * Read at start and served whole: a metro's few thousand places are a few
+ * hundred kB, gzipped to a fraction, and the page clusters them itself.
+ * READ AGAIN WHEN THE FILE CHANGES (the review of 20 Dec 2026): it was read
+ * once, so the monthly rebuild (tools/food-refresh.sh) reached a server only
+ * by restarting it, and only the one unit it restarted; one that held the
+ * file itself kept the old index, while the status said "rebuilt". The file
+ * is now looked at at most every FOOD_STAT_MS on an ask and read again when
+ * its time moves. The rebuild writes it by a rename, so a half-written file
+ * is never seen; one that will not read keeps the index already served, and
+ * says why in the log.
  * Set on the NucBox only. Unset with NUCBOX_STREETS set — the rig — it is
  * the NucBox's copy, relayed (below); unset with neither, 404, and no map
  * draws a layer. Never in lite: no
  * map page, no memory for it. A file that is set and cannot be read is said,
  * at start and on every ask, not answered as an area with no restaurants. */
 var FOOD_FILE = LITE ? '' : String(process.env.NUCBOX_FOOD_FILE || '').trim();
-var FOOD = { body: null, count: 0, why: null };
-if (FOOD_FILE) {
+var FOOD = { body: null, count: 0, why: null, mtime: 0, statAt: 0 };
+var FOOD_STAT_MS = Number(process.env.FOOD_STAT_MS) || 60000;   // a suite's knob
+function foodLoad() {
+  var st = null;
   try {
+    st = fs.statSync(FOOD_FILE);
     var foodDoc = JSON.parse(fs.readFileSync(FOOD_FILE, 'utf8'));
     if (!foodDoc || foodDoc.format !== 'uberscan-food/1' || !Array.isArray(foodDoc.places)) {
       throw new Error('not a restaurant index (uberscan-food/1)');
     }
     FOOD.count = foodDoc.places.length;
     FOOD.body = Buffer.from(JSON.stringify(foodDoc));
-    foodDoc = null;
+    FOOD.why = null;
+    FOOD.mtime = st.mtimeMs;
+    return true;
   } catch (e) {
-    FOOD.why = 'the restaurant index at ' + FOOD_FILE + ' could not be read ('
-             + String((e && (e.code || e.message)) || e).slice(0, 120) + ')';
+    var why = 'the restaurant index at ' + FOOD_FILE + ' could not be read ('
+            + String((e && (e.code || e.message)) || e).slice(0, 120) + ')';
+    if (st) FOOD.mtime = st.mtimeMs;   // not read again until it changes again
+    if (FOOD.body) { console.error(why + ' — the index read before is still served.'); return false; }
+    FOOD.why = why;
+    return false;
   }
 }
+function foodFresh() {
+  if (!FOOD_FILE || Date.now() - FOOD.statAt < FOOD_STAT_MS) return;
+  FOOD.statAt = Date.now();
+  var m = 0;
+  try { m = fs.statSync(FOOD_FILE).mtimeMs; } catch (e) { return; }   // gone: keep what is served
+  if (m !== FOOD.mtime && foodLoad()) {
+    console.log('Restaurant index read again: ' + FOOD.count + ' places from ' + FOOD_FILE);
+  }
+}
+if (FOOD_FILE) { foodLoad(); FOOD.statAt = Date.now(); }
 
 /* ...and on the rig, the NucBox's copy, relayed (the owner, Dec 2026: "put
  * most of the work on the nucbox server, but it would be convenient to have
@@ -14683,13 +14710,14 @@ if (FOOD_FILE) {
  * last good copy through a NucBox that has gone away — restaurants do not
  * move during a shift. Its own fetch, not nbxAsk: that is a lookup's 256 kB
  * and 3 s, and a metro's index is several hundred kB. Never in lite. */
-var FOOD_RELAY_MS = 6 * 3600000, FOOD_RELAY_MAX = 8 * 1024 * 1024, FOOD_RELAY_TIMEOUT_MS = 20000;
+var FOOD_RELAY_MS = Number(process.env.FOOD_RELAY_MS) || 6 * 3600000, FOOD_RELAY_MAX = 8 * 1024 * 1024, FOOD_RELAY_TIMEOUT_MS = 20000;
 var foodRelay = { body: null, at: 0, asking: null, why: null };
 function foodFromNucbox(done) {
   if (foodRelay.asking) return foodRelay.asking.push(done);
   foodRelay.asking = [done];
   var finish = function (why) {
     if (why) foodRelay.why = why;
+    foodRelay.failedAt = why ? Date.now() : 0;
     var all = foodRelay.asking; foodRelay.asking = null;
     all.forEach(function (f) { try { f(); } catch (e) { /* one waiter must not starve the rest */ } });
   };
@@ -14707,6 +14735,11 @@ function foodFromNucbox(done) {
   req = lib.get(u, { headers: { 'Accept': 'application/json', 'Accept-Encoding': 'gzip' } }, function (up) {
     if (up.statusCode !== 200) { up.resume(); return end(up.statusCode === 404
       ? 'the NucBox has no restaurant index (NUCBOX_FOOD_FILE there)' : 'the NucBox answered ' + up.statusCode); }
+    // The response's own errors too: pipe() does not pass them on, so a
+    // gzipped answer cut off mid-body (the NucBox restarting, the link
+    // dropping) was an uncaught exception and a 20 s wait for every waiter
+    // (the review of 20 Dec 2026). nbxAsk listens the same way.
+    up.on('error', function (e) { end('the NucBox stopped answering (' + ((e && (e.code || e.message)) || e) + ')'); });
     var stream = up.headers['content-encoding'] === 'gzip' ? up.pipe(zlib.createGunzip()) : up;
     var chunks = [], size = 0;
     stream.on('data', function (c) {
@@ -14727,13 +14760,29 @@ function foodFromNucbox(done) {
   req.on('error', function () { end('the NucBox did not answer'); });
 }
 
+var FOOD_FAILED_MS = Number(process.env.FOOD_FAILED_MS) || 60000;
 function foodRoute(req, res) {
   var head = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-cache' };
+  foodFresh();
   if (FOOD.body) return sendGzipped(req, res, 200, FOOD.body, head, 6);
   if (FOOD.why) return sendJson(res, 503, { ok: false, error: FOOD.why });
   if (!LITE && NBX.streets) {
     var fresh = foodRelay.body && Date.now() - foodRelay.at < FOOD_RELAY_MS;
     if (fresh) return sendGzipped(req, res, 200, foodRelay.body, head, 6);
+    /* A stale copy is answered at once and refreshed behind it: with the
+       NucBox away, every ask waited its 20 s before getting the old copy
+       anyway (the review of 20 Dec 2026). Restaurants do not move in six
+       hours. With no copy, a failure is kept for FOOD_FAILED_MS, so the
+       panel's asks again do not each start a 20 s wait. */
+    if (foodRelay.body) {
+      if (!foodRelay.asking && Date.now() - (foodRelay.failedAt || 0) >= FOOD_FAILED_MS) {
+        foodFromNucbox(function () {});
+      }
+      return sendGzipped(req, res, 200, foodRelay.body, head, 6);
+    }
+    if (Date.now() - (foodRelay.failedAt || 0) < FOOD_FAILED_MS) {
+      return sendJson(res, 502, { ok: false, error: foodRelay.why || 'the NucBox did not answer' });
+    }
     return foodFromNucbox(function () {
       if (foodRelay.body) return sendGzipped(req, res, 200, foodRelay.body, head, 6);
       sendJson(res, 502, { ok: false, error: foodRelay.why || 'the NucBox did not answer' });

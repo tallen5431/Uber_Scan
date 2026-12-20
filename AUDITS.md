@@ -836,6 +836,17 @@ that measurement, not the shading, that would say so. Pay by area stays where
 it was: "By restaurant area" on map.html, the hour held still, coloured only
 past its permutation test, never on the rig.
 
+*Measured, 20 Dec 2026, on the NucBox's copy:* 13,897 offers over 50 days,
+8,195 with a fix and a $/hr. Each offer's restaurants within a mile of the car,
+counted open at the time, split into thirds (at 17 and 48 places). Against the
+same hours of the day, the few third ran $0.93/hr under, the many third $1.02
+over: **many minus few, the hour held, +$1.95/hr, p < 0.001.** Minutes to the
+next offer: 0.7, 0.6, 0.6, a tenth of a minute apart (p 0.009, too small to
+drive for). So the owner's hypothesis holds for pay and not for speed: dense
+areas send better offers, not more of them. That is what the panel's "busy
+area" line points at, and still all it says: a density, the same for every
+dense area, never a figure for one (the town table and its refusal above).
+
 *The cheaper thing to try first.* A **town table** needs no geocoder, no new
 map pane, no ninth control on a bar that already carries eight and wraps on
 the 3.5" hat, and no 24-minute wait: `Advice.area()`

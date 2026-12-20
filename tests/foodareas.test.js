@@ -293,26 +293,75 @@ function offline() {
 // one row a name however many branches, the unseen counted, never listed.
 {
   var sp = [
-    { lat: 33.900, lon: -44.500, name: 'Taco Hut', group: 'food', addr: '12 Tallett Pkwy, Harrowen' },
+    { lat: 33.900, lon: -44.500, name: 'Taco Hut', group: 'food', addr: '12 Tallett Pkwy, Harrowen', hours: 'Mo-Su 10:00-22:00' },
     { lat: 33.9005, lon: -44.5005, name: 'Bagel Bay', group: 'food', addr: '40 Belvan Rd, Harrowen' },
     { lat: 33.9008, lon: -44.5002, name: 'Taco Hut', group: 'food', addr: '90 Tallett Pkwy, Harrowen' },
-    { lat: 33.9002, lon: -44.5009, name: 'Quiet Diner', group: 'food', addr: '7 Belvan Rd, Harrowen' },
+    { lat: 33.9002, lon: -44.5009, name: 'Quiet Diner', group: 'food', addr: '7 Belvan Rd, Harrowen', hours: 'Mo-Su 06:00-09:00' },
     { lat: 33.9001, lon: -44.5001, group: 'store' }
   ];
   var sc = { areas: [{ id: 4, lat: 33.9004, lon: -44.5004, spanM: 120, count: 5, members: [0, 1, 2, 3, 4], names: ['Bagel Bay'] }] };
-  var su = F.areaSummary(sp, sc, 0, { 0: 2, 2: 1 }, { 0: 9, 1: 14, 2: 9 }, { 3: true });
+  var noon = new Date(2026, 11, 16, 12, 0);
+  var su = F.areaSummary(sp, sc, 0, { 0: 2, 2: 1 }, { 0: 9, 1: 14, 2: 9 }, noon);
   eq('an area is named by its busiest restaurant and that one\'s street', su.name, 'Taco Hut · Tallett Pkwy');
   eq('...the offers tied to its places by GPS, summed', su.offers, 3);
   eq('...its branches one row, offers here before the cards\' count',
      su.top.map(function (r) { return [r.name, r.tied, r.cards]; }), [['Taco Hut', 3, 9], ['Bagel Bay', 0, 14]]);
-  eq('...the places no card has named counted, not listed', su.unseen, 2);
-  eq('...and a shut place left out of the open count only', [su.open, su.places], [4, 5]);
+  eq('...the places no card has named counted, not listed', su.unseen, 1);
+  eq('...open by their hours apart from those with none, over the places the map draws (a shop off the cards is not one)',
+     [su.open, su.noHours, su.places], [1, 2, 4]);
   var none = F.areaSummary(sp, sc, 0, null, null, null);
   eq('nothing tied and no cards: the area by the street nearest its middle, and nothing listed',
      [none.top.length, none.offers, /^Bagel Bay · /.test(none.name)], [0, 0, true]);
   eq('no area there: null', F.areaSummary(sp, sc, 3, {}, null, null), null);
   eq('a street off an address, its number gone', F.streetOf('12B Tallett Pkwy, Harrowen'), 'Tallett Pkwy');
   eq('...and none off no address', F.streetOf(undefined), null);
+  eq('a list of house numbers is a house number', [F.streetOf('282, 284 Tallett Pkwy, Harrowen'), F.streetOf('282;284 Tallett Pkwy')],
+     ['Tallett Pkwy', 'Tallett Pkwy']);
+  eq('...and a street with no number is kept whole', F.streetOf('Tallett Pkwy, Harrowen'), 'Tallett Pkwy');
+}
+
+// THE LINE UNDER THE PANEL'S MAP (F.nextLine; the owner, 20 Dec 2026: "easy
+// to read and understand while driving"). Two invented areas: a big one
+// north-east of the car and a bigger one farther east. Leads with an arrow
+// and the minutes; minutes only from the router; an area missing from the
+// router's answer is unknown, not far; the drop line is the lead and the
+// address; inside an area it says so; idle long and far, "Thin here".
+{
+  var lp = [], k;
+  for (k = 0; k < 24; k++) lp.push({ lat: 33.900 + (k % 5) * 0.0004, lon: -44.500 + Math.floor(k / 5) * 0.0004,
+    name: 'Near ' + k, group: 'food', addr: (100 + k) + ' Tallett Pkwy, Harrowen' });
+  for (k = 0; k < 40; k++) lp.push({ lat: 33.905 + (k % 6) * 0.0004, lon: -44.440 + Math.floor(k / 6) * 0.0004,
+    name: 'Far ' + k, group: 'food', addr: (200 + k) + ' Belvan Rd, Harrowen' });
+  var lc = F.cluster(lp);
+  var near = lc.areas.findIndex(function (a) { return a.lon < -44.47; });
+  var far = lc.areas.findIndex(function (a) { return a.lon > -44.47; });
+  var car = { lat: 33.890, lon: -44.510 };
+  var base = { places: lp, clustered: lc, counts: null, only: null, lat: car.lat, lon: car.lon, when: null, tapped: -1 };
+  var txt = function (r) { return r ? r.parts.map(function (q) { return q.t; }).join('') : null; };
+  var lead = function (r) { return r ? r.parts.filter(function (q) { return q.b; }).map(function (q) { return q.t; }).join('') : null; };
+  eq('two big areas in the invented town', [near >= 0, far >= 0], [true, true]);
+  var crow = F.nextLine(base);
+  eq('no router: miles as the crow flies, never minutes, to the nearest', [lead(crow), crow.pick < 0 ? 'nearest' : crow.pick, crow.mins.length],
+     ['↗ ' + (F.metres(car.lat, car.lon, lc.areas[near].lat, lc.areas[near].lon) / 1609.344).toFixed(1) + ' mi', 'nearest', 0]);
+  var road = F.nextLine(Object.assign({}, base, { secs: (function () { var o = {}; o[near] = 420; o[far] = 720; return o; })() }));
+  eq('by road: the arrow and the minutes lead, then the area and the address', [lead(road), /^ busy area · 24 open · /.test(txt(road).slice(lead(road).length))],
+     ['↗ 7 min', true]);
+  eq('...the minutes under the nearest areas from the same answer', road.mins.map(function (m) { return Math.round(m.sec / 60); }), [7, 12]);
+  var slow = F.nextLine(Object.assign({}, base, { secs: (function () { var o = {}; o[near] = 1500; o[far] = 1560; return o; })() }));
+  eq('a bigger area within three minutes by road is chosen over the nearer', slow.pick, far);
+  var half = F.nextLine(Object.assign({}, base, { secs: (function () { var o = {}; o[far] = 900; return o; })() }));
+  eq('an area missing from the answer is unknown, not far: the one answered is chosen, and only it gets minutes',
+     [half.pick, half.mins.length], [far, 1]);
+  var drop = F.nextLine(Object.assign({}, base, { after: true, secs: (function () { var o = {}; o[near] = 420; return o; })() }));
+  eq('the drop line: the lead and the address, no more', txt(drop), 'After this drop · ↗ 7 min · ' + drop.nb.addr);
+  eq('...and no minutes on the map from the drop', drop.mins.length, 0);
+  var inside = F.nextLine(Object.assign({}, base, { lat: lc.areas[near].lat, lon: lc.areas[near].lon }));
+  eq('inside a big area it says so', txt(inside), '✓ In a busy area · 24 open');
+  var lone = Object.assign({}, base, { lat: 33.850, lon: -44.560, idleLong: true, deadM: 1609 });
+  eq('idle long and far from every big area: Thin here', [F.nextLine(lone).thin, /^Thin here · /.test(lead(F.nextLine(lone)))], [true, true]);
+  eq('...not before the wait', F.nextLine(Object.assign({}, lone, { idleLong: false })).thin, false);
+  eq('...and a tapped area is the tapped one, not thin', lead(F.nextLine(Object.assign({}, lone, { tapped: far }))).indexOf('Tapped · '), 0);
+  eq('an arrow for every compass point', Object.keys(F.ARROWS).length, 8);
 }
 
 // The map page opens the area's sheet on a tap, its key folded, shops only
@@ -329,9 +378,12 @@ function offline() {
   ok_('map.html: the nearest-branch rings only from FOOD_RINGS_AT', /if \(z >= FOOD_RINGS_AT\)/.test(mp) && /FOOD_RINGS_AT = 15/.test(mp));
   ok_('map.html: the privacy notice still says where the names go', /OpenStreetMap’s public\s+geocoder/.test(mp));
   var lv = fs.readFileSync(path.join(ROOT, 'live.html'), 'utf8');
-  ok_('live.html: minutes on the map only from the router\'s answer', /if \(secs\) mins = cands\.slice\(0, FOOD_MINS\)/.test(lv));
-  ok_('live.html: the drop line reads the server\'s pin, live, only with an order held',
-      /foodAfter && holdingNow && heldSaid \? heldSaid\.endAt : null/.test(lv));
+  ok_('live.html: the drop line reads the server\'s pin, live, only with one order held',
+      /foodAfter && holdingNow && heldSaid && !twoHeld\(\) \? heldSaid\.endAt : null/.test(lv));
+  ok_('live.html: the router\'s answer kept by where it was asked from, not a 300 m cell',
+      /FOOD_DRIVE_NEAR_M = 800/.test(lv) && !/foodDrive\.key/.test(lv));
+  ok_('live.html: the overlay asked again after a failure', /\.catch\(function \(\) \{ liveFoodAgain\(\); \}\)/.test(lv));
+  ok_('live.html: the car dot moved, not rebuilt, on a new fix', /hereCircle\.setLatLng\(\[d\.lat, d\.lon\]\)\.setRadius\(d\.err\)/.test(lv));
   ok_('live.html: no drop line while a card is up', /foodAfter = !want\.card;/.test(lv) && /foodIdle = !want\.card;\s*foodAfter = false;/.test(lv));
 }
 
@@ -445,6 +497,51 @@ async function get(srv, u) {
       ok_('a rig whose NucBox never answered: 502 and why, and no layer', g.status === 502 && /did not answer/.test(g.body && g.body.error));
     } finally {
       await Promise.all([rig.stop(), rigLite.stop(), dead.stop()]);
+    }
+
+    // The index read again when its file changes, with no restart (the
+    // monthly rebuild renames a new one in); one that will not read keeps
+    // the index already served (the review of 20 Dec 2026).
+    var live = path.join(tmp, 'live.json');
+    fs.copyFileSync(IDX, live);
+    var moved = await serve({ NUCBOX_FOOD_FILE: live, FOOD_STAT_MS: '50' });
+    try {
+      var doc = JSON.parse(fs.readFileSync(IDX, 'utf8'));
+      doc.places = doc.places.slice(0, 7);
+      fs.writeFileSync(live + '.new', JSON.stringify(doc));
+      fs.renameSync(live + '.new', live);
+      fs.utimesSync(live, new Date(), new Date(Date.now() + 5000));
+      await new Promise(function (r) { setTimeout(r, 120); });
+      g = await get(moved, '/api/food');
+      eq('a rebuilt index is served on the next ask, no restart', g.body && g.body.places.length, 7);
+      fs.writeFileSync(live, '{"format":');
+      fs.utimesSync(live, new Date(), new Date(Date.now() + 10000));
+      await new Promise(function (r) { setTimeout(r, 120); });
+      g = await get(moved, '/api/food');
+      eq('...and one that will not read keeps the index already served', [g.status, g.body && g.body.places.length], [200, 7]);
+      ok_('...and says so in the log', /still served/.test(moved.said()));
+    } finally {
+      await moved.stop();
+    }
+
+    // A stale relayed copy is answered at once, not after the NucBox's 20 s;
+    // with no copy a failure is answered at once for a minute.
+    var nuc2 = await serve({ NUCBOX_FOOD_FILE: IDX });
+    var stale = await serve({ NUCBOX_STREETS: nuc2.base, FOOD_RELAY_MS: '1' });
+    var dead2 = await serve({ NUCBOX_STREETS: 'http://127.0.0.1:' + (await freePort()) });
+    try {
+      g = await get(stale, '/api/food');
+      eq('a rig with a copy', g.body && g.body.places.length, 12);
+      await nuc2.stop();
+      var t0 = Date.now();
+      g = await get(stale, '/api/food');
+      ok_('...past its age with the NucBox gone, the copy at once', g.status === 200 && Date.now() - t0 < 3000);
+      await get(dead2, '/api/food');
+      t0 = Date.now();
+      g = await get(dead2, '/api/food');
+      ok_('a rig whose NucBox just failed answers the next ask at once', g.status === 502 && Date.now() - t0 < 1000);
+    } finally {
+      await Promise.all([stale.stop(), dead2.stop()]);
     }
   } catch (e) {
     fail++;

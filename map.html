@@ -1843,15 +1843,15 @@
     var box = document.getElementById('areaSheet');
     if (!box || !food) return;
     if (i === null || i === undefined) { box.hidden = true; return; }
-    var memo = foodOpenNow(foodOnly());
     var s = FoodAreas.areaSummary(food.places, food.clustered, i, tiedByPlace(),
-                                  offered ? offered.only : null, memo.shut);
+                                  offered ? offered.only : null, new Date());
     if (!s) { box.hidden = true; return; }
     var html = '<button class="x" aria-label="Close">×</button>'
       + '<h3>' + esc(s.name) + '</h3><div>'
       + (s.offers ? '<b>' + s.offers + ' offer' + (s.offers === 1 ? '' : 's') + ' from here</b> in the offers loaded (tied by GPS) · '
                   : 'No loaded offer tied here by GPS yet · ')
-      + s.open + ' of ' + s.places + ' places open now</div>';
+      + s.places + ' places: ' + s.open + ' open by their hours'
+      + (s.noHours ? ', ' + s.noHours + ' with no hours on the map' : '') + '</div>';
     if (s.top.length) {
       html += '<ol>' + s.top.slice(0, 8).map(function (r) {
         return '<li>' + esc(r.name) + (r.tied ? ' — <b>' + r.tied + ' here</b>' : '')
