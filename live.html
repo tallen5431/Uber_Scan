@@ -7919,7 +7919,11 @@
        made again only when the dot goes grey or comes back, or when new pins
        were drawn (hereKey cleared), so the dot is drawn over them. */
     if (key !== hereKey) {
-      var inPlace = !!(key && hereLayer && hereKey && hereShape === String(d.grey));
+      // A Leaflet that cannot move them (an old one, a suite's stand-in) has
+      // them made again, as before.
+      var inPlace = !!(key && hereLayer && hereKey && hereShape === String(d.grey)
+        && hereCircle && typeof hereCircle.setLatLng === 'function' && typeof hereCircle.setRadius === 'function'
+        && hereDotM && typeof hereDotM.setLatLng === 'function' && typeof hereDotM.setPopupContent === 'function');
       hereKey = key;
       if (inPlace) {
         hereCircle.setLatLng([d.lat, d.lon]).setRadius(d.err);
