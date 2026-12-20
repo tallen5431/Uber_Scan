@@ -9732,6 +9732,10 @@ python3 rpi/test_exposure.py    # 192 on flicker, brightness, gain and
                                 #     being reported as a phone
 python3 rpi/test_track.py       # 137 on following the phone as it drifts, and
                                 #     on the centre recovery that never fired
+python3 rpi/test_profile_threads.py # 12 on the look `kill -USR2` asks
+                                #     for: each thread's processor time by
+                                #     name, a wait said as waiting, one look
+                                #     at a time, nothing before it is asked
 python3 rpi/test_gps.py         # 194 on the position stamped beside a card:
                                 #     that a fix too old to mean anything is
                                 #     refused rather than rounded, and that a

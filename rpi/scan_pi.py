@@ -6451,6 +6451,14 @@ def _stop_on_sigterm():
 
 def main():
     _stop_on_sigterm()
+    # `kill -USR2` starts one 30 s look at where this process's time goes,
+    # written to /dev/shm/uberscan-profile.txt; nothing runs until it is asked
+    # (rpi/profile_threads.py, and why).
+    try:
+        import profile_threads
+        profile_threads.on_signal(log=log)
+    except Exception:
+        pass                    # a look is a convenience; the scanner starts without it
     ap = argparse.ArgumentParser()
     ap.add_argument('--config', default=DEFAULT_CONFIG)
     ap.add_argument('--speak', action='store_true', help='say the verdict aloud via espeak-ng')
