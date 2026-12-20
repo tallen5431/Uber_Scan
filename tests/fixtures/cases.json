@@ -5192,6 +5192,23 @@
    "_why": "rpi/testcards.py's UberX card under glare, one sensor seed of five: $5.00 for a $16.05 card (16596d3).",
    "text": "$ 5 eee at MRCS RE IN 8\n3 min (1.1 mi) a : as\n20 min (7.3 mi) -",
    "expect": false
+  },
+  {
+   "name": "a split headline joined to $100 or more is not printed on one frame",
+   "_why": "\"$1 11.47\" may be a $111.47 headline cut once, or a chip's $1 whose words were lost stuck to an $11.47 headline. Either way two frames, not one, put it on the panel (JOIN_UNSURE_AT). Invented.",
+   "text": "$1 11.47 Guaranteed (incl. tip) 45 min (12.0 mi) total",
+   "expect": false
+  },
+  {
+   "name": "...one joined under $100 still is",
+   "text": "$1 2.50 Guaranteed (incl. tip) 25 min (6.0 mi) total",
+   "expect": true
+  },
+  {
+   "name": "an accented letter stuck to `incl. tips` leaves it a label, in both ports",
+   "_why": "Python's \\b without ASCII counted the é as part of the word and JavaScript's did not, so one port printed this whole dollar and the other held it. Invented.",
+   "text": "$14 incl. tipsé\n3 stops (8.7 mi) - 33 min",
+   "expect": true
   }
  ],
  "_whole_comment":"Whether a reading is finished, as opposed to merely judgeable. Its own block because it is a function of the reading rather than a field on it, and because it was written out by hand in two places that both got delivery cards wrong.",

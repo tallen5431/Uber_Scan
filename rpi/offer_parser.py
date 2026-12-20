@@ -136,7 +136,12 @@ MONEY_LOOSE = re.compile(r'(?:^|[\s(])[$S5§]\s?(' + DC + r'{1,4}[.,]' + DC + r'
 # prints its cents. Both ports give the same `printed` answer on all 677 with
 # those cases (cases.json's `printed` section holds the edges).
 CENTS = re.compile(r'[.,]' + DC + r'{2}$', ASCII)
-HEADLINE_LABEL = re.compile(r'\s*(?:guarant|includ|incl[.,:]?\s?tips?\b|\*)', re.IGNORECASE)
+# ASCII like its neighbours: without it Python's \b counts an accented letter
+# as part of a word and JavaScript's does not, so "incl. tipsé" was a label to
+# one port and not the other — one figure printed on one rig and held on the
+# other, over the same text.
+HEADLINE_LABEL = re.compile(r'\s*(?:guarant|includ|incl[.,:]?\s?tips?\b|\*)',
+                            re.IGNORECASE | ASCII)
 
 # The label a headline is printed over, and the stretch under it where no
 # figure is the pay.
@@ -176,6 +181,20 @@ HEADLINE_WORD = re.compile(r'guarant|includes?\s*expected|incl[.,:]?\s?tips?\b',
 HEADLINE_AFTER = re.compile(r'(?:\s*(?:[^\w\s$]|[A-Za-z](?![A-Za-z]))){0,3}?\s*(?:'
                             + HEADLINE_WORD.pattern + r'|\*)', re.IGNORECASE | ASCII)
 HEADLINE_ZONE_END = re.compile(r'\d\s*(?:m[il1|]n|mi\b|hrs?\b)', re.IGNORECASE | ASCII)
+
+# A split headline joined to $100 or more competes as a candidate but is not
+# a PRINTED payout: it is held off the panel until a second frame reads it the
+# same (scan_pi.unsure_payout), and a found crop's read is refused for it.
+# Under $100 a join ("$1 2.50" for $12.50) only ever restores a figure the
+# card printed whole; at $100 the first half is a whole extra digit, and the
+# join that made the rule necessary was a chip's "+$1" stuck to a $12.50
+# headline for $112.50, green. The chip rule below refuses the chips it can
+# see; one it cannot ("$1 11.47 Guaranteed" with the chip's words lost) still
+# joins, so the size of the figure is what keeps a single frame from putting
+# it on the panel. Measured over the 768 distinct texts in cases.json and
+# sequences.json: 15 hold a split join, and the only answer that moves is
+# that invented "$1 11.47" card's `printed`, in both ports.
+JOIN_UNSURE_AT = 100
 
 PAY_SPLIT = re.compile(
     r'\$\s*(' + DC + r'{1,3})\s+(' + DC + r'{1,2}[.,]' + DC + r'{2})'
@@ -1376,7 +1395,7 @@ def find_pay(text, where=None, printed=None, figures=None, labelled=None,
             continue
         v = to_number(m.group(1).strip() + m.group(2).strip())
         if v is not None and 0 < v < 2000:
-            found.append((v, m.start(), True))
+            found.append((v, m.start(), v < JOIN_UNSURE_AT))
             anchored.add(len(found) - 1)
             if best is None or v > best:
                 best = v

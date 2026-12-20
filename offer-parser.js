@@ -239,6 +239,10 @@
   var HEADLINE_ZONE_END = /\d\s*(?:m[il1|]n|mi\b|hrs?\b)/gi;
   var HEADLINE_AFTER = /^(?:\s*(?:[^\w\s$]|[A-Za-z](?![A-Za-z]))){0,3}?\s*(?:guarant|includes?\s*expected|incl[.,:]?\s?tips?\b|\*)/i;
 
+  // A split headline joined to $100 or more is a candidate but not a printed
+  // payout — held off the panel until a second frame agrees. The twin of
+  // offer_parser.JOIN_UNSURE_AT, which says why.
+  var JOIN_UNSURE_AT = 100;
   var PAY_SPLIT = new RegExp(
     '\\$\\s*(' + DC + '{1,3})\\s+(' + DC + '{1,2}[.,]' + DC + '{2})'
     + '\\s*(?=guarant|includ)', 'gi');
@@ -452,7 +456,10 @@
       var v = toNumber(all[i].value);
       if (v !== null && v > 0 && v < 2000) {
         found.push({ value: v, at: all[i].index,
-                     headline: !!all[i].halves || CENTS.test(all[i].value)
+                     // A join of $100 or more is not printed on one frame:
+                     // see JOIN_UNSURE_AT in offer_parser.py.
+                     headline: all[i].split ? v < JOIN_UNSURE_AT
+                       : !!all[i].halves || CENTS.test(all[i].value)
                        || HEADLINE_LABEL.test(text.slice(all[i].index
                                                          + all[i].match.length)),
                      // ...whose cents the reader lost: a whole-dollar figure
