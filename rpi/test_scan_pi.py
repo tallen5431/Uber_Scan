@@ -6581,6 +6581,39 @@ _said = []
 _ir = SP.IdleRate(_CfgCam(refuse_controls=True), 16667, say=_said.append, fps=15, after=0)
 eq('[idle rate] a camera that refuses: thirty a second from there, said once',
    (_ir.see(True, 1.0), _ir.on, _ir.see(True, 2.0), len(_said)), (False, False, False, 1))
+# ...and a refusal on the way BACK is not "thirty from here": the sensor is
+# still at fifteen, so it stays slow and asks again each frame (the code
+# review of 20 Dec 2026).
+class _RefuseBack(_CfgCam):
+    def __init__(self, *a, **k):
+        _CfgCam.__init__(self, *a, **k)
+        self.refuse_back = 0
+
+    def set_controls(self, controls):
+        if self.refuse_back and controls.get('FrameDurationLimits') == (33333, 33333):
+            self.refuse_back -= 1
+            raise RuntimeError('invented: busy')
+        return _CfgCam.set_controls(self, controls)
+
+
+_said = []
+_rb = _RefuseBack()
+_ir = SP.IdleRate(_rb, 16667, say=_said.append, fps=15, after=0)
+_ir.see(True, 1.0)
+_rb.refuse_back = 2
+eq('[idle rate] a refused restore stays slow and still on (%r)' % _said,
+   (_ir.see(False, 1.1), _ir.on, _ir.slow), (True, True, True))
+eq('...asks again the next frame, and is back on the one after',
+   (_ir.see(False, 1.2), _ir.see(False, 1.3), _rb.sent[-1:]),
+   (True, False, [{'FrameDurationLimits': (33333, 33333)}]))
+eq('...said when refused and when back, not once a frame',
+   [m.split(' (')[0].split(' after')[0] for m in _said],
+   ['camera: frame rate could not be put back to thirty', 'camera: frame rate back to thirty'])
+_n = len(_rb.sent)
+_ir.see(False, 1.3 + SP.IDLE_CONFIRM_S + 0.01)
+_ir.see(False, 1.3 + SP.IDLE_CONFIRM_S + 0.5)
+eq('...and the change sent once more IDLE_CONFIRM_S on, in case picamera2 lost it',
+   _rb.sent[_n:], [{'FrameDurationLimits': (33333, 33333)}])
 _src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scan_pi.py')).read()
 ok_('[idle rate] the loop counts calm as no card, nobody watching and no burst or Dropoff window',
     'idle_rate.see(not card_on_screen and not seen_by and now >= resample_until' in _src)

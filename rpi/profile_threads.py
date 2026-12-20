@@ -143,6 +143,14 @@ def start(seconds=None, out=None, log=None):
     out = OUT if out is None else out
 
     def run():
+        # Said from this thread, not from start(): start() runs inside the
+        # signal handler, and the scanner's log() is a write to the stdout
+        # pipe server.js reads. A handler that lands while the main thread is
+        # blocked in that same write raised "reentrant call inside
+        # BufferedWriter" in the loop, an unclean crash (the code review of 20
+        # Dec 2026). A handler that only starts a thread does no I/O.
+        if log:
+            log('profile: looking for %.0f s' % seconds)
         try:
             look(seconds, out=out)
             if log:
@@ -154,8 +162,6 @@ def start(seconds=None, out=None, log=None):
             _running.release()
 
     threading.Thread(target=run, name='profile', daemon=True).start()
-    if log:
-        log('profile: looking for %.0f s' % seconds)
     return True
 
 

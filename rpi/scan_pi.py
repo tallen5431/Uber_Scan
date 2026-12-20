@@ -27,6 +27,21 @@ import threading
 import time
 from decimal import ROUND_HALF_UP, Decimal
 
+# `kill -USR2` asks for a profile (main(), rpi/profile_threads.py), and
+# SIGUSR2's default action is to END the process. main() set the real handler
+# up, but only after the imports below, which take seconds on a Pi (OpenCV,
+# numpy, picamera2): a USR2 sent in that window — a timer set before a
+# restart, as the owner's was on 20 Dec 2026 — stopped the scanner with no
+# stop row. So the signal is caught from the first line that can catch it,
+# and a request made before main() is kept and started there. Nothing is done
+# in the handler but note it.
+import signal as _signal
+_EARLY_PROFILE = []
+try:
+    _signal.signal(_signal.SIGUSR2, lambda signum, frame: _EARLY_PROFILE.append(signum))
+except (AttributeError, ValueError, OSError):
+    pass                        # no such signal here, or not the main thread
+
 import cv2
 import numpy as np
 
@@ -4353,8 +4368,23 @@ class Held(object):
 # would be cut short and the picture darker), not on a camera that does not
 # say its frame limits (the suites' fake), and never again in this process
 # once the camera refuses: said once, and thirty a second as before.
+#
+# ...ONCE IT REFUSES TO GO SLOW. A refusal on the way BACK to thirty left the
+# sensor at fifteen with this class believing thirty, said "thirty a second
+# from here" (the opposite of the truth), and never asked again: every card
+# for the rest of the process read at half rate (the code review of 20 Dec
+# 2026). A refused restore keeps the slow state and asks again each frame,
+# says so once, and says again at IDLE_RESTORE_TRIES that it is stuck slow.
+# And every change is sent a second time IDLE_CONFIRM_S after: picamera2
+# 0.3.31's set_controls only stores the values, and a request's release on
+# the camera's own thread swaps the stored controls out without the lock, so
+# a change landing in that window is lost with nothing to say so. Sending the
+# same limits again is idempotent; two losses in a row a second apart is not
+# a thing a microsecond window does.
 IDLE_FPS = 15
 IDLE_AFTER_S = 10.0
+IDLE_RESTORE_TRIES = 90         # about six seconds of frames at fifteen
+IDLE_CONFIRM_S = 2.0
 
 
 class IdleRate(object):
@@ -4368,6 +4398,9 @@ class IdleRate(object):
         self.calm_since = None
         self.fast = None
         self.changes = 0
+        self.refused = 0
+        self.sent_at = None
+        self.confirmed = True
         # Back to what the configuration set (create_video_configuration's
         # 33333us both ways), never the sensor's whole range, which would let
         # the frame time wander with the exposure; and slower only inside
@@ -4403,12 +4436,34 @@ class IdleRate(object):
             try:
                 self.cam.set_controls({'FrameDurationLimits': self.idle if want else self.fast})
             except Exception as e:                  # noqa: BLE001
-                self.say('camera: frame rate could not be changed (%s: %s); thirty a second '
-                         'from here' % (type(e).__name__, e))
-                self.fast = None
-                return False
+                if want:
+                    # Refused on the way to fifteen: the sensor is still at
+                    # thirty, so thirty it is, and this is not asked again.
+                    self.say('camera: frame rate could not be changed (%s: %s); thirty a '
+                             'second from here' % (type(e).__name__, e))
+                    self.fast = None
+                    return False
+                # Refused on the way back: still fifteen, and asked again.
+                self.refused += 1
+                if self.refused == 1:
+                    self.say('camera: frame rate could not be put back to thirty (%s: %s); '
+                             'asking again each frame' % (type(e).__name__, e))
+                elif self.refused == IDLE_RESTORE_TRIES:
+                    self.say('camera: still at fifteen a second after %d tries to put it '
+                             'back; asking again each frame' % self.refused)
+                return self.slow
+            if self.refused:
+                self.say('camera: frame rate back to thirty after %d refusals' % self.refused)
+                self.refused = 0
             self.slow = want
             self.changes += 1
+            self.sent_at, self.confirmed = now, False
+        elif not self.confirmed and now - self.sent_at >= IDLE_CONFIRM_S:
+            self.confirmed = True
+            try:
+                self.cam.set_controls({'FrameDurationLimits': self.idle if self.slow else self.fast})
+            except Exception:                       # noqa: BLE001
+                pass                                # the change itself was taken; this is a spare
         return self.slow
 
 
@@ -6566,6 +6621,9 @@ def main():
     try:
         import profile_threads
         profile_threads.on_signal(log=log)
+        # ...and one asked for while this process was still importing.
+        if _EARLY_PROFILE:
+            profile_threads.start(log=log)
     except Exception:
         pass                    # a look is a convenience; the scanner starts without it
     ap = argparse.ArgumentParser()
@@ -8600,7 +8658,60 @@ def main():
             'screenMs': screen_ms,
         })
 
+    # A finished read that raises on the LOOP's side of it — settle, digest,
+    # the journal, the emit — and what is done instead of dying.
+    #
+    # The reader's half was always guarded (Reader._job), with the reasoning
+    # above: a process killed for one bad frame costs the supervisor's backoff,
+    # a camera re-open and about a minute of not scanning. This half was not,
+    # and it is where a new card layout lands first: a parsed dict missing a
+    # key, a None in a format string. The card that did it is usually still on
+    # the phone when the restarted process opens the camera, so it is read
+    # and raises again, and server.js's backoff doubles to 48 s while every
+    # offer in between, good ones included, gets no verdict (the code review
+    # of 20 Dec 2026). So it is logged once per message with its traceback,
+    # counted, the accumulator's window dropped (its merge is what raised, or
+    # fed what did), and a reading with no verdict put on the panel so the
+    # card before cannot stand in for this one. DIGEST_FAIL_RUN failures inside
+    # DIGEST_FAIL_S still end the process: that is a scanner broken in a way a
+    # restart is for, not a card.
+    DIGEST_FAIL_RUN, DIGEST_FAIL_S = 5, 60.0
+    digest_fails = {'said': None, 'at': []}
+
     def collect():
+        """Take a finished read, if there is one, and act on it. Never lets a
+        failure in acting on one take the loop down (see DIGEST_FAIL_RUN)."""
+        try:
+            return collect_one()
+        except Exception as e:                      # noqa: BLE001
+            now_m = time.monotonic()
+            digest_fails['at'] = [t for t in digest_fails['at']
+                                  if now_m - t < DIGEST_FAIL_S] + [now_m]
+            message = '%s: %s' % (type(e).__name__, e)
+            if message != digest_fails['said']:
+                digest_fails['said'] = message
+                log('acting on a read failed (the loop goes on; further identical '
+                    'errors suppressed): %s' % message)
+                import traceback
+                traceback.print_exc(file=sys.stderr)
+            health.failed += 1
+            if len(digest_fails['at']) >= DIGEST_FAIL_RUN:
+                log('acting on a read failed %d times in %.0f s: ending, for the '
+                    'supervisor to restart' % (len(digest_fails['at']), DIGEST_FAIL_S))
+                raise
+            try:
+                accumulator.reset()
+            except Exception:                       # noqa: BLE001
+                pass
+            if args.json:
+                try:
+                    emit({'ready': False, 'state': 'empty'}, OP.parse(''), {'total': 0}, False,
+                         tracker, scanner)
+                except Exception:                   # noqa: BLE001
+                    pass
+            return False
+
+    def collect_one():
         """Take a finished read, if there is one, and act on it."""
         tell_label()
         # (When the loop came for the answer: the end of the read's `queue`

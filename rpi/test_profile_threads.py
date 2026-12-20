@@ -83,6 +83,37 @@ ok_('scan_pi.py takes SIGUSR2 for a look as main() starts',
     'profile_threads' in main[:600] and 'on_signal' in main[:600])
 
 stop.set()
+# --- a request that arrives early, and a handler that writes nothing --------
+# SIGUSR2's default action ends the process, and scan_pi.py caught it only
+# once main() ran, seconds of imports in: a USR2 then stopped the scanner. And
+# start() said "looking for" from inside the handler, a write to the pipe the
+# main thread may be blocked writing (the code review of 20 Dec 2026).
+import subprocess
+_here = os.path.dirname(os.path.abspath(__file__))
+_early = subprocess.run(
+    [sys.executable, '-c',
+     'import os, signal, sys; sys.path.insert(0, %r); import scan_pi as SP; '
+     'os.kill(os.getpid(), signal.SIGUSR2); print(SP._EARLY_PROFILE)' % _here],
+    capture_output=True, text=True, timeout=120)
+ok_('a USR2 once scan_pi.py has begun does not end it, and is kept for main() '
+    '(%r %r)' % (_early.returncode, _early.stdout.strip()),
+    _early.returncode == 0 and _early.stdout.strip() == '[%d]' % int(signal.SIGUSR2))
+_ap = subprocess.run(
+    [sys.executable, '-c',
+     'import os, signal, sys; sys.path.insert(0, %r); import autopilot; '
+     'os.kill(os.getpid(), signal.SIGUSR2); print("alive")' % _here],
+    capture_output=True, text=True, timeout=120)
+ok_('...nor the autopilot before it hands over (%r)' % _ap.returncode,
+    _ap.returncode == 0 and 'alive' in _ap.stdout)
+_said_in_call = []
+_t0 = threading.active_count()
+PT_start_ok = P.start(seconds=0.2, out=os.path.join(tempfile.mkdtemp(), 'p.txt'),
+                       log=lambda m: _said_in_call.append((threading.current_thread().name, m)))
+time.sleep(1.0)
+ok_('start() itself writes nothing; the look says it from its own thread (%r)'
+    % _said_in_call, PT_start_ok and _said_in_call
+    and all(name == 'profile' for name, m in _said_in_call))
+
 print('\n%d passed, %d FAILED' % (passed, failed) if failed
       else '\nAll %d profile checks passed' % passed)
 sys.exit(1 if failed else 0)

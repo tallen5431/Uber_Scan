@@ -84,8 +84,9 @@
 #                   30): a Pi switched on is a shift starting, and its clock
 #                   may only just have been set
 #   HEALTH_TIMEOUT  seconds the server has to answer after a restart (default 90)
-#   HEALTH_SETTLE   seconds it then has to stay up, its scanner too (rig 20,
-#                   NucBox 0)
+#   HEALTH_SETTLE   seconds it then has to stay up, its scanner too (20 on
+#                   both: on the NucBox it was 0, so a server that answered
+#                   once and died was kept, see settings())
 #   ALSO_SETTLE     seconds each ALSO_RESTART unit must then stay up (default 5)
 #   FETCH_TIMEOUT   seconds for the fetch (default 120)
 #   VERIFY_SIGNED   1: take a new commit only when `git verify-commit` passes on
@@ -153,7 +154,15 @@ settings() {
     else
         PORT="$(num "${PORT:-}" 8082)"
         BOOT_QUIET_MIN="$(num "${BOOT_QUIET_MIN:-}" 0)"
-        HEALTH_SETTLE="$(num "${HEALTH_SETTLE:-}" 0)"
+        # 20, as on the rig, not 0. With 0 healthy() stopped at the first
+        # answer from the new process and never made the second look, the
+        # only one that catches a commit that listens and then dies (a throw in
+        # a timer a second in, on the first /api/food). It was kept as
+        # "updated", the manager may not bring it back, and every later night
+        # stopped at "the server on port 8082 did not answer" with nothing
+        # pending to roll back (the code review of 20 Dec 2026). The streets
+        # relay beside it already had ALSO_SETTLE. Twenty seconds at 04:20.
+        HEALTH_SETTLE="$(num "${HEALTH_SETTLE:-}" 20)"
         UPDATE_HOURS=""
         DAILY_CAP="${DAILY_CAP:-0}"
     fi

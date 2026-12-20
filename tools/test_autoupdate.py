@@ -778,6 +778,25 @@ try:
     eq('...the next run, its scanner up after one fall long before: updated, kept',
        (outcome()[0], head(), 'pending' in status()), ('updated', hiccup, False))
 
+    # ...and the NucBox the same. Its default settle was 0, so healthy()
+    # stopped at the first answer and a server that answered once and then
+    # died was kept, with nothing pending to roll back (the code review of 20
+    # Dec 2026). A whole run, not one cut short: that was the case nothing
+    # caught.
+    reset_state()
+    before = head()
+    flaky = push('v26b nucbox answers once', {'FLAKY': 'x\n'})
+    got = run(extra={'ROLE': 'nucbox', 'HEALTH_SETTLE': '1'})
+    eq('[nucbox] a server that answers once, then 500s: rolled back, exit 3, refused',
+       (got.returncode, outcome()[0], head(), status().get('refused')),
+       (3, 'rolled back', before, flaky))
+    _src = open(SCRIPT).read()
+    _nb = _src[_src.index('PORT="$(num "${PORT:-}" 8082)"'):]
+    ok_('[nucbox] ...and its settle is 20 when none is set, as the rig\'s',
+        'HEALTH_SETTLE="$(num "${HEALTH_SETTLE:-}" 20)"' in _nb[:1500])
+    push('v26c', {'server.txt': 'v26c\n'}, remove=['FLAKY'])
+    run(extra={'ROLE': 'nucbox'})
+
     # --- the new code not started yet: an old process still answering -----------
     # A run killed after its merge but before its restart (no power cut: the
     # old server is still up): that process answering is not the new code.

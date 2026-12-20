@@ -27,6 +27,17 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import handoff as HO                                          # noqa: E402
 
+# A `kill -USR2` (the profile request, rpi/profile_threads.py) that reaches
+# this process — during calibration, before it hands over to scan_pi.py — must
+# not end it, which is SIGUSR2's default. Ignored, not handled: an ignore
+# survives the execv below and covers the moment before scan_pi.py's own first
+# lines catch it (_EARLY_PROFILE there), where a handler would not.
+import signal as _signal                                      # noqa: E402
+try:
+    _signal.signal(_signal.SIGUSR2, _signal.SIG_IGN)
+except (AttributeError, ValueError, OSError):
+    pass
+
 # Same reason as the copy in camera.py, set here too because check() imports
 # picamera2 before anything imports camera, and this has to be in the
 # environment before libcamera starts talking.

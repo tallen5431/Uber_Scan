@@ -5075,6 +5075,52 @@ ok_('[mapped] the scene view is drawn from the preview buffer as handed over, no
                                                  len(_scn_prev)),
     _scn_prev and all(o[3] for o in _scn_prev) and os.path.exists(_scene_snap))
 
+# --- a read the loop cannot act on ----------------------------------------
+# The reader's half of a read was guarded; the loop's half — settle, digest,
+# the journal, the emit — was not, so one card layout that raised there ended
+# the process, and the card still on the phone did it again after every
+# restart (the code review of 20 Dec 2026). Here digest() raises for the
+# first two reads: the loop must go on, say so once, put no verdict up for
+# them, and price the card on the read after.
+_dg_real = SP.unsure_payout
+_dg_calls = [0]
+
+
+def _dg_raise(out, parsed):
+    _dg_calls[0] += 1
+    if _dg_calls[0] <= 2:
+        raise KeyError('invented: a key the new layout lacks')
+    return _dg_real(out, parsed)
+
+
+SP.unsure_payout = _dg_raise
+try:
+    r = run(lambda n, k: WHOLE, seconds=12.0, appear_at=0.0,
+            until=lambda rows, ann, calls: _dg_calls[0] >= 4 and len(rows) >= 1)
+finally:
+    SP.unsure_payout = _dg_real
+_dg_said = [l for l in r['logs'] if 'acting on a read failed' in l]
+eq('[digest] a read the loop cannot act on does not end the process', r['raised'], None)
+eq('...said once, not once a read (%r)' % _dg_said, len(_dg_said), 1)
+ok_('...a verdict-free reading put up for the read that failed',
+    any(a and a[0] == {'ready': False, 'state': 'empty'} for a, k, t in r['verdicts']))
+ok_('...and the card priced on a read after (%d rows)' % len(r['rows']), len(r['rows']) >= 1)
+
+# ...and a scanner that fails on every read still ends, for the supervisor.
+SP.unsure_payout = lambda out, parsed: (_ for _ in ()).throw(KeyError('always'))
+_dg_end = None
+try:
+    _dg_end = run(lambda n, k: WHOLE, seconds=20.0, appear_at=0.0,
+                  until=lambda rows, ann, calls: calls >= 8)['raised']
+except KeyError as e:
+    # run() lets out only the camera's RuntimeError; anything else is the
+    # process ending, which is the point here.
+    _dg_end = e
+finally:
+    SP.unsure_payout = _dg_real
+ok_('...but one failing on every read still ends, after %d in a minute (%r)'
+    % (5, _dg_end), isinstance(_dg_end, KeyError))
+
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d loop checks passed' % ok)
 sys.exit(1 if bad else 0)
