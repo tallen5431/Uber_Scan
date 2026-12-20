@@ -125,6 +125,25 @@
     background: rgba(11, 13, 16, .85); color: #e6e8eb; border-radius: 8px;
     padding: 6px 9px; font-size: 12px; line-height: 1.7; }
   #foodKey[hidden] { display: none; }
+  /* The key folded to one button until asked (the owner's phone snap, 20 Dec
+     2026: open, it covered a third of the map on a phone). */
+  #foodKey { padding: 0; }
+  #foodKey > button { min-height: 32px; padding: 0 10px; border: 0; background: none;
+    color: inherit; font: 600 13px system-ui, sans-serif; cursor: pointer; }
+  #foodKeyBody { display: block; padding: 0 9px 6px; }
+  #foodKeyBody[hidden] { display: none; }
+  /* An area's sheet, along the foot of the map when one is tapped (areaSheet):
+     full width on a phone, where the hover box ran off the right edge. */
+  #areaSheet { position: absolute; left: 8px; right: 8px; bottom: 8px; z-index: 1002;
+    max-height: 48%; overflow: auto; background: rgba(11, 13, 16, .94); color: #e6e8eb;
+    border-radius: 10px; padding: 10px 44px 10px 12px; font-size: 14px; line-height: 1.45; }
+  #areaSheet[hidden] { display: none; }
+  #areaSheet h3 { margin: 0 0 4px; font-size: 16px; }
+  #areaSheet ol { margin: 6px 0 0; padding-left: 20px; }
+  #areaSheet .x { position: absolute; right: 4px; top: 4px; width: 36px; height: 36px;
+    border: 0; background: none; color: inherit; font-size: 20px; cursor: pointer; }
+  /* Chrome rings a tapped shape in black (the box round Area 27 in the snap). */
+  #map .leaflet-interactive:focus { outline: none; }
   #foodKey i { display: inline-block; width: 10px; height: 10px; border-radius: 50%;
     vertical-align: -1px; margin-right: 4px; border: 1px solid #fff; }
   #mapKey .k-pick { color: #17c964; }
@@ -302,20 +321,19 @@
   </div>
 
   <div class="warnbox" id="privacy">
-    <b>Pressing “Place them on a map” sends these place names to OpenStreetMap’s
-    public geocoder</b>, from this browser. Some of them are where customers
-    live. Answers are remembered on this device so a second run asks nothing.
-    The rig itself never sends them anywhere.
+    <b>“Place them on a map” sends these place names to OpenStreetMap’s public
+    geocoder</b> from this browser; some are where customers live. Remembered
+    on this device; the rig itself never sends them.
   </div>
 
   <div class="split">
     <!-- The "you are here" label lives inside the map's box so it sits over
          its corner; Leaflet adds its panes beside it and leaves it alone. -->
-    <div id="map"><div id="hereNote" hidden></div><div id="foodKey" hidden><span><i style="background:#6741d9"></i>to eat</span>
-      · <span><i style="background:#1971c2"></i>shop</span>
-      · <span><i style="background:rgba(121,80,242,.3);border-color:#5f3dc4;width:14px;height:14px"></i>area: shade and number, places open now (OpenStreetMap hours; only those on your cards when that is on), never pay</span><br><span><i
+    <div id="map"><div id="hereNote" hidden></div><div id="foodKey" hidden><button id="foodKeyBtn" aria-expanded="false" title="What the marks mean">? Key</button><span id="foodKeyBody" hidden><span><i style="background:#6741d9"></i>to eat</span>
+      · <span><i style="background:#1971c2"></i>shop on your cards</span>
+      · <span><i style="background:rgba(121,80,242,.3);border-color:#5f3dc4;width:14px;height:14px"></i>area: shade and number, places open now, never pay · tap one for what it has sent you</span><br><span><i
       style="background:#0b0d10;border:2px solid #fff;width:14px;height:14px;font:700 9px/10px system-ui;color:#fff;text-align:center;font-style:normal">✓</i>you picked up here (GPS)</span>
-      · <span><i style="background:#fff;border:2px solid #8a8f98"></i>the branch nearest the car (zoom in)</span></div><div id="mapKey" hidden><span
+      · <span><i style="background:#fff;border:2px solid #8a8f98"></i>the branch nearest the car (zoom in close)</span></span></div><div id="areaSheet" hidden role="dialog" aria-label="Restaurant area"></div><div id="mapKey" hidden><span
       class="k-item" data-k="pick"><span class="k-pick">●</span> pickup</span><span
       class="k-item" data-k="drop"><span class="k-sep"> · </span><span class="k-drop">●</span> dropoff</span><span
       class="k-item" data-k="stray"><span class="k-sep"> · </span><span class="k-stray">●</span> stray</span><span
@@ -919,6 +937,15 @@
     if (typeof map.on === 'function') map.on('moveend', function () {
       if (foodDotBounds && !foodDotBounds.contains(map.getBounds())) drawFood();
     });
+    // A tap on the map off an area puts its sheet away; a tap inside the
+    // sheet is the sheet's own (it sits in the map's box, so without this
+    // every tap on it would reach the map and close it).
+    if (typeof map.on === 'function') map.on('click', function () { areaSheet(null); });
+    var sheet = document.getElementById('areaSheet');
+    if (sheet && L.DomEvent && L.DomEvent.disableClickPropagation) {
+      L.DomEvent.disableClickPropagation(sheet);
+      if (L.DomEvent.disableScrollPropagation) L.DomEvent.disableScrollPropagation(sheet);
+    }
     return true;
   }
 
@@ -1800,7 +1827,43 @@
      at which a dot is one building, and below it the areas carry their counts.
      Violet for somewhere to eat, blue for a shop, the pins' green, amber and
      red left to the pins. Still no colour is a rate (the comment above). */
-  var FOOD_DOTS_AT = 13, FOOD_LABEL_MIN = 10, FOOD_SMALL_AT = 12;
+  var FOOD_DOTS_AT = 13, FOOD_LABEL_MIN = 10, FOOD_SMALL_AT = 12, FOOD_RINGS_AT = 15;
+  /* The sheet a tapped area opens (FoodAreas.areaSummary says what it holds
+     and why): what the area has sent you, the restaurants in it that have,
+     busiest first, and how many are open. Offers here are the loaded offers
+     tied to a place in it by GPS (foodWhere); "on your cards" is a name's
+     count across every branch, said as that. */
+  function tiedByPlace() {
+    var w = foodWhere(), out = {};
+    if (!w) return out;
+    Object.keys(w.byId).forEach(function (id) { var t = w.byId[id]; out[t.place] = (out[t.place] || 0) + 1; });
+    return out;
+  }
+  function areaSheet(i) {
+    var box = document.getElementById('areaSheet');
+    if (!box || !food) return;
+    if (i === null || i === undefined) { box.hidden = true; return; }
+    var memo = foodOpenNow(foodOnly());
+    var s = FoodAreas.areaSummary(food.places, food.clustered, i, tiedByPlace(),
+                                  offered ? offered.only : null, memo.shut);
+    if (!s) { box.hidden = true; return; }
+    var html = '<button class="x" aria-label="Close">×</button>'
+      + '<h3>' + esc(s.name) + '</h3><div>'
+      + (s.offers ? '<b>' + s.offers + ' offer' + (s.offers === 1 ? '' : 's') + ' from here</b> in the offers loaded (tied by GPS) · '
+                  : 'No loaded offer tied here by GPS yet · ')
+      + s.open + ' of ' + s.places + ' places open now</div>';
+    if (s.top.length) {
+      html += '<ol>' + s.top.slice(0, 8).map(function (r) {
+        return '<li>' + esc(r.name) + (r.tied ? ' — <b>' + r.tied + ' here</b>' : '')
+          + (r.cards ? ' · ' + r.cards + ' on your cards, all branches' : '') + '</li>';
+      }).join('') + '</ol>'
+        + (s.top.length > 8 ? '<div>and ' + (s.top.length - 8) + ' more your cards have named</div>' : '');
+    }
+    if (s.unseen) html += '<div>' + s.unseen + ' other place' + (s.unseen === 1 ? '' : 's')
+      + ' here never on your cards</div>';
+    box.innerHTML = html;
+    box.hidden = false;
+  }
   /* One canvas for the page, the open counts kept a minute, and at the dots'
      zoom only the places near the view (the owner, 19 Dec 2026: "The map
      can run a bit rough"). A canvas made each draw is never taken off the
@@ -1824,7 +1887,7 @@
     el.map.classList.toggle('muted', on);
     var key = document.getElementById('foodKey');
     if (key) key.hidden = !on;
-    if (!on) return;
+    if (!on) { areaSheet(null); return; }
     foodLayer = L.layerGroup().addTo(map);
     var z = map.getZoom();
     // Canvas, not SVG: a metro is thousands of dots, and an SVG element each
@@ -1841,11 +1904,11 @@
       if (!n || (z < FOOD_SMALL_AT && n < least)) return;
       L.circle([a.lat, a.lon], { radius: Math.max(150, a.spanM + 80), weight: size === 'l' ? 2.5 : 2,
         color: '#5f3dc4', opacity: 0.9, fillColor: size === 'l' ? '#5f3dc4' : '#7950f2',
-        fillOpacity: { s: 0.10, m: 0.22, l: 0.38 }[size] })
-        .bindTooltip('<b>' + esc(foodLine(a)) + '</b><br>' + n + (only ? ' on your cards' : '') + ' not shut now ('
-                     + open[i].open + ' open by their hours, ' + open[i].unknown + ' with no hours on the map)'
-                     + (a.names.length ? '<br>' + esc(a.names.join(', '))
-                       + (a.named > a.names.length ? ', …' : '') : ''), { sticky: true })
+        fillOpacity: { s: 0.10, m: 0.22, l: 0.38 }[size],
+        // Its tap is its own: let through, the map's tap put the sheet away
+        // again in the same moment.
+        bubblingMouseEvents: false })
+        .on('click', function () { areaSheet(i); })
         .addTo(foodLayer);
       if (n >= least && z >= 10 && z < 16 && typeof map.latLngToContainerPoint === 'function') {
         var pt = map.latLngToContainerPoint([a.lat, a.lon]), big = size === 'l' ? 1.35 : size === 's' ? 0.8 : 1;
@@ -1866,6 +1929,10 @@
       food.places.forEach(function (p, n) {
         if (memo.shut[n]) return;
         if (only && !only[n]) return;
+        // A shop only where the cards have named it: OpenStreetMap's every
+        // petrol station and grocer, unasked, was most of the blue on the map
+        // and seldom an offer (the owner's phone snap, 20 Dec 2026).
+        if (p.group === 'store' && !(offered && offered.only[n])) return;
         if (near && !near.contains([p.lat, p.lon])) return;
         L.circleMarker([p.lat, p.lon], { renderer: cv, radius: FoodAreas.dotSize(only ? only[n] : 0, r), weight: 1, color: '#ffffff',
           opacity: 0.9, fillColor: p.group === 'store' ? '#1971c2' : '#6741d9', fillOpacity: 0.95,
@@ -1875,9 +1942,10 @@
     var w = foodWhere();
     if (!w) return;
     // The branches the cards named, found by the car's own fix: a dark ring,
-    // with how many offers came from it. At the dots' zoom only: below it
-    // there are hundreds and they bury the areas they are inside.
-    if (z >= FOOD_DOTS_AT) Object.keys(w.branches).forEach(function (k) {
+    // with how many offers came from it. Zoomed in close only (FOOD_RINGS_AT):
+    // at the dots' zoom they were a ring on every other restaurant in the
+    // owner's phone snap of 20 Dec 2026, and buried the areas they are in.
+    if (z >= FOOD_RINGS_AT) Object.keys(w.branches).forEach(function (k) {
       var b = w.branches[k], p = food.places[b.place];
       L.circleMarker([p.lat, p.lon], { radius: z >= 14 ? 7 : 5, weight: 2.5, color: '#0b0d10',
         fillColor: '#ffffff', fillOpacity: 0.9 })
@@ -2298,6 +2366,17 @@
       drawFood();
     }
     map.setView([a.lat, a.lon], 15);
+    areaSheet(Number(row.getAttribute('data-foodarea')) - 1);
+  });
+  // The key starts folded to "? Key": spread out, it covered a fifth of a
+  // phone's map (the owner's snap, 20 Dec 2026).
+  document.getElementById('foodKeyBtn').addEventListener('click', function () {
+    var body = document.getElementById('foodKeyBody'), open = body.hidden;
+    body.hidden = !open;
+    this.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  document.getElementById('areaSheet').addEventListener('click', function (e) {
+    if (e.target.closest && e.target.closest('.x')) this.hidden = true;
   });
   el.chain.addEventListener('click', function () {
     var on = el.chain.getAttribute('aria-pressed') === 'true';

@@ -545,6 +545,54 @@
              inside: d <= a.spanM, toward: compass(lat, lon, a.lat, a.lon),
              addr: addr, by: by || a.names[0] || null };
   }
+  /* AN AREA BY A NAME THE DRIVER KNOWS, AND WHAT IT HAS SENT (the owner, 20
+     Dec 2026, over a phone snap of the map page's "Area 27 · 32 places · 27
+     to eat · 4 shops" and its alphabetical list of every name in it: "Any
+     suggestions to make the map information more useful as well?"). Named by
+     its busiest restaurant and that place's street ("Taco Hut · Tallett
+     Pkwy"), busiest meaning the most offers tied to that very place by GPS
+     (`tied`: {place index: offers}), then the most on the cards by its name
+     (`cards`, offeredPlaces' `only`: a chain's count, every branch alike, so
+     it orders and is never said as "here"). Places neither has seen are
+     counted, not listed. `shut` (place index: true) leaves a place out of the
+     open count only. Never pay: what an area pays is the map page's ranking
+     with the hour held still (Advice.areas), not this. */
+  function streetOf(addr) {
+    if (typeof addr !== 'string') return null;
+    var first = addr.split(',')[0].replace(/^\s*\d+[A-Za-z]?(-\d+)?\s+/, '').trim();
+    return first || null;
+  }
+  function areaSummary(places, clustered, i, tied, cards, shut) {
+    var a = clustered.areas[i];
+    if (!a) return null;
+    tied = tied || {};
+    var rows = [], byName = {}, offers = 0, open = 0, unseen = 0;
+    a.members.forEach(function (n) {
+      var p = places[n], t = tied[n] || 0, c = cards ? cards[n] || 0 : 0;
+      offers += t;
+      if (!(shut && shut[n])) open++;
+      var name = p.name || p.brand;
+      if (!name || (!t && !c)) { unseen++; return; }
+      var k = name.toLowerCase();
+      if (byName[k]) { byName[k].tied += t; return; }
+      rows.push(byName[k] = { name: name, tied: t, cards: c, place: n });
+    });
+    rows.sort(function (x, y) {
+      return y.tied - x.tied || y.cards - x.cards || (x.name < y.name ? -1 : x.name > y.name ? 1 : 0);
+    });
+    var street = rows.length ? streetOf(places[rows[0].place].addr) : null;
+    if (!street) {
+      var best = Infinity;
+      a.members.forEach(function (n) {
+        var s = streetOf(places[n].addr), m = metres(a.lat, a.lon, places[n].lat, places[n].lon);
+        if (s && m < best) { best = m; street = s; }
+      });
+    }
+    var lead = rows.length ? rows[0].name : a.names[0] || null;
+    var name = lead && street ? lead + ' · ' + street : lead || street || 'Area ' + a.id;
+    return { id: a.id, index: i, name: name, street: street, offers: offers, open: open,
+             places: a.count, top: rows, unseen: unseen };
+  }
   function nearestBig(places, clustered, counts, lat, lon, when, minOpen, only) {
     if (!fixed(lat, lon)) return null;
     var min = minOpen || BIG_OPEN, best = -1, bestEdge = Infinity;
@@ -756,5 +804,6 @@
            nearestBig: nearestBig, describeArea: describeArea, areaNear: areaNear,
            offeredPlaces: offeredPlaces, nameIndex: nameIndex, dotSize: dotSize, OFFERED_MIN: OFFERED_MIN,
            pickByDrive: pickByDrive, bigNear: bigNear, DRIVE_SLACK_S: DRIVE_SLACK_S,
+           areaSummary: areaSummary, streetOf: streetOf,
            waitRates: waitRates, WAIT_FLOOR_OFFERS: WAIT_FLOOR_OFFERS, WAIT_FLOOR_H: WAIT_FLOOR_H, BIG_OFFERED: BIG_OFFERED };
 }));

@@ -979,6 +979,12 @@
   #foodNext.dead { background: rgba(120, 70, 0, .92); }
   #foodNext.dead b { color: #ffe066; }
   #foodNext[hidden] { display: none; }
+  #foodNext.after { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* "6 min" under the nearest big areas (drawFoodMins): below the badge, so
+     the number of places stays readable. */
+  .food-min span { display: inline-block; transform: translate(-50%, 12px); white-space: nowrap;
+    font: 600 12px/16px system-ui, sans-serif; color: #fcc419; background: rgba(16, 16, 20, .88);
+    border-radius: 8px; padding: 0 6px; }
   #hereNote { position: absolute; top: 8px; right: 8px; z-index: 1001;
               max-width: calc(100% - 80px); box-sizing: border-box;
               padding: 2px 8px; border-radius: 10px; font-size: 13px;
@@ -8878,6 +8884,15 @@
      counts say; never that the offers are better there. Hidden with a card
      up: the map is that job's then. */
   var foodIdle = false, foodNextKey = '', foodPick = -1, foodAimLayer = null, foodAimKey = '';
+  /* AFTER THIS DROP (the owner, 20 Dec 2026: "where I should drive to after
+     completing an order"). With an order in the car whose end the server
+     pinned (heldSaid.endAt) and no card up, the line names the big area
+     best placed from that drop, by road when the router answers, so the
+     next move is known before the bag leaves the car. The drop's pin is
+     drawing only, as it is everywhere on this map: never a figure, never
+     the GPS drop. True while the map shows the order in the car and no card. */
+  var foodAfter = false;
+  var foodMinLayer = null, foodMinKey = '', FOOD_MINS = 3;
   var foodNext = document.getElementById('foodNext');
   /* TAP AN AREA TO AIM AT IT (the owner, 19 Dec 2026: "it would be good if
      it also worked by tapping the region so I can see on the map roughly
@@ -8942,7 +8957,49 @@
       && typeof fix.lat === 'number' && typeof fix.lon === 'number';
     if (!foodIdle) { foodPick = -1; foodIdleSince = 0; }
     else if (!foodIdleSince) foodIdleSince = Date.now();
-    var line = '', nb = null, dead = false;
+    var line = '', nb = null, dead = false, mins = null;
+    // Read live off the beat: the pin can come after the map was drawn.
+    var end = foodAfter && holdingNow && heldSaid ? heldSaid.endAt : null;
+    var after = !foodIdle && end && viewMode === 'map' && !!theMap && !!liveFood
+      && typeof end.lat === 'number' && typeof end.lon === 'number' ? end : null;
+    if (after) {
+      var aOpen = liveFoodOpen(), aOnly = liveFood.only || null;
+      var aCands = FoodAreas.bigNear(liveFood.clustered, aOpen, after.lat, after.lon,
+                                     aOnly ? FoodAreas.BIG_OFFERED : FoodAreas.BIG_OPEN);
+      var aAsked = aCands.map(function (c) { return c.index; });
+      var aKey = 'drop:' + (after.lat * 333).toFixed(0) + ':' + (after.lon * 333).toFixed(0) + ':' + aAsked.join(',');
+      if (aAsked.length) foodDriveAsk(aKey, after, aAsked);
+      var aSecs = foodDrive.key === aKey ? foodDrive.secs : null, aPick = -1;
+      if (aSecs) {
+        var aBy = FoodAreas.pickByDrive(aCands.map(function (c) {
+          return { index: c.index, shown: c.shown, sec: aSecs[c.index] };
+        }));
+        if (aBy) aPick = aBy.index;
+      }
+      nb = aPick >= 0
+        ? FoodAreas.describeArea(liveFood.places, liveFood.clustered, aOpen, aPick, after.lat, after.lon, new Date(), aOnly)
+        : FoodAreas.nearestBig(liveFood.places, liveFood.clustered, aOpen, after.lat, after.lon, new Date(),
+                               aOnly ? FoodAreas.BIG_OFFERED : FoodAreas.BIG_OPEN, aOnly);
+      if (nb && nb.inside) {
+        line = '<b>After this drop</b> · it is in a big restaurant area · ' + nb.shown + ' places open';
+      } else if (nb) {
+        var aMi = nb.metres / 1609.344, aSec = aSecs ? aSecs[nb.index] : null;
+        var aFar = (aMi < 10 ? aMi.toFixed(1) : Math.round(aMi)) + ' mi ' + nb.toward;
+        // Shorter than the idle line: beside the order's card the map is half
+        // the panel, and the whole idle line wrapped past the map's foot over
+        // the caption. The minutes and the address are what is acted on.
+        line = '<b>After this drop</b> · '
+          + (typeof aSec === 'number' ? Math.max(1, Math.round(aSec / 60)) + ' min' : aFar)
+          + ' · ' + (nb.addr ? esc(nb.addr) : nb.by ? 'by ' + esc(nb.by) : nb.shown + ' places');
+      }
+      drawFoodAim(nb, after);
+      drawFoodMins(null);
+      foodNext.classList.remove('dead');
+      foodNext.classList.add('after');
+      if (line !== foodNextKey) { foodNextKey = line; foodNext.innerHTML = line; setHidden(foodNext, !line); }
+      placeFoodNext();
+      return;
+    }
     if (show) {
       var open = liveFoodOpen(), when = new Date();
       var only = liveFood.only || null, min = only ? FoodAreas.BIG_OFFERED : FoodAreas.BIG_OPEN;
@@ -8952,6 +9009,9 @@
       var dkey = (fix.lat * 333).toFixed(0) + ':' + (fix.lon * 333).toFixed(0) + ':' + asked.join(',');
       if (asked.length) foodDriveAsk(dkey, fix, asked);
       var secs = foodDrive.key === dkey ? foodDrive.secs : null;
+      if (secs) mins = cands.slice(0, FOOD_MINS).map(function (c) {
+        return { area: liveFood.clustered.areas[c.index], sec: secs[c.index] };
+      }).filter(function (m) { return m.area && typeof m.sec === 'number'; });
       var pick = foodPick;
       if (pick < 0 && secs) {
         var by = FoodAreas.pickByDrive(cands.map(function (c) {
@@ -8980,11 +9040,48 @@
       }
     }
     drawFoodAim(show && nb ? nb : null, fix);
+    drawFoodMins(show ? mins : null);
+    foodNext.classList.remove('after');
     foodNext.classList.toggle('dead', dead);
-    if (line === foodNextKey) return;
-    foodNextKey = line;
-    foodNext.innerHTML = line;
-    setHidden(foodNext, !line);
+    if (line !== foodNextKey) {
+      foodNextKey = line;
+      foodNext.innerHTML = line;
+      setHidden(foodNext, !line);
+    }
+    placeFoodNext();
+  }
+  /* Over the MAP's foot, wherever the map is. A fixed 22 px from the
+     panel's foot was right with no card and a one-row caption; with the
+     order's card beside it the map is half the width and the caption two
+     rows, and the line sat over the caption under the map. Measured on each
+     draw (every fix), so a caption that grows is followed within a beat. */
+  function placeFoodNext() {
+    if (foodNext.hidden || !liveMap || !foodNext.offsetParent) return;
+    var m = liveMap.getBoundingClientRect(), p = foodNext.offsetParent.getBoundingClientRect();
+    if (!m.width || !m.height) return;
+    foodNext.style.left = Math.round(m.left - p.left + 8) + 'px';
+    foodNext.style.bottom = Math.round(Math.max(4, p.bottom - m.bottom + 18)) + 'px';
+    foodNext.style.maxWidth = Math.round(m.width - 16) + 'px';
+  }
+  /* The minutes by road to the nearest few big areas, under each (the
+     router's table, the same answer the line is chosen by): which one is
+     really closest is plain at a glance, not only the one the line names.
+     As the crow flies is never written as minutes, so with no router there
+     are none. Never tappable; redrawn only when the answer changes. */
+  function drawFoodMins(mins) {
+    var key = mins && mins.length ? mins.map(function (m) {
+      return m.area.lat.toFixed(4) + ',' + m.area.lon.toFixed(4) + ':' + Math.round(m.sec / 60);
+    }).join('|') : '';
+    if (key === foodMinKey) return;
+    foodMinKey = key;
+    if (foodMinLayer) { theMap.removeLayer(foodMinLayer); foodMinLayer = null; }
+    if (!key || !theMap) return;
+    foodMinLayer = L.layerGroup().addTo(theMap);
+    mins.forEach(function (m) {
+      L.marker([m.area.lat, m.area.lon], { pane: 'food', interactive: false, keyboard: false,
+        icon: L.divIcon({ className: 'food-min', iconSize: null,
+          html: '<span>' + Math.max(1, Math.round(m.sec / 60)) + ' min</span>' }) }).addTo(foodMinLayer);
+    });
   }
   // The ring round the area the line names, and the dashed line to it from
   // the car: where the address goes, on the map. Redrawn only when the area
@@ -9237,11 +9334,13 @@
       // ...but the map itself stays up: the car and the restaurant areas,
       // which need no lookup (idleMap).
       foodIdle = !want.card;
+      foodAfter = false;
       drawFoodNext();
       idleMap(key, want.card);
       return;
     }
     foodIdle = false;
+    foodAfter = !want.card;
     drawFoodNext();
 
     mapBusy = true;

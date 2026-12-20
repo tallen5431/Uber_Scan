@@ -9847,7 +9847,7 @@ node tests/pagebar.test.js      # 23 on the parked pages' shared bar: the
                                 #     one order and names, and every way
                                 #     that leads nowhere somewhere marked so
                                 #     it can be taken off there
-node tests/foodareas.test.js    # 71 on the restaurant map: invented places
+node tests/foodareas.test.js    # 88 on the restaurant map: invented places
                                 #     through the real exporter, the
                                 #     clustering into commercial areas, the
                                 #     pickup matched by its nearest place,

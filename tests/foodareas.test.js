@@ -287,6 +287,54 @@ function offline() {
   });
 }
 
+// AN AREA BY A NAME THE DRIVER KNOWS (F.areaSummary; the owner's
+// phone snap of 20 Dec 2026). Invented places: named by its busiest
+// restaurant and that one's street, offers tied here before card counts,
+// one row a name however many branches, the unseen counted, never listed.
+{
+  var sp = [
+    { lat: 33.900, lon: -44.500, name: 'Taco Hut', group: 'food', addr: '12 Tallett Pkwy, Harrowen' },
+    { lat: 33.9005, lon: -44.5005, name: 'Bagel Bay', group: 'food', addr: '40 Belvan Rd, Harrowen' },
+    { lat: 33.9008, lon: -44.5002, name: 'Taco Hut', group: 'food', addr: '90 Tallett Pkwy, Harrowen' },
+    { lat: 33.9002, lon: -44.5009, name: 'Quiet Diner', group: 'food', addr: '7 Belvan Rd, Harrowen' },
+    { lat: 33.9001, lon: -44.5001, group: 'store' }
+  ];
+  var sc = { areas: [{ id: 4, lat: 33.9004, lon: -44.5004, spanM: 120, count: 5, members: [0, 1, 2, 3, 4], names: ['Bagel Bay'] }] };
+  var su = F.areaSummary(sp, sc, 0, { 0: 2, 2: 1 }, { 0: 9, 1: 14, 2: 9 }, { 3: true });
+  eq('an area is named by its busiest restaurant and that one\'s street', su.name, 'Taco Hut · Tallett Pkwy');
+  eq('...the offers tied to its places by GPS, summed', su.offers, 3);
+  eq('...its branches one row, offers here before the cards\' count',
+     su.top.map(function (r) { return [r.name, r.tied, r.cards]; }), [['Taco Hut', 3, 9], ['Bagel Bay', 0, 14]]);
+  eq('...the places no card has named counted, not listed', su.unseen, 2);
+  eq('...and a shut place left out of the open count only', [su.open, su.places], [4, 5]);
+  var none = F.areaSummary(sp, sc, 0, null, null, null);
+  eq('nothing tied and no cards: the area by the street nearest its middle, and nothing listed',
+     [none.top.length, none.offers, /^Bagel Bay · /.test(none.name)], [0, 0, true]);
+  eq('no area there: null', F.areaSummary(sp, sc, 3, {}, null, null), null);
+  eq('a street off an address, its number gone', F.streetOf('12B Tallett Pkwy, Harrowen'), 'Tallett Pkwy');
+  eq('...and none off no address', F.streetOf(undefined), null);
+}
+
+// The map page opens the area's sheet on a tap, its key folded, shops only
+// where the cards named them, and the nearest-branch rings only zoomed in
+// close; the panel's minutes are by road only and the drop line comes off
+// the server's pin. Held by the source, as the suite has no browser (each
+// was tried in one when made).
+{
+  var mp = fs.readFileSync(path.join(ROOT, 'map.html'), 'utf8');
+  ok_('map.html: a tapped area opens its sheet, and the tap stops there',
+      /bubblingMouseEvents: false/.test(mp) && /\.on\('click', function \(\) \{ areaSheet\(i\); \}\)/.test(mp));
+  ok_('map.html: the key starts folded', /id="foodKeyBody" hidden/.test(mp) && /id="foodKeyBtn" aria-expanded="false"/.test(mp));
+  ok_('map.html: a shop dot only where the cards named it', /p\.group === 'store' && !\(offered && offered\.only\[n\]\)/.test(mp));
+  ok_('map.html: the nearest-branch rings only from FOOD_RINGS_AT', /if \(z >= FOOD_RINGS_AT\)/.test(mp) && /FOOD_RINGS_AT = 15/.test(mp));
+  ok_('map.html: the privacy notice still says where the names go', /OpenStreetMap’s public\s+geocoder/.test(mp));
+  var lv = fs.readFileSync(path.join(ROOT, 'live.html'), 'utf8');
+  ok_('live.html: minutes on the map only from the router\'s answer', /if \(secs\) mins = cands\.slice\(0, FOOD_MINS\)/.test(lv));
+  ok_('live.html: the drop line reads the server\'s pin, live, only with an order held',
+      /foodAfter && holdingNow && heldSaid \? heldSaid\.endAt : null/.test(lv));
+  ok_('live.html: no drop line while a card is up', /foodAfter = !want\.card;/.test(lv) && /foodIdle = !want\.card;\s*foodAfter = false;/.test(lv));
+}
+
 function freePort() {
   return new Promise(function (resolve) {
     var s = net.createServer().listen(0, '127.0.0.1', function () {
