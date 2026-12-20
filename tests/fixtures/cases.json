@@ -3751,10 +3751,131 @@
     "uncosted": true,
     "state": "warn"
    }
+  },
+  {
+   "name": "a negative cost per mile is not added to the pay",
+   "_why": "A minus sign typed by mistake in config.json added thirty cents a mile: $39.20/hr ACCEPT. Refused, and the rate reported as a ceiling.",
+   "text": "$16.00 Guaranteed (incl. tip) 30 min (12.0 mi) total",
+   "settings": {
+    "target": 25,
+    "band": 15,
+    "costPerMile": -0.3
+   },
+   "expect": {
+    "perHour": 32.0,
+    "uncosted": true,
+    "state": "warn",
+    "costPerMile": 0
+   }
+  },
+  {
+   "name": "a negative pad does not shorten the trip",
+   "_why": "pad -10 divided $12.40 net by 20 minutes: $37.20/hr ACCEPT. Refused as pad 0.",
+   "text": "$16.00 Guaranteed (incl. tip) 30 min (12.0 mi) total",
+   "settings": {
+    "target": 25,
+    "band": 15,
+    "costPerMile": 0.3,
+    "pad": -10
+   },
+   "expect": {
+    "perHour": 24.8,
+    "minutes": 30,
+    "state": "warn"
+   }
+  },
+  {
+   "name": "a band over 100 does not put the floor below zero",
+   "_why": "band 150 made a floor of -20, so nothing was ever a PASS. Refused as 15.",
+   "text": "$16.00 Guaranteed (incl. tip) 30 min (12.0 mi) total",
+   "settings": {
+    "target": 40,
+    "band": 150,
+    "costPerMile": 0.3
+   },
+   "expect": {
+    "perHour": 24.8,
+    "band": 15,
+    "state": "no"
+   }
   }
  ],
  "_coerce_comment": "The three functions that decide what an offer is judged against, checked in both languages from one list. Every one of these had drifted: Number('  ') is 0 in JavaScript so a whitespace target meant every offer was an ACCEPT while Python fell back to 25; float() takes '1e3' and '1_0' and parseFloat does not; and Infinity and NaN were guarded out of doubt() in JavaScript and compared against the bounds in Python. None of it was reachable from a test. '@inf', '@-inf' and '@nan' stand in for values JSON cannot hold.",
  "coerce": {
+  "rateSettings": [
+   {
+    "name": "sane settings are all kept",
+    "in": {
+     "target": 30,
+     "band": 20,
+     "costPerMile": 0.3,
+     "pad": 2,
+     "secondsPerItem": 60
+    },
+    "expect": {
+     "target": 30,
+     "band": 20,
+     "costPerMile": 0.3,
+     "pad": 2,
+     "secondsPerItem": 60,
+     "refused": []
+    }
+   },
+   {
+    "name": "every minus sign is refused, band out of range too",
+    "in": {
+     "target": 25,
+     "band": -5,
+     "costPerMile": -0.3,
+     "pad": -1,
+     "secondsPerItem": -90
+    },
+    "expect": {
+     "target": 25,
+     "band": 15,
+     "costPerMile": 0,
+     "pad": 0,
+     "secondsPerItem": 0,
+     "refused": [
+      "costPerMile",
+      "pad",
+      "secondsPerItem",
+      "band"
+     ]
+    }
+   },
+   {
+    "name": "a zero target and a band of exactly 100 are kept",
+    "in": {
+     "target": 0,
+     "band": 100
+    },
+    "expect": {
+     "target": 0,
+     "band": 100,
+     "costPerMile": 0,
+     "pad": 0,
+     "secondsPerItem": 0,
+     "refused": []
+    }
+   },
+   {
+    "name": "text that reads as a negative number is refused like one",
+    "in": {
+     "costPerMile": "-0.30"
+    },
+    "expect": {
+     "target": 25,
+     "band": 15,
+     "costPerMile": 0,
+     "pad": 0,
+     "secondsPerItem": 0,
+     "refused": [
+      "costPerMile"
+     ]
+    }
+   }
+  ],
   "toNumber": [
    {
     "name": "a plain figure",

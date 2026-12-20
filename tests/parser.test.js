@@ -187,11 +187,16 @@ check('largest dollar figure wins over a promo line',
   // a negative one cancels the trip out. This returned Infinity and a state of
   // 'go' - a confident ACCEPT on nonsense - while the Python threw
   // ZeroDivisionError and took the scan loop down with it.
+  //
+  // Since then rateSettings refuses a negative pad outright, before it reaches
+  // the division: a pad that cancels the trip is the far end of one that only
+  // shortens it, and the shortened trip was an ACCEPT nothing caught. The
+  // rate is over the card's own minutes and says the pad was refused.
   var nil = P.rate(p, { target: 25, costPerMile: 0, pad: -p.minutes });
-  eq('no time left is not a verdict', nil.ready, false);
-  eq('...and not a state either', nil.state, 'empty');
+  eq('a pad that cancels the trip is refused', nil.refused.join(), 'pad');
+  eq('...and the rate is over the card\'s own minutes', nil.minutes, p.minutes);
   var neg = P.rate(p, { target: 25, costPerMile: 0, pad: -p.minutes - 10 });
-  eq('nor is negative time', neg.ready, false);
+  eq('nor does a pad past it make negative time', neg.minutes, p.minutes);
 })();
 
 /* ---- a reading that cannot be true ---- */

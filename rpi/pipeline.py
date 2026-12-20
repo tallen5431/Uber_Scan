@@ -3441,13 +3441,29 @@ class Scanner:
                 'clipped': clipped, 'crop': list(box), 'skipped': None, 'peak': peak,
                 'ms': {'prep': (t1 - t0) * 1000, 'ocr': (t2 - t1) * 1000}}
 
+    # What two frames must agree on to lock: everything the verdict is worked
+    # out from. It was (pay, minutes, miles). On a delivery card minutes is
+    # None on every frame and the duration is the DEADLINE; on a shop card the
+    # ITEM COUNT adds the shopping time. So two frames that disagreed on both
+    # agreed here and locked, and `locked` is what clears unsure_payout and
+    # lets the voice speak (scan_pi.py). scan.js measured the hole on the
+    # phone: one card read twice, 7:15 PM / 6 items against 9:15 PM / 8
+    # items, verdicts of $58.97/hr and $7.69/hr, and closed it with these
+    # five; second_look_agrees above pinned the deadline for the same reason.
+    # The Pi's lock was the one left (the review of 20 Dec 2026). .get():
+    # a hand-built reading in a suite may carry neither.
+    @staticmethod
+    def _signature(parsed):
+        return (parsed['pay'], parsed['minutes'], parsed['miles'],
+                parsed.get('deliverBy'), parsed.get('items'))
+
     def _consider(self, parsed):
         if not parsed['complete']:
             self._agree = 0
             self._sig = None
             self.locked = False
             return
-        sig = (parsed['pay'], parsed['minutes'], parsed['miles'])
+        sig = self._signature(parsed)
         self._agree = self._agree + 1 if sig == self._sig else 1
         self._sig = sig
         self.locked = self._agree >= self.agree_to_lock
@@ -3460,7 +3476,7 @@ class Scanner:
         if not self.locked or self._sig is None:
             return False
         if parsed.get('complete'):
-            return (parsed['pay'], parsed['minutes'], parsed['miles']) == self._sig
+            return self._signature(parsed) == self._sig
         pay = parsed.get('pay')
         return pay is None or pay == self._sig[0]
 

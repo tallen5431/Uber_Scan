@@ -963,9 +963,17 @@ def emit_settings(settings):
 
     Like the heartbeat, no `ready`, so it cannot stand in for a verdict.
     """
-    print(json.dumps({'settings': {'costPerMile': OP.setting(
-        (settings or {}).get('costPerMile'), OP.DEFAULT_SETTINGS['costPerMile'])}}),
-        flush=True)
+    # Through rate_settings, so a figure it refuses (a minus sign typed into
+    # config.json) is reported as the 0 it prices with, and said once in the
+    # log by name: otherwise a cost that never comes off has no explanation
+    # anywhere but this function.
+    rs = OP.rate_settings(settings)
+    if rs['refused']:
+        log('config.json settings refused, defaults used instead: %s '
+            '(a negative cost, pad or per-item time, or a band outside 0-100)'
+            % ', '.join(rs['refused']))
+    print(json.dumps({'settings': {'costPerMile': rs['costPerMile']}}),
+          flush=True)
 
 
 # How old a 📷 Snap request may be and still be answered.

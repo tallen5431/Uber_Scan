@@ -763,12 +763,27 @@ alone._consider({'complete': True, 'pay': 7.09, 'minutes': 34.0, 'miles': 3.6})
 ok_('...and one on its own does not', not alone.locked)
 alone._consider({'complete': True, 'pay': 9.99, 'minutes': 34.0, 'miles': 3.6})
 ok_('nor do two that disagree', not alone.locked)
+# ...and the deadline and the item count are two of the figures: a delivery
+# card has no minutes, so two frames that read 7:15 PM and 9:15 PM agreed on
+# everything this compared and locked a verdict no two frames agreed on (the
+# review of 20 Dec 2026; scan.js's twin measured $58.97/hr against $7.69/hr).
+for name, a, b in (('deadline', {'deliverBy': 1155}, {'deliverBy': 1275}),
+                   ('item count', {'deliverBy': 1155, 'items': 6}, {'deliverBy': 1155, 'items': 8})):
+    dd = PL.Scanner(quad=None)
+    dd.agree_to_lock = 2
+    dd._consider(dict({'complete': True, 'pay': 18.5, 'minutes': None, 'miles': 4.2}, **a))
+    dd._consider(dict({'complete': True, 'pay': 18.5, 'minutes': None, 'miles': 4.2}, **b))
+    ok_('two frames that disagree on the %s do not lock' % name, not dd.locked)
+    dd._consider(dict({'complete': True, 'pay': 18.5, 'minutes': None, 'miles': 4.2}, **b))
+    ok_('...and two that agree on it do', dd.locked)
+    ok_('...and a frame with the other %s does not carry the lock' % name,
+        not dd._carries_lock(dict({'complete': True, 'pay': 18.5, 'minutes': None, 'miles': 4.2}, **a)))
 
 # The reported lock has to be the state *after* this reading is counted, or the
 # read that locks reports itself as unlocked — and that is the read the spoken
 # verdict waits for.
 one = PL.Scanner(quad=None, roi=[0.0, 0.0, 1.0, 1.0], card_height=200, ocr_height=0)
-one._sig = (7.09, 34.0, 3.6)
+one._sig = (7.09, 34.0, 3.6, None, None)
 one._agree = 1
 out = one.read(blank, now=3.0)
 eq('the reported lock is current', out['locked'], one.locked)

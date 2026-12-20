@@ -82,6 +82,13 @@ for c in cases.get('coerce', {}).get('setting', []):
 for c in cases.get('coerce', {}).get('round2', []):
     eq('round2 / ' + c['name'], P.round2(_value(c['in'])), c['expect'])
 
+# The settings a verdict is judged with, after the ones no driver means are
+# refused (see rate_settings). The same list the JavaScript runs.
+for c in cases.get('coerce', {}).get('rateSettings', []):
+    got = P.rate_settings(c['in'])
+    for key, want in c['expect'].items():
+        eq('rateSettings / ' + c['name'] + ' / ' + key, got.get(key), want)
+
 for c in cases.get('coerce', {}).get('doubt', []):
     eq('doubt / ' + c['name'],
        P.doubt(_value(c['pay']), _value(c['minutes']), _value(c['miles'])),
@@ -368,11 +375,16 @@ eq('with nothing deducted the two rates are the same figure',
 # one cancels the trip out. This raised ZeroDivisionError, which does not stop
 # at a bad verdict — it takes the scan loop with it. The JS returned Infinity
 # and a confident 'go'.
+#
+# Since then rate_settings refuses a negative pad outright, before it reaches
+# the division: a pad that cancels the trip is the far end of one that only
+# shortens it, and the shortened trip was an ACCEPT nothing caught. The rate is
+# over the card's own minutes and says the pad was refused.
 nil = P.rate(offer, {'target': 25, 'costPerMile': 0, 'pad': -offer['minutes']})
-eq('no time left is not a verdict', nil['ready'], False)
-eq('...and not a state either', nil['state'], 'empty')
+eq('a pad that cancels the trip is refused', nil['refused'], ['pad'])
+eq("...and the rate is over the card's own minutes", nil['minutes'], offer['minutes'])
 neg = P.rate(offer, {'target': 25, 'costPerMile': 0, 'pad': -offer['minutes'] - 10})
-eq('nor is negative time', neg['ready'], False)
+eq('nor does a pad past it make negative time', neg['minutes'], offer['minutes'])
 
 
 # --- a reading that cannot be true --------------------------------------------

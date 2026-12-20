@@ -6585,6 +6585,28 @@ _src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scan_pi.py
 ok_('[idle rate] the loop counts calm as no card, nobody watching and no burst or Dropoff window',
     'idle_rate.see(not card_on_screen and not seen_by and now >= resample_until' in _src)
 
+# --- a setting rate() refuses is reported as what it prices with -------------
+# A costPerMile of -0.30 in config.json was ADDED to the pay. rate_settings now
+# refuses it, so the figure GET /api/settings shows must be the 0 the scanner
+# prices with — not the -0.30 in the file — and the log must say which setting
+# was refused, once, by name.
+import contextlib, io
+_rs_said, _rs_log = [], SP.log
+SP.log = lambda m: _rs_said.append(m)
+_rs_out = io.StringIO()
+with contextlib.redirect_stdout(_rs_out):
+    SP.emit_settings({'costPerMile': -0.30, 'pad': 2})
+    SP.emit_settings({'costPerMile': 0.30})
+SP.log = _rs_log
+_rs_lines = [json.loads(l) for l in _rs_out.getvalue().splitlines() if l.strip()]
+eq('a refused cost per mile is reported as the 0 it prices with',
+   _rs_lines[0]['settings']['costPerMile'], 0)
+eq('...and a good one as itself', _rs_lines[1]['settings']['costPerMile'], 0.30)
+eq('the log names the refused setting once',
+   [m for m in _rs_said if 'refused' in m and 'costPerMile' in m].__len__(), 1)
+eq('...and not the pad, which was fine', any('pad' in m.split(':')[1].split('(')[0]
+                                             for m in _rs_said), False)
+
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d main-loop checks passed' % ok)
 sys.exit(1 if bad else 0)

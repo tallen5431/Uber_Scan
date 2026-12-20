@@ -48,6 +48,18 @@ function value(v) {
   eq('round2 / ' + c.name, P.round2(value(c.in)), c.expect);
 });
 
+/* The settings a verdict is judged with, after the ones no driver means are
+   refused: a minus sign on a cost, a pad or a per-item allowance, a band
+   outside 0..100. See rateSettings. */
+(cases.coerce && cases.coerce.rateSettings ? cases.coerce.rateSettings : []).forEach(function (c) {
+  var got = P.rateSettings(c.in);
+  Object.keys(c.expect).forEach(function (k) {
+    if (Array.isArray(c.expect[k])) eq('rateSettings / ' + c.name + ' / ' + k,
+                                       JSON.stringify(got[k]), JSON.stringify(c.expect[k]));
+    else eq('rateSettings / ' + c.name + ' / ' + k, got[k], c.expect[k]);
+  });
+});
+
 (cases.coerce ? cases.coerce.doubt : []).forEach(function (c) {
   eq('doubt / ' + c.name,
      P.doubt(value(c.pay), value(c.minutes), value(c.miles)), c.expect);

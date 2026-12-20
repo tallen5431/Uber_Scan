@@ -7318,13 +7318,47 @@ def doubt(pay, minutes, miles=None):
     return None
 
 
+def rate_settings(settings=None):
+    """The five settings rate() judges with, and the names of any refused.
+
+    setting() takes anything that reads as a number, which a hand-edited
+    config.json needs — but some numbers are no more a setting than "abc" is,
+    and each of these four went straight into the rate in the driver's favour:
+    a costPerMile of -0.30 ADDED thirty cents a mile to the pay ($16 for 30
+    minutes and 12 miles: $39.20/hr, ACCEPT, against $24.80 with the cost
+    charged), a negative pad or secondsPerItem shortened the trip the rate is
+    divided by, and a band over 100 put the CLOSE CALL floor below zero, so
+    nothing was ever a PASS. A minus sign typed by mistake turns them on.
+
+    A refused pad, secondsPerItem or band takes its default. A refused
+    costPerMile is NOT taken as 0 and left at that: the driver plainly meant to
+    charge something, so the rate is reported as uncosted — a ceiling, capped
+    at CLOSE CALL, exactly as when the distance cannot be read. The target is
+    left alone: 0 is a deliberate "show me everything" (the corpus holds it),
+    and a target below zero only goes further the same way.
+    """
+    s = settings or {}
+    got = {k: setting(s.get(k), DEFAULT_SETTINGS[k]) for k in DEFAULT_SETTINGS}
+    refused = []
+    for k in ('costPerMile', 'pad', 'secondsPerItem'):
+        if got[k] < 0:
+            refused.append(k)
+            got[k] = DEFAULT_SETTINGS[k]
+    if not 0 <= got['band'] <= 100:
+        refused.append('band')
+        got['band'] = DEFAULT_SETTINGS['band']
+    got['refused'] = refused
+    return got
+
+
 def rate(parsed, settings=None):
     s = settings or {}
-    target = setting(s.get('target'), DEFAULT_SETTINGS['target'])
-    band = setting(s.get('band'), DEFAULT_SETTINGS['band'])
-    cost_per_mile = setting(s.get('costPerMile'), DEFAULT_SETTINGS['costPerMile'])
-    pad = setting(s.get('pad'), DEFAULT_SETTINGS['pad'])
-    seconds_per_item = setting(s.get('secondsPerItem'), DEFAULT_SETTINGS['secondsPerItem'])
+    rs = rate_settings(s)
+    target = rs['target']
+    band = rs['band']
+    cost_per_mile = rs['costPerMile']
+    pad = rs['pad']
+    seconds_per_item = rs['secondsPerItem']
 
     if not parsed['complete']:
         return {'ready': False, 'state': 'empty'}
@@ -7409,7 +7443,7 @@ def rate(parsed, settings=None):
     # the honest answer to "this might clear your line and I cannot tell": the
     # driver still sees the rate, the addresses and the arithmetic, and decides.
     # What they do not get is a green light the arithmetic cannot support.
-    uncosted = cost_per_mile > 0 and cost == 0
+    uncosted = (cost_per_mile > 0 and cost == 0) or 'costPerMile' in rs['refused']
 
     per_hour = net / (minutes / 60.0)
     floor = target * (1 - band / 100.0)
@@ -7509,6 +7543,10 @@ def rate(parsed, settings=None):
         # display can say which it is showing rather than leaving two different
         # kinds of number looking identical.
         'uncosted': uncosted,
+        # Which settings were refused for this verdict (see rate_settings), so
+        # the scanner can say so once rather than the driver wondering why a
+        # cost they set never comes off.
+        'refused': rs['refused'],
         'state': ('doubt' if why else
                   # An upper bound may not clear a net target. Capped, not
                   # demoted further: below the floor it is still 'no'.

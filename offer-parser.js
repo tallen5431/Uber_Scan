@@ -4723,13 +4723,38 @@
     return null;
   }
 
+  // The five settings rate() judges with, and the names of any refused. The
+  // twin of offer_parser.rate_settings, which says why at length: a minus sign
+  // typed by mistake in config.json ADDED a costPerMile to the pay ($16, 30
+  // min, 12 mi: $39.20/hr ACCEPT against $24.80 charged), shortened the trip
+  // through pad or secondsPerItem, or with a band over 100 put the CLOSE CALL
+  // floor below zero. A refused pad, secondsPerItem or band takes its default;
+  // a refused costPerMile leaves the rate uncosted — a ceiling, capped at CLOSE
+  // CALL. The target is left alone: 0 is a deliberate "show me everything".
+  function rateSettings(settings) {
+    var s = settings || {};
+    var got = {}, refused = [];
+    Object.keys(DEFAULT_SETTINGS).forEach(function (k) {
+      got[k] = setting(s[k], DEFAULT_SETTINGS[k]);
+    });
+    ['costPerMile', 'pad', 'secondsPerItem'].forEach(function (k) {
+      if (got[k] < 0) { refused.push(k); got[k] = DEFAULT_SETTINGS[k]; }
+    });
+    if (!(got.band >= 0 && got.band <= 100)) {
+      refused.push('band'); got.band = DEFAULT_SETTINGS.band;
+    }
+    got.refused = refused;
+    return got;
+  }
+
   function rate(parsed, settings) {
     var s = settings || {};
-    var target = setting(s.target, DEFAULT_SETTINGS.target);
-    var band = setting(s.band, DEFAULT_SETTINGS.band);
-    var costPerMile = setting(s.costPerMile, DEFAULT_SETTINGS.costPerMile);
-    var pad = setting(s.pad, DEFAULT_SETTINGS.pad);
-    var secondsPerItem = setting(s.secondsPerItem, DEFAULT_SETTINGS.secondsPerItem);
+    var rs = rateSettings(s);
+    var target = rs.target;
+    var band = rs.band;
+    var costPerMile = rs.costPerMile;
+    var pad = rs.pad;
+    var secondsPerItem = rs.secondsPerItem;
 
     if (!parsed.complete) return { ready: false, state: 'empty' };
 
@@ -4808,7 +4833,7 @@
     //
     // The verdict is capped rather than the number withheld: CLOSE CALL is the
     // honest answer to "this might clear your line and I cannot tell".
-    var uncosted = costPerMile > 0 && cost === 0;
+    var uncosted = (costPerMile > 0 && cost === 0) || rs.refused.indexOf('costPerMile') >= 0;
     var net = parsed.pay - cost;
 
     var perHour = net / (minutes / 60);
@@ -4908,6 +4933,8 @@
       // display can say which it is showing rather than leaving two different
       // kinds of number looking identical.
       uncosted: uncosted,
+      // Which settings were refused for this verdict (see rateSettings).
+      refused: rs.refused,
       state: why ? 'doubt'
            // An upper bound may not clear a net target. Capped, not demoted
            // further: below the floor it is still 'no'.
@@ -4923,7 +4950,7 @@
   // test.
   return { parse: parse, rate: rate, normalize: normalize, lineStarts: lineStarts,
            toNumber: toNumber, payIsPrinted: payIsPrinted,
-           setting: setting, doubt: doubt, round2: round2,
+           setting: setting, rateSettings: rateSettings, doubt: doubt, round2: round2,
            DOUBT_REASONS: DOUBT_REASONS,
            TYPED_DOUBT_REASONS: TYPED_DOUBT_REASONS,
            DEFAULT_SETTINGS: DEFAULT_SETTINGS,
