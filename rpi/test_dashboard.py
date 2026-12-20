@@ -942,8 +942,8 @@ const framed = (page) => page.waitForFunction(
           .map((a) => [a.textContent.trim(), a.getAttribute('href')]),
         waysLast: !!sheet.lastElementChild && sheet.lastElementChild.id === 'moreWays',
         offers: document.getElementById('toOffers').getAttribute('href'),
-        link: (sheet.querySelector('a') || {}).getAttribute
-          ? sheet.querySelector('a').getAttribute('href') : null,
+        link: (sheet.querySelector('.m-conn a') || {}).getAttribute
+          ? sheet.querySelector('.m-conn a').getAttribute('href') : null,
         bar: [].slice.call(document.querySelector('.bottombar').children)
           .filter(shown).length,
       };
@@ -3290,11 +3290,19 @@ const framed = (page) => page.waitForFunction(
     // ...and a picture gone for longer than FULL_LOST_MS still takes it down.
     const lostMs = Number((/var FULL_LOST_MS = (\d+);/.exec(src) || [])[1]);
     f.lostMs = lostMs;
-    await page.route('**/api/frame.jpg*', (r) => r.abort());
+    // The stream too: since a stream's first frame gives its tries back
+    // (STREAM_AGAIN_MS), a stream that still answers comes straight back, and
+    // that is a picture, not one gone.
+    // The page's clock is fake and the network is not: the stream's two tries
+    // and the first still fail in real time, then the clock runs past
+    // FULL_LOST_MS, and the next still's failure lands on the far side of it.
+    await page.route('**/api/frame.*', (r) => r.abort());
     await page.evaluate(() => document.getElementById('view').dispatchEvent(new Event('error')));
+    await page.waitForTimeout(800);
     await tick(lostMs + 2500);
+    await page.waitForTimeout(800);
     f.lost = await look();
-    await page.unroute('**/api/frame.jpg*');
+    await page.unroute('**/api/frame.*');
     out.full[panel[0]] = f;
     await page.close();
     await ctx.close();
@@ -4202,6 +4210,42 @@ const framed = (page) => page.waitForFunction(
     const given0 = asked.given;
     await page.waitForTimeout(2000);
     out.noFrame = { refused: refused, given: asked.given - given0, backMs: backMs, w: backW };
+    await page.close();
+    await ctx.close();
+  }
+
+  // --- a lost first status, and a stream the browser gave up on -----------
+  stage = 'a lost first status, and a stream the browser gave up on';
+  //
+  // The first /api/status a 503, as a server mid-restart answers: the seed
+  // was asked once with no check on the answer, and the panel kept no record
+  // and no build for the shift. Then the stream closed for good (readyState 2,
+  // what EventSource does after an answer that is not a stream): nothing ever
+  // opened it again. Both are asked again now, on a timer.
+  {
+    const ctx = await browser.newContext({ viewport: { width: 800, height: 480 } });
+    const page = await ctx.newPage();
+    await page.addInitScript(STUB.replace('REPLAY_BODY', 'null')
+      + 'window.__esMade = 0; (function () { var E = window.EventSource;'
+      + ' window.EventSource = function (u) { window.__esMade++; return new E(u); }; })();');
+    const asks = { status: 0 };
+    await page.route('**/api/status*', (route) => {
+      asks.status++;
+      if (asks.status === 1) return route.fulfill({ status: 503, body: 'restarting' });
+      return route.continue();
+    });
+    await page.goto(base + '/live.html', { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await page.waitForFunction('window.__es !== undefined', null, { timeout: 10000 })
+              .catch(() => {});
+    await page.waitForTimeout(3500);
+    const afterSeed = asks.status;
+    await page.waitForTimeout(2500);
+    const settled = asks.status;
+    const made0 = await page.evaluate(() => window.__esMade);
+    await page.evaluate(() => { window.__es.readyState = 2; window.__es.onerror({}); });
+    await page.waitForTimeout(2600);
+    const made1 = await page.evaluate(() => window.__esMade);
+    out.lostSeed = { afterSeed: afterSeed, settled: settled, made0: made0, made1: made1 };
     await page.close();
     await ctx.close();
   }
@@ -8355,10 +8399,11 @@ const framed = (page) => page.waitForFunction(
   // element of the card each time, and the browser laid the card out again
   // for words that had not changed. Ten readings of one card with an order
   // in the car, its pair line and its notices, and the layouts counted
-  // (CDP's LayoutCount, a frame after each). Then the two links on this
-  // panel a driver presses — ⤳ route on the pair line, and the status link
-  // in "…" — pressed down, a message or the tick landing, and let go: a
-  // link made new between the two was a press that went nowhere.
+  // (CDP's LayoutCount, a frame after each). Then the link on this panel a
+  // driver presses — ⤳ route on the pair line — pressed down, a message or
+  // the tick landing, and let go: a link made new between the two was a
+  // press that went nowhere. (The status link in "…" was the other; it is
+  // words now, a kiosk having no way back from raw JSON.)
   {
     const ctx = await browser.newContext({ viewport: { width: 1024, height: 600 },
                                            deviceScaleFactor: 1 });
@@ -8422,24 +8467,6 @@ const framed = (page) => page.waitForFunction(
       moved: await across('#stack .maplink', () => push(Object.assign({}, reading, {
         stack: Object.assign({}, stack, { best: 29.1 }) })), opened),
       tick: await across('#stack .maplink', () => page.waitForTimeout(1100), opened),
-    };
-    // ...and the status link in "…", counted at the document before the
-    // page sees the click, and kept from navigating the panel away.
-    await page.click('#more', { timeout: 5000 }).catch(() => {});
-    await page.waitForTimeout(150);
-    await page.evaluate(() => {
-      window.__statusClicks = 0;
-      document.addEventListener('click', (e) => {
-        if (e.target && e.target.closest && e.target.closest('#moreSheet a')) {
-          window.__statusClicks++;
-          e.preventDefault();
-        }
-      }, true);
-    });
-    const clicked = () => page.evaluate(() => window.__statusClicks);
-    out.statusPress = {
-      beat: await across('#moreSheet .m-conn a', () => push({ alive: true, at: Date.now() }), clicked),
-      tick: await across('#moreSheet .m-conn a', () => page.waitForTimeout(1100), clicked),
     };
     await page.close();
     await ctx.close();
@@ -9864,8 +9891,6 @@ try:
     eq('⤳ route pressed across a reading, a reading that moves the line, and the tick: '
        'each press opens the route', got.get('routePress'),
        {'reading': 1, 'moved': 1, 'tick': 1})
-    eq('the status link in "…" pressed across a beat and the tick: each press arrives',
-       got.get('statusPress'), {'beat': 1, 'tick': 1})
 
     # --- Leaflet that will not load ----------------------------------------
     _nl = got.get('noLeaflet') or {}
@@ -11007,12 +11032,14 @@ try:
     ok_('..."…" on the row, not on the bar', _s.get('more'))
     eq('...and the bar as it was', _s.get('bar'), 4)
     _o = _sr.get('open') or {}
-    eq('"…" opens the whole of the row: the connection, as a link, and the '
+    # The connection is words, not a link: /api/status was raw JSON with no
+    # way back on a kiosk that has no back button.
+    eq('"…" opens the whole of the row: the connection, as words, and the '
        'shift line in full',
        (_o.get('sheet'), _o.get('expanded'), _o.get('lines'), _o.get('link')),
        (True, 'true', ['scanner reading',
                        '\u2713 7 for $86 net \u00b7 $13/hr an offer \u00b7 70 offers '
-                       '\u00b7 13 set aside'], '/api/status'))
+                       '\u00b7 13 set aside'], None))
     eq('...a second press puts it away', ((_sr.get('closed') or {}).get('sheet'),
                                           (_sr.get('closed') or {}).get('expanded')),
        (False, 'false'))
@@ -11036,14 +11063,14 @@ try:
     eq('...with the separator back in front of the figures', _q.get('sep'), '"\u00b7\u00a0"')
     _cp = _sr.get('connPressed') or {}
     eq('a press on the connection\'s words opens the "…" sheet and stays on the panel, '
-       'the status link first on the sheet (%r)' % _cp.get('url'),
+       'its words first on the sheet, not a link (%r)' % _cp.get('url'),
        (_cp.get('sheet'), _cp.get('connExpanded'), (_cp.get('url') or '').endswith('/live.html'),
         _cp.get('link'),
         # The words, not their seconds: "nothing from the scanner for 15s"
         # ticks over between the two looks on a busy machine (the full-screen
         # round's run, 5 Dec 2026: the only check of 2814 that failed).
         re.sub(r'\d+', 'N', (_cp.get('lines') or [''])[0]) == re.sub(r'\d+', 'N', _q.get('connText') or '')),
-       (True, 'true', True, '/api/status', True))
+       (True, 'true', True, None, True))
     eq('held open by a press, the sheet goes when a new card arrives',
        ((_sr.get('heldForCard') or {}).get('sheet'), (_sr.get('newCard') or {}).get('sheet')),
        (True, False))
@@ -12028,6 +12055,13 @@ try:
         (_nf.get('w') or 0) > 0 and (_nf.get('backMs') or 99999) <= 3000)
     ok_('[no frame] ...and from then at the stills\' own rate (%r in two seconds)'
         % _nf.get('given'), (_nf.get('given') or 0) >= 8)
+
+    # --- a lost first status, and a stream the browser gave up on --------
+    _ls = got.get('lostSeed') or {}
+    eq('a first status lost to a 503 is asked again, once, and then left alone '
+       '(%r)' % _ls, (_ls.get('afterSeed'), _ls.get('settled')), (2, 2))
+    eq('a stream the browser closed for good is built again within the backoff\'s '
+       'first two seconds (%r)' % _ls, (_ls.get('made0'), _ls.get('made1')), (1, 2))
 
     # --- a reading with no verdict, and what it did read -----------------
     #

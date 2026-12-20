@@ -624,8 +624,8 @@
      navigation round, Dec 2026). They were a link to the raw JSON, and in the
      car's kiosk browser a page of JSON has no way back but a keyboard: one
      press on the row's smallest words stranded the panel. The sheet already
-     says the same words with the status link under them (fillMore), so that
-     link is one press further on and nothing is lost. A button drawn as the
+     says the same words (fillMore); since the review of Dec 2026 they are
+     words there too, for the same reason — the JSON is for SSH, not the car. A button drawn as the
      link was — the row's grey, a dotted underline, no box — so the row is
      laid out exactly as before. */
   #conn {
@@ -2273,11 +2273,11 @@
     <pre id="rawText"></pre>
   </details>
 
-  <!-- The status link lives with the connection state rather than in the
-       bottom bar, which holds six and spends them on what is needed
-       mid-shift. It is raw JSON for diagnosing a rig, so since Dec 2026 it is
-       on the "…" sheet, under the connection's words; the words on the row
-       open that sheet (see #conn in the stylesheet). -->
+  <!-- The connection state in words, rather than in the bottom bar, which
+       holds six and spends them on what is needed mid-shift. The words on the
+       row open the "…" sheet (see #conn in the stylesheet). It used to carry
+       a link to /api/status, raw JSON for diagnosing a rig; on a kiosk with
+       no back button that was a dead end, so it is read over SSH instead. -->
   <!-- The verdict is the content of this page and it changes without a
        navigation, a focus move or anything else assistive tech notices.
        `atomic` because "ACCEPT $25.3" is one statement, not two updates. -->
@@ -2328,7 +2328,7 @@
        Not 52px, which every control on the bar is held to. Those are pressed
        at a red light; this is pressed parked, with the mouse, to keep a
        picture, and the status link beside it is the same kind of target. -->
-  <div class="connbar"><span class="dot" id="dot"></span><button type="button" id="conn" aria-controls="moreSheet" aria-expanded="false" title="Everything the status row has to say, with the status link">connecting…</button><span id="health" hidden></span><span id="shift" hidden></span><button type="button" id="snap" title="Snap: keep a picture of the rig's own screen, on the rig, to share. They are listed on the offers page under 📷 Snaps."><svg class="cam" viewBox="0 0 20 16" aria-hidden="true" focusable="false"><path d="M2.5 4.5h3.2l1.6-2h5.4l1.6 2h3.2v9h-15z"/><circle cx="10" cy="9" r="3"/></svg><span class="word"> Snap</span></button><button type="button" id="more" aria-expanded="false" aria-controls="moreSheet" aria-label="Everything the status row has to say" title="Everything the status row has to say">…</button></div>
+  <div class="connbar"><span class="dot" id="dot"></span><button type="button" id="conn" aria-controls="moreSheet" aria-expanded="false" title="Everything the status row has to say">connecting…</button><span id="health" hidden></span><span id="shift" hidden></span><button type="button" id="snap" title="Snap: keep a picture of the rig's own screen, on the rig, to share. They are listed on the offers page under 📷 Snaps."><svg class="cam" viewBox="0 0 20 16" aria-hidden="true" focusable="false"><path d="M2.5 4.5h3.2l1.6-2h5.4l1.6 2h3.2v9h-15z"/><circle cx="10" cy="9" r="3"/></svg><span class="word"> Snap</span></button><button type="button" id="more" aria-expanded="false" aria-controls="moreSheet" aria-label="Everything the status row has to say" title="Everything the status row has to say">…</button></div>
   <!-- ...and what "…" opens: the status row in full, over the foot of the
        verdict pane. See fillMore.
 
@@ -5560,7 +5560,7 @@
   // connection has to say still is, in words, beside the dot it turned red.
   // The takings and the median stay; the rest is one press away on "…", a
   // sheet over the foot of the card with the whole of what the row knows:
-  // the connection in words with the status link, the rig's own note, and
+  // the connection in words, the rig's own note, and
   // the shift line in full. Not on the bar (it holds six): on the row, like
   // 📷, at no height.
   var shiftFull = '';
@@ -5574,11 +5574,14 @@
   var toOffers = document.getElementById('toOffers');
   var wayInCar = document.getElementById('wayInCar');
 
-  // The connection's line, with its link to /api/status, made once and kept
-  // first on the sheet: fillMore runs on every message and every tick, and a
-  // link made new each time was gone between a press and its release — the
-  // same fault as the pair line's route link (showRoute). Its words change in
-  // place; the lines after it are drawn again when what they say moves.
+  // The connection's line, made once and kept first on the sheet: fillMore
+  // runs on every message and every tick, and its words change in place; the
+  // lines after it are drawn again when what they say moves.
+  //
+  // Words, not a link. It was a link to /api/status, and on the car's kiosk —
+  // no address bar, no back button — a press put the panel on a page of raw
+  // JSON with no way back but a reboot. The figures it led to are the ones
+  // the sheet already says in words.
   var moreConn = null, moreLink = null;
   function fillMore() {
     // The row moves with what the sheet says (the connection, the note), so
@@ -5588,8 +5591,7 @@
     if (!moreConn) {
       moreConn = document.createElement('div');
       moreConn.className = 'm-conn';
-      moreLink = document.createElement('a');
-      moreLink.href = '/api/status';
+      moreLink = document.createElement('span');
       moreConn.appendChild(moreLink);
     }
     if (moreSheet.firstChild !== moreConn) moreSheet.insertBefore(moreConn, moreSheet.firstChild);
@@ -6812,16 +6814,41 @@
     });
   }
 
+  /* The stream, built again when the browser gives up on it.
+   *
+   * EventSource retries by itself after a dropped connection — but not after an
+   * answer that is not a stream: a 502 from a server mid-restart, or a proxy's
+   * error page, closes it for good (readyState CLOSED) and nothing ever opens
+   * it again. The panel then sat on its last verdict with the dot off until
+   * someone reloaded it, which in the car is nobody. So a closed stream is
+   * rebuilt on a backoff that starts at two seconds and settles at thirty, and
+   * at once when the tab comes back into view. Counted across rebuilds, so the
+   * open after one is a reconnect and reseeds the record like any other. */
+  var STREAM_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000];
+  var streamSrc = null, streamOpened = 0, streamRetry = 0, streamTimer = null;
+  function streamAgain(now) {
+    if (streamTimer) { if (!now) return; clearTimeout(streamTimer); }
+    var wait = now ? 0 : STREAM_BACKOFF_MS[Math.min(streamRetry, STREAM_BACKOFF_MS.length - 1)];
+    if (!now) streamRetry += 1;
+    streamTimer = setTimeout(function () { streamTimer = null; connect(); }, wait);
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden && streamSrc && streamSrc.readyState === 2) streamAgain(true);
+  });
+
   function connect() {
-    var src = new EventSource('/api/events');
-    var opened = 0;
+    if (streamSrc) { try { streamSrc.close(); } catch (e) {} }
+    var src = streamSrc = new EventSource('/api/events');
     src.onopen = function () {
       socketUp = true;
+      streamRetry = 0;
       showConnection();
-      // Every open after the first is a reconnect (EventSource's own retry):
-      // see reseedRecord.
-      opened += 1;
-      if (opened > 1) reseedRecord();
+      // Every open after the first is a reconnect (EventSource's own retry,
+      // or streamAgain's): see reseedRecord.
+      streamOpened += 1;
+      if (streamOpened > 1) reseedRecord();
+      // ...and a load whose first status was lost is seeded now. See seedStatus.
+      if (!statusSeeded) seedStatus(0);
     };
     src.onmessage = function (e) {
       var msg;
@@ -6839,7 +6866,7 @@
       // heartbeat four seconds ago — on "nothing from the scanner for 300s"
       // with the dot off and the picture dimmed, until the next heartbeat.
       // The seed from /api/status already knows when the scanner last spoke.
-      if (!msg.replay) seenAt = Date.now();
+      if (!msg.replay) { seenAt = Date.now(); liveHeard = true; }
       // ...and a live message from the scanner is the scanner running,
       // whatever the snapshot said. `scannerState` was taken once, from
       // /api/status at load, and a page opened in the seconds the server
@@ -7164,8 +7191,11 @@
       showConnection();
     };
     src.onerror = function () {
+      if (src !== streamSrc) return;
       socketUp = false;
       showConnection();
+      // 2 is EventSource.CLOSED: the browser will not retry this one.
+      if (src.readyState === 2) streamAgain(false);
     };
   }
 
@@ -7181,10 +7211,29 @@
   // The server sends how old it is rather than when it happened, because a Pi
   // has no real-time clock and subtracting its idea of now from this browser's
   // is exactly the arithmetic the message handler below already refuses to do.
-  fetch('/api/status').then(function (r) { return r.json(); }).then(function (s) {
+  //
+  // Asked again when it fails. It was asked once, with no check on the answer:
+  // a page loaded in the seconds a server restarts (or against a proxy's error
+  // page) got no offer on record, no order in the car and no build, and kept
+  // that blank for the whole shift while the stream ran beside it. A failure is
+  // retried on RESEED_RETRY_MS, and an open of the stream asks again until one
+  // lands. A retry that lands after the stream has spoken does not put its
+  // older reading over a live one (liveHeard), nor its record over a newer one
+  // (recordSeq), the guard reseedRecord keeps.
+  var statusSeeded = false, statusAsking = false, liveHeard = false;
+  function seedStatus(tries) {
+    if (statusSeeded || statusAsking) return;
+    statusAsking = true;
+    var seq = recordSeq;
+  fetch('/api/status').then(function (r) {
+    if (!r.ok) throw new Error('status ' + r.status);
+    return r.json();
+  }).then(function (s) {
+    statusAsking = false;
+    statusSeeded = true;
     // The build this page came from (buildReload).
     buildSeen(s);
-    if (s.last) {
+    if (s.last && !liveHeard) {
       last = s.last;
       readAt = Date.now() - age(s.lastAgeMs);
       if (s.last.ready) cardReadAt = readAt;
@@ -7193,16 +7242,18 @@
     // page loaded against a stopped scanner showed a live connection dot over
     // a frozen picture, because the fetch that proved the *web server* was up
     // was taken as proof the camera was.
-    if (s.heardAgeMs !== undefined && s.heardAgeMs !== null) {
+    if (liveHeard) {
+      // the stream's own clock already stands
+    } else if (s.heardAgeMs !== undefined && s.heardAgeMs !== null) {
       seenAt = Date.now() - age(s.heardAgeMs);
     } else if (s.last) {
       seenAt = readAt;
     }
-    if (s.status) phase = s.status;
+    if (s.status && !liveHeard) phase = s.status;
     // The offer on record survives a reload and a dropped socket, which is the
     // normal case rather than the odd one: the driver accepts on the phone, the
     // card goes, and only then do they look at this screen.
-    if (s.offer && s.offer.id) {
+    if (s.offer && s.offer.id && seq === recordSeq) {
       onRecord = s.offer;
       // ...and whether it has already been marked. Without this the button was
       // page-local: mark an offer, reload the panel, and it offered to mark it
@@ -7246,9 +7297,22 @@
     }
     showDest();
     scannerState = s.scanner || null;
+    // ...but a live message is the scanner running, whatever this older
+    // answer says (the same rule onmessage applies).
+    if (liveHeard && scannerState && scannerState.enabled) {
+      scannerState.running = true;
+      scannerState.error = null;
+    }
     render();
     showConnection();
-  }).catch(function () {});
+  }).catch(function () {
+    statusAsking = false;
+    if (tries < RESEED_RETRY_MS.length) {
+      setTimeout(function () { seedStatus(tries + 1); }, RESEED_RETRY_MS[tries]);
+    }
+  });
+  }
+  seedStatus(0);
 
   /* The camera view, streamed where that works and polled where it does not.
    *
@@ -7325,7 +7389,12 @@
   // A read on the Pi holds a still for a second or two; ten is a picture gone.
   var FULL_LOST_MS = 10000;
   var lastFrameAt = 0;
-  var FRAME_GAP = 30;          // a floor for the fallback, so it cannot spin
+  // A floor for the fallback, so it cannot spin. 60, not 30: a still every
+  // 30 ms was a fetch, a file read and a decode as fast as the rig could
+  // answer, on the Pi that is also reading the card, for a picture the driver
+  // glances at. 60 is the gap the polling had when it was measured at 13.7
+  // frames a second, and stills are now a stopgap (see STREAM_AGAIN_MS).
+  var FRAME_GAP = 60;
   /* ...and the gap when the stills themselves fail. A 404 is answered at once,
      so 30 ms between failures was the floor and nothing else: a rig with no
      frame file — the camera unplugged, the scanner not started — was asked
@@ -7338,6 +7407,14 @@
   var frameMisses = 0;
   var streaming = false;
   var streamTried = 0;
+  /* How long the pane stays on stills before it tries the stream again. Two
+     failed tries sent it to stills for the rest of the shift, and the tries
+     were never given back: a stream that ran all evening and dropped twice —
+     a scanner restart each time, the ordinary cause — was enough. Now the
+     first frame of a stream gives them back, and from stills the stream is
+     tried again once a minute while the picture is in view. */
+  var STREAM_AGAIN_MS = 60000;
+  var stillsSince = 0;
   var framePending = false;
   var watchdog = null;
   // Whether the stream was running when the map took the pane, so it can be
@@ -7400,7 +7477,11 @@
   function startStream() {
     streaming = true;
     streamTried++;
-    view.src = streamUrl();
+    // A fresh address each try. Set to the address it already holds, the
+    // browser may keep the picture it has and ask for nothing, so a "retry"
+    // after a stream that broke without a broken image (a scanner restarted
+    // under it) left the last frame up, frozen, looking live.
+    view.src = streamUrl() + '&n=' + Date.now();
     // If nothing renders at all, the stream is not working here — whatever the
     // reason — and a still every 30ms is a great deal better than a blank box.
     clearTimeout(watchdog);
@@ -7411,6 +7492,7 @@
 
   function fallBackToStills() {
     streaming = false;
+    stillsSince = Date.now();
     clearTimeout(watchdog);
     watchdog = null;
     framePending = false;
@@ -7438,7 +7520,13 @@
     framePending = false;
     var gap = frameMisses ? Math.min(FRAME_GAP_DOWN, FRAME_GAP * Math.pow(2, frameMisses))
                           : FRAME_GAP;
-    if (!streaming && !document.hidden) setTimeout(refreshView, gap);
+    if (streaming || document.hidden) return;
+    if (viewMode !== 'map' && stillsSince && Date.now() - stillsSince >= STREAM_AGAIN_MS) {
+      stillsSince = 0;
+      streamTried = 0;
+      return startStream();
+    }
+    setTimeout(refreshView, gap);
   }
 
   view.addEventListener('load', function () {
@@ -7455,6 +7543,9 @@
     // is exercised on every frame that lands after the switch.
     if (viewMode !== 'map') sawAFrame();
     frameMisses = 0;
+    // A stream's first frame: it works here, so its tries are given back.
+    // See STREAM_AGAIN_MS. The blank pixel is not a frame of anything.
+    if (streaming && view.naturalWidth > 1) streamTried = 0;
     if (!streaming) frameDone();
   });
   view.addEventListener('error', function () {
