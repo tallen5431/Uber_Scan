@@ -1772,12 +1772,37 @@ def start_camera(cfg, exposure_us, gain, lens):
     # Pin the sensor mode explicitly. Left to itself picamera2 picks a mode from
     # the requested size, and on this sensor a smaller pick silently crops the
     # field of view — which moves the phone out of the calibrated quad.
-    cam.configure(cam.create_video_configuration(
-        main={'size': main_size, 'format': 'RGB888'},
-        lores={'size': LORES, 'format': 'YUV420'},
-        raw={'size': main_size},
-        buffer_count=CAMERA_BUFFERS,
-    ))
+    #
+    # ...by the sensor's own output size, with no raw stream, where picamera2
+    # can (the owner's profile of 19 Dec 2026). picamera2 syncs every buffer
+    # of every completed request, on all thirty frames a second: on the rig
+    # that sync (dmaallocator's __enter__ and __exit__) was most of what
+    # picamera2's listening thread did, 6.7% of one core, and the loop's
+    # busiest line, and the raw stream was 5MB of the 18MB synced each
+    # frame, read by nothing here. It was asked
+    # for only to pin the mode, which `sensor` does by the same size. The mode
+    # picamera2 then picked is checked; a picamera2 without `sensor`, or a
+    # mode of any other size, is configured as before with the raw stream.
+    try:
+        cam.configure(cam.create_video_configuration(
+            main={'size': main_size, 'format': 'RGB888'},
+            lores={'size': LORES, 'format': 'YUV420'},
+            raw=None,
+            sensor={'output_size': main_size},
+            buffer_count=CAMERA_BUFFERS,
+        ))
+        picked = ((cam.camera_configuration() or {}).get('sensor') or {}).get('output_size')
+        if picked is None or tuple(picked) != tuple(main_size):
+            raise ValueError('picamera2 picked a %r sensor mode for %r' % (picked, main_size))
+    except Exception as e:                      # noqa: BLE001 — the old way still works
+        log('camera: no raw-free mode (%s: %s); configured with the raw stream as before'
+            % (type(e).__name__, e))
+        cam.configure(cam.create_video_configuration(
+            main={'size': main_size, 'format': 'RGB888'},
+            lores={'size': LORES, 'format': 'YUV420'},
+            raw={'size': main_size},
+            buffer_count=CAMERA_BUFFERS,
+        ))
 
     cam.start()
     time.sleep(1.0)
@@ -4303,6 +4328,82 @@ class Held(object):
         return None
 
 
+# FIFTEEN FRAMES A SECOND WHILE NOTHING IS HAPPENING (the owner's profile of 19
+# Dec 2026, a broader sweep: scan_pi.py the Pi's biggest user, and about 37% of
+# one core of it the camera's frames themselves at thirty a second — picamera2
+# syncing each one's buffers, copying its preview, the motion and stall
+# watches). Most of a shift is a phone with no offer on it and nobody looking
+# at the phone or scene view, and none of that needs a frame every 33ms: an
+# offer is up for tens of seconds and the motion gate still sees it arrive and
+# settle at fifteen, one frame later at worst. So after IDLE_AFTER_S with no
+# card on screen, nobody watching a view, and no resample burst or Dropoff
+# window open, the sensor is asked for IDLE_FPS (FrameDurationLimits), and
+# back to its own fastest the moment any of those changes. The backstop read
+# every IDLE_READ_S does not count as something happening: it takes the frame
+# it was given, and were it to count, the calm would never last its ten
+# seconds. Not where the exposure would not fit in the longer frame (it
+# would be cut short and the picture darker), not on a camera that does not
+# say its frame limits (the suites' fake), and never again in this process
+# once the camera refuses: said once, and thirty a second as before.
+IDLE_FPS = 15
+IDLE_AFTER_S = 10.0
+
+
+class IdleRate(object):
+    """Asks the camera for IDLE_FPS while calm and its fastest otherwise."""
+
+    def __init__(self, cam, exposure_us, say=None, fps=None, after=None):
+        self.cam, self.say = cam, say or (lambda m: None)
+        self.fps = IDLE_FPS if fps is None else fps
+        self.after = IDLE_AFTER_S if after is None else after
+        self.slow = False
+        self.calm_since = None
+        self.fast = None
+        self.changes = 0
+        # Back to what the configuration set (create_video_configuration's
+        # 33333us both ways), never the sensor's whole range, which would let
+        # the frame time wander with the exposure; and slower only inside
+        # what the sensor allows.
+        configured = limits = None
+        try:
+            configured = ((cam.camera_configuration() or {}).get('controls') or {}).get('FrameDurationLimits')
+            limits = (getattr(cam, 'camera_controls', None) or {}).get('FrameDurationLimits')
+        except Exception:                           # noqa: BLE001
+            configured = limits = None
+        frame_us = int(1e6 / self.fps) if self.fps else None
+        if (configured and len(configured) >= 2 and limits and len(limits) >= 2 and frame_us
+                and hasattr(cam, 'set_controls')
+                and int(configured[1]) < frame_us <= int(limits[1])
+                and exposure_us is not None and int(exposure_us) < frame_us * 0.9):
+            self.fast = (int(configured[0]), int(configured[1]))
+            self.idle = (frame_us, frame_us)
+
+    @property
+    def on(self):
+        return self.fast is not None
+
+    def see(self, calm, now):
+        """One look a frame; returns True while the camera is asked for IDLE_FPS."""
+        if not self.on:
+            return False
+        if not calm:
+            self.calm_since = None
+        elif self.calm_since is None:
+            self.calm_since = now
+        want = calm and now - self.calm_since >= self.after
+        if want != self.slow:
+            try:
+                self.cam.set_controls({'FrameDurationLimits': self.idle if want else self.fast})
+            except Exception as e:                  # noqa: BLE001
+                self.say('camera: frame rate could not be changed (%s: %s); thirty a second '
+                         'from here' % (type(e).__name__, e))
+                self.fast = None
+                return False
+            self.slow = want
+            self.changes += 1
+        return self.slow
+
+
 class Repeats(object):
     """Whether each preview frame is the same picture as one of the few before
     it — the stall watch's evidence. See STALL_SAY.
@@ -6681,6 +6782,9 @@ def main():
                  else EX.AutoGain(gain, exposure=exposure_us,
                                   **({'candidates': ladder} if ladder else {})))
     cam = start_camera(cfg, exposure_us, gain, lens)
+    # The longest exposure the run may move to (AutoGain's ladder), not only
+    # the one it starts at: fifteen a second must still hold it.
+    idle_rate = IdleRate(cam, max([int(exposure_us)] + [int(r) for r in (ladder or [])]), say=log)
     if args.save_misses:
         os.makedirs(args.save_misses, exist_ok=True)
     if args.display:
@@ -9568,6 +9672,9 @@ def main():
                                      or now - screen_read_at >= SCREEN_CALM_S),
                     cap=screen_cap, rise=not lite, compose_ms=screen_rate.recent_ms)
                 viewing_phone = bool(args.snapshot) and seen_by and want_view == VIEW_SCREEN
+                # Fifteen a second while nothing is happening (IdleRate).
+                idle_rate.see(not card_on_screen and not seen_by and now >= resample_until
+                              and now >= dropoff_until and not dropoff_asked, now)
                 screen_rate.see(now, viewing_phone)
                 due = args.snapshot and snapshot_due(
                     now, last_snapshot,

@@ -23,6 +23,7 @@ import re
 import sys
 import tempfile
 import time
+import types
 
 import numpy as np
 
@@ -6486,6 +6487,103 @@ ok_('[pay doubt] the premise: $1249 over 20 minutes cannot be true',
 no_('[pay doubt] an impossible payout of the card on record is not a second payout to '
     'check', SP.pay_disagrees(_pd, _pd_read('1249')))
 shutil.rmtree(_pd_dir, ignore_errors=True)
+
+# --- The camera's frames: no raw stream, and fifteen a second while calm ---
+# (the owner's profile of 19 Dec 2026; start_camera and IdleRate, and why).
+class _CfgCam(object):
+    def __init__(self, picks=None, refuse_sensor=False, configured=(33333, 33333),
+                 limits=(100, 1000000, 33333), refuse_controls=False):
+        self.picks, self.refuse_sensor = picks, refuse_sensor
+        self.asked, self.configured, self.sent = [], None, []
+        self._controls = {'FrameDurationLimits': configured} if configured else {}
+        self.camera_controls = {'FrameDurationLimits': limits} if limits else {}
+        self.refuse_controls = refuse_controls
+
+    def create_video_configuration(self, **kw):
+        if self.refuse_sensor and 'sensor' in kw:
+            raise TypeError("unexpected keyword argument 'sensor'")
+        self.asked.append(kw)
+        return kw
+
+    def configure(self, cfg):
+        self.configured = cfg
+
+    def camera_configuration(self):
+        out = {'controls': dict(self._controls)}
+        if self.configured and self.configured.get('sensor') is not None:
+            out['sensor'] = {'output_size': self.picks or self.configured['sensor']['output_size']}
+        return out
+
+    def start(self):
+        pass
+
+    def set_controls(self, c):
+        if self.refuse_controls:
+            raise RuntimeError('no')
+        self.sent.append(dict(c))
+
+
+def _started(cam):
+    fake = types.ModuleType('camera')
+    fake.open_camera = lambda: (cam, {'supported': False, 'reason': 'test'})
+    said, was_cam, was_sleep, was_log = [], sys.modules.get('camera'), time.sleep, SP.log
+    sys.modules['camera'] = fake
+    time.sleep = lambda s: None
+    SP.log = said.append
+    try:
+        SP.start_camera({'capture': {'width': 2328, 'height': 1748}}, 16667, 1.5, None)
+    finally:
+        time.sleep, SP.log = was_sleep, was_log
+        if was_cam is None:
+            sys.modules.pop('camera', None)
+        else:
+            sys.modules['camera'] = was_cam
+    return said
+
+
+_cc = _CfgCam()
+_said = _started(_cc)
+eq('[camera] no raw stream: the mode pinned by the sensor\'s size, configured once',
+   (len(_cc.asked), _cc.configured.get('raw', 'absent'), _cc.configured.get('sensor')),
+   (1, None, {'output_size': (2328, 1748)}))
+ok_('...and nothing said about it', not [m for m in _said if 'raw' in m])
+_cc = _CfgCam(refuse_sensor=True)
+_said = _started(_cc)
+eq('[camera] a picamera2 without `sensor` is configured with the raw stream as before',
+   _cc.configured.get('raw'), {'size': (2328, 1748)})
+ok_('...and says so once (%r)' % _said, len([m for m in _said if 'raw stream as before' in m]) == 1)
+_cc = _CfgCam(picks=(1164, 874))
+_said = _started(_cc)
+eq('[camera] a mode of another size is not kept: the raw stream as before',
+   (_cc.configured.get('raw'), len(_cc.asked)), ({'size': (2328, 1748)}, 2))
+
+_ic = _CfgCam()
+_ir = SP.IdleRate(_ic, 16667, fps=15, after=10)
+ok_('[idle rate] on for a camera that says its frame limits', _ir.on)
+_ir.see(True, 100.0)
+_ir.see(True, 109.9)
+eq('...nothing asked in the first ten seconds of calm', _ic.sent, [])
+eq('...fifteen a second after them', (_ir.see(True, 110.0), _ic.sent[-1:]),
+   (True, [{'FrameDurationLimits': (66666, 66666)}]))
+_ir.see(True, 111.0)
+eq('...asked once, not every frame', len(_ic.sent), 1)
+eq('...and back to what the configuration set the moment calm ends',
+   (_ir.see(False, 112.0), _ic.sent[-1:]), (False, [{'FrameDurationLimits': (33333, 33333)}]))
+_ir.see(True, 113.0)
+eq('...and calm counted again from nought', len(_ic.sent), 2)
+ok_('[idle rate] off where the exposure would not fit the longer frame',
+    not SP.IdleRate(_CfgCam(), 64000, fps=15).on)
+ok_('[idle rate] off on a camera that does not say its limits (the suites\' fake)',
+    not SP.IdleRate(_CfgCam(limits=None), 16667, fps=15).on)
+ok_('[idle rate] off where the sensor cannot go that slow',
+    not SP.IdleRate(_CfgCam(limits=(100, 50000, 33333)), 16667, fps=15).on)
+_said = []
+_ir = SP.IdleRate(_CfgCam(refuse_controls=True), 16667, say=_said.append, fps=15, after=0)
+eq('[idle rate] a camera that refuses: thirty a second from there, said once',
+   (_ir.see(True, 1.0), _ir.on, _ir.see(True, 2.0), len(_said)), (False, False, False, 1))
+_src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'scan_pi.py')).read()
+ok_('[idle rate] the loop counts calm as no card, nobody watching and no burst or Dropoff window',
+    'idle_rate.see(not card_on_screen and not seen_by and now >= resample_until' in _src)
 
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d main-loop checks passed' % ok)
