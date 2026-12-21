@@ -7010,7 +7010,20 @@ function heldEndState(h) {
            // stop, Map view's run and the figure's stops leave them out. On
            // the same three messages, for the same reason: a visit happens
            // between offers.
-           visited: gone };
+           visited: gone,
+           // ...and every pickup pinned and not behind the car, by the text
+           // it was asked as: Map view's pin for a planner line the NucBox
+           // cannot find, where it is the same store (serverPick in
+           // live.html). The owner's snaps of 21 Dec: the Trip Planner read
+           // the store's street as "<n> <street> kwy NV t", which
+           // nothing matches, while this server had the same store pinned
+           // by its card's name; the map drew no pickup, and every DoorDash
+           // offer screened against that order said CAN'T TELL. Drawing and
+           // the figure only, as pickAt is; a few, never the whole list.
+           picks: (Array.isArray(h.pickupPins) ? h.pickupPins : []).filter(function (p) {
+             return p && typeof p.q === 'string' && typeof p.lat === 'number'
+               && typeof p.lon === 'number' && gone.indexOf(p.q) === -1;
+           }).slice(0, 6).map(function (p) { return { q: p.q.slice(0, 120), lat: p.lat, lon: p.lon }; }) };
   // ...and, on a DoorDash order taken off a card with two stores or more (the
   // hold's `stores`), each store in the CARD'S order with its pin, or none
   // yet (heldStoresOf). Absent on every other order, so their beat is the

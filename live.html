@@ -956,6 +956,13 @@
     display: block; width: 48px; height: 48px; line-height: 48px;
     font-size: 26px; text-align: center;
   }
+  /* The restaurant layer's switch (foodButton), under the zoom and the same
+     size: dim while the layer is hidden, violet while it is up. */
+  #liveMap .food-btn {
+    display: block; width: 48px; height: 48px; line-height: 48px;
+    font-size: 24px; text-align: center; text-decoration: none; opacity: .55;
+  }
+  #liveMap .food-btn.on { opacity: 1; background: #5f3dc4; }
   /* A restaurant area's count of places (drawLiveFoodNow): a number on the
      map, never a colour. */
   .food-count span { display: inline-block; transform: translate(-50%, -50%);
@@ -4379,6 +4386,33 @@
     return { at: { lat: at.lat, lon: at.lon, name: q }, n: 1, by: h.endBy };
   }
 
+  /* ...and a held pickup the server pinned where this search found nothing:
+     the same text, or the same STORE — the planner stop's name at the front
+     of a text the server asked (its card's "Velvet Ovenworks & Cafe
+     (Harrowen)" for the planner's "Velvet Ovenworks & Cafe", the suite's
+     invented store). The owner's
+     snaps of 21 Dec: the Trip Planner misread that store's street, the
+     NucBox found nothing for it, and the map drew no pickup and said NO PIN
+     while the server had the store pinned by name — so every offer screened
+     against the order said CAN'T TELL. Exactly one match or none: two of the
+     same name is not this map's to choose between. Drawn, never posted
+     back. */
+  function pickKey(t) {
+    return String(t || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]+/g, '');
+  }
+  function serverPick(q, name) {
+    var h = heldSaid;
+    var picks = h && Array.isArray(h.picks) ? h.picks : [];
+    var key = pickKey(name);
+    var hits = picks.filter(function (e) {
+      if (!e || typeof e.lat !== 'number' || typeof e.lon !== 'number') return false;
+      if (e.q === q) return true;
+      return key.length >= 4 && pickKey(e.q).indexOf(key) === 0;
+    });
+    if (hits.length !== 1) return null;
+    return { at: { lat: hits[0].lat, lon: hits[0].lon, name: name || q }, n: 1, by: 'server' };
+  }
+
   /* ...and where one of its pickups is, found inside the held card's disc as
      its end is: the server does not arm a door within 150 m of one (the
      restaurant guard, pickupNearEnd in server.js). The server now searches
@@ -6931,6 +6965,8 @@
         // ...and its first pickup the server pinned, not yet visited: the
         // run's last rung when nothing else can be drawn (MV.routeLadder).
         heldSaid.pickAt = msg.heldEnd.pickAt || null;
+        // ...and each pickup it pinned, by the text it asked (serverPick).
+        heldSaid.picks = Array.isArray(msg.heldEnd.picks) ? msg.heldEnd.picks : [];
         // ...and its pickups behind the car (visitPickups), which move the
         // next stop on and take the restaurant out of Map view's run.
         heldSaid.visited = Array.isArray(msg.heldEnd.visited) ? msg.heldEnd.visited : [];
@@ -7980,6 +8016,20 @@
 
   /* A fresh dot that moved outside the middle of the map, while nobody has
      taken it: the view goes to the dot at the zoom it is at. */
+  /* Would every framed stop still be on the glass, FOLLOW_EDGE_PX in from
+     its edges, once the map is panned to put `at` (the dot, in pixels) in
+     the middle? */
+  var FOLLOW_EDGE_PX = 20, FOLLOW_JOB_EDGE_PX = 30;
+  function stopsStayAfterPan(at, size) {
+    var dx = at.x - size.x / 2, dy = at.y - size.y / 2;
+    return lastBounds.every(function (ll) {
+      var p = theMap.latLngToContainerPoint(ll);
+      var x = p.x - dx, y = p.y - dy;
+      return x >= FOLLOW_EDGE_PX && x <= size.x - FOLLOW_EDGE_PX
+        && y >= FOLLOW_EDGE_PX && y <= size.y - FOLLOW_EDGE_PX;
+    });
+  }
+
   function followDot(d) {
     if (herePos === judgedPos) return;
     judgedPos = herePos;
@@ -7987,9 +8037,31 @@
     var size = theMap.getSize();
     var at = theMap.latLngToContainerPoint([d.lat, d.lon]);
     var edge = (1 - FOLLOW_MIDDLE) / 2;
-    if (at.x >= size.x * edge && at.x <= size.x * (1 - edge)
-        && at.y >= size.y * edge && at.y <= size.y * (1 - edge)) return;
+    var job = !foodIdle && lastBounds && lastBounds.length;
+    // With a job framed, the car is one corner of that frame and sits near its
+    // edge by design: the middle rule would fit again on every fix. So the
+    // view stands while the car is on the glass, FOLLOW_JOB_EDGE_PX in from
+    // its edges (less than the fit's own 34 px padding, so a fit never leaves
+    // the car already past it).
+    if (job ? (at.x >= FOLLOW_JOB_EDGE_PX && at.x <= size.x - FOLLOW_JOB_EDGE_PX
+               && at.y >= FOLLOW_JOB_EDGE_PX && at.y <= size.y - FOLLOW_JOB_EDGE_PX)
+        : (at.x >= size.x * edge && at.x <= size.x * (1 - edge)
+           && at.y >= size.y * edge && at.y <= size.y * (1 - edge))) return;
     hereAnchor = [d.lat, d.lon];
+    /* WITH A JOB ON THE MAP, THE JOB STAYS IN IT (the owner's snaps of 21 Dec
+       2026: "Ensure the map scales appropriately"). A pan at the zoom the fit
+       left kept the car in the middle and slid the run off the glass: the
+       order in the car's end and the new offer's pickup went past the left
+       edge while the driver was deciding whether it was on the way. With a
+       card up or an order in the car (`foodIdle` false) and its stops framed
+       (`lastBounds`), the pan is made only if every stop is still on the glass
+       after it; if one would leave, the frame is made again round the stops
+       and where the car is now, at whatever zoom that takes. With neither,
+       the pan, as before, when the dot leaves the middle. */
+    if (job && !stopsStayAfterPan(at, size)) {
+      fitView(lastBounds);
+      return;
+    }
     moveMap(function () { theMap.panTo([d.lat, d.lon]); });
   }
 
@@ -8394,6 +8466,10 @@
                // ...and the server's pickup pin, the ladder's last rung
                // (MV.routeLadder), learnt on a beat too.
                + (holdingNow && heldSaid && heldSaid.pickAt ? '^p' : '')
+               // ...and how many pickups the server has pinned, so a pin it
+               // makes after this card was drawn redraws it (serverPick).
+               + (holdingNow && heldSaid && heldSaid.picks && heldSaid.picks.length
+                  ? '^k' + heldSaid.picks.length : '')
                + (held2 ? '+' + held2 : '')
                // ...and the batched trip's other doors the run goes through.
                + (heldDrops.length ? '>d' + heldDrops.map(function (d) {
@@ -8529,6 +8605,11 @@
       // back. The owner, 19 Oct: Map view said "NO PIN" and drew no D over
       // an end the server had armed.
       var theirs = !got.at && whose === 'held' && q === want.held ? serverEnd(q) : null;
+      // ...and likewise a held pickup the server has by its store's name.
+      if (!got.at && !theirs && whose === 'held' && q !== want.held) {
+        var hp = want.heldPicks.concat(want.donePicks).filter(function (p) { return p.q === q; })[0];
+        theirs = serverPick(q, hp && hp.name);
+      }
       if (theirs) got = theirs;
       found[q] = got.at || null;
       want.nbxAnswered++;
@@ -8539,7 +8620,7 @@
         // ...the second order's end, under its own name.
         else if (whose === 'held2' && disc) pinHeldEnd({ heldId: want.heldId2 }, q, got);
         // ...and a pickup's pin goes as a pickup, for the restaurant guard.
-        else if (whose === 'held' && disc) pinHeldPickup(want, q, got);
+        else if (whose === 'held' && disc && !theirs) pinHeldPickup(want, q, got);
       }
       if (!got.at) want.nbxWhy[q] = { res: got, disc: disc, whose: whose };
       if (landed) landed();
@@ -8800,6 +8881,7 @@
       });
       theMap.on('click', foodTap);
     } catch (e) { return; }
+    try { foodButton(); } catch (e) { /* no switch; the layer is as the situation says */ }
     liveFoodFetch();
   }
   /* ASKED AGAIN UNTIL IT COMES (the review of 20 Dec 2026). It was asked
@@ -8835,7 +8917,76 @@
       .catch(function () { liveFoodAgain(); });
   }
   function drawLiveFood() {
-    try { drawLiveFoodNow(); } catch (e) { /* the overlay only; the map is drawn */ }
+    try {
+      foodButtonSay();
+      if (!foodShown()) { hideLiveFood(); return; }
+      drawLiveFoodNow();
+    } catch (e) { /* the overlay only; the map is drawn */ }
+  }
+  /* SHOWN WHILE RELOCATING, AND A SWITCH ON THE MAP (the owner's snaps of 21
+     Dec 2026, DoorDash offers screened while carrying an Uber order: "The
+     map needs a toggle for the store density map so it performs better when
+     im not relocating"). By itself the layer is up only with no card on the
+     map and nothing in the car (`foodIdle`, set in showMap): that is when
+     where the restaurants are is the question. With a card up or an order in
+     the car the map is that job's, and every pan the follow makes no longer
+     redraws thousands of dots and circles under it. The 🍴 button in the
+     map's corner, under its zoom, turns it the other way until the situation
+     next changes (a card comes or goes, the order is dropped), so a press is
+     never left standing into the next job. A Leaflet control on the map, not
+     a seventh control on the driving bar (Settled). The line at the map's
+     foot (drawFoodNext) reads the index, not the layer, and is as it was. */
+  var foodPress = null, foodPressFor = null, foodBtn = null;
+  function foodShown() {
+    var sit = foodIdle ? 'free' : 'work';
+    if (foodPress !== null && foodPressFor === sit) return foodPress;
+    foodPress = null;
+    return sit === 'free';
+  }
+  function hideLiveFood() {
+    if (liveFoodLayer) { theMap.removeLayer(liveFoodLayer); liveFoodLayer = null; }
+    if (liveFoodAreas) { theMap.removeLayer(liveFoodAreas); liveFoodAreas = null; }
+    liveFoodDotBounds = null;
+  }
+  function foodButtonSay() {
+    if (!foodBtn) return;
+    var on = foodShown();
+    foodBtn.classList.toggle('on', on);
+    foodBtn.title = on ? 'Restaurants shown — press to hide' : 'Restaurants hidden — press to show';
+    foodBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  }
+  function foodButton() {
+    if (foodBtn || !theMap || !L.Control || typeof L.Control.extend !== 'function') return;
+    var Btn = L.Control.extend({
+      options: { position: 'topleft' },
+      onAdd: function () {
+        var wrap = L.DomUtil.create('div', 'leaflet-bar food-btn-wrap');
+        var a = L.DomUtil.create('a', 'food-btn', wrap);
+        a.href = '#';
+        a.setAttribute('role', 'button');
+        a.innerHTML = '🍴';
+        L.DomEvent.disableClickPropagation(wrap);
+        L.DomEvent.on(a, 'click', function (ev) {
+          L.DomEvent.preventDefault(ev);
+          foodPress = !foodShown();
+          foodPressFor = foodIdle ? 'free' : 'work';
+          drawLiveFood();
+        });
+        foodBtn = a;
+        return wrap;
+      }
+    });
+    new Btn().addTo(theMap);
+    foodButtonSay();
+  }
+  /* Told by showMap each time it decides `foodIdle`: the layer comes or goes
+     only when what it should be has changed, never redrawn for nothing. */
+  var foodWasShown = null;
+  function foodSituation() {
+    var on = foodShown();
+    if (on === foodWasShown) return;
+    foodWasShown = on;
+    if (liveFood && theMap) drawLiveFood(); else foodButtonSay();
   }
   /* Darker than it was (the owner, 19 Dec 2026: "It can be hard to see when
      everything is light colors"): the map page's violet and blue, edged, and
@@ -9426,12 +9577,14 @@
       // which need no lookup (idleMap).
       foodIdle = !want.card;
       foodAfter = false;
+      foodSituation();
       drawFoodNext();
       idleMap(key, want.card);
       return;
     }
     foodIdle = false;
     foodAfter = !want.card;
+    foodSituation();
     drawFoodNext();
 
     mapBusy = true;

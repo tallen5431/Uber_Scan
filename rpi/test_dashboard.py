@@ -5572,10 +5572,13 @@ const framed = (page) => page.waitForFunction(
     await page.waitForTimeout(600);
     const refit = await page.evaluate(() => window.__fit);
     // Somewhere the dot has not been: the follow judges a dot that MOVED.
+    // (Near the top edge: with the card up the view stands until the dot is
+    // within FOLLOW_JOB_EDGE_PX of it.)
     await page.evaluate(putView, [33.9706, -44.5499]);
-    await page.evaluate(beat, Object.assign({}, GOOD, {
-      lat: await page.evaluate(north, 0.4) }));
+    const farUp = await page.evaluate(north, 0.47);
+    await page.evaluate(beat, Object.assign({}, GOOD, { lat: farUp }));
     await page.waitForTimeout(300);
+    out.hereResumedLat = farUp;
     out.hereResumed = Object.assign(await page.evaluate(look), { refit: refit });
     // A zoom by hand — the + button, the wheel — is a zoomstart that no move
     // of the page's own is under: a second and more after the last one (the
@@ -6238,6 +6241,36 @@ const framed = (page) => page.waitForFunction(
         await page.waitForTimeout(2000);
         r.heldPickNext = await page.evaluate(() => (window.__marks || []).filter(
           (k) => String(k.popup || '').indexOf('pick up the order in your car') >= 0).length);
+        /* ...and the owner's snaps of 21 Dec: the Trip Planner misread the
+           store's street ("<n> ... kwy NV t"), the NucBox finds nothing for
+           it, and the server has the same store pinned by its card's name
+           (heldEnd.picks). The map draws that pin as the pickup, and posts
+           nothing back under the misread street. */
+        const pickPostsBefore = heldPickupPosts.length;
+        await page.evaluate((SQ) => {
+          window.__es.push({
+            ready: true, state: 'go', perHour: 30.0, grossPerHour: 36.0, pay: 14.25,
+            minutes: 20.0, miles: 3.0, cost: 1.4, target: 25, band: 15,
+            // (heldForPanel carries heldEndState's fields, `picks` among them.)
+            holding: { pay: 9.0, minutes: 18.0, holdId: 'h-misread',
+                       dropoff: 'Gloamwood Pkwy SE, Solvane', visited: [],
+                       picks: [{ q: 'Velvet Ovenworks & Cafe (Harrowen)', lat: 33.9611, lon: -44.5602 }],
+                       card: Object.assign({}, SQ, { miles: 9.4 }) },
+            offer: Object.assign({ id: 'n-misread', pay: 14.25, minutes: 20.0,
+                                   billedMinutes: 20.0, cost: 1.4,
+                                   pickup: "McDonald's (Harrowen Sq)",
+                                   dropoff: 'Church St, Harrowen' }, SQ) });
+          window.__es.push({ planner: { stops: [
+            { kind: 'pickup', orders: 1, name: 'Velvet Ovenworks & Cafe', expectedBy: 1099,
+              street: '7713 Qrsk Meadow kwy NV t', city: null, state: null, zip: null,
+              line: '7713 Qrsk Meadow kwy NV t' }], unfiled: null, asked: false, ms: null,
+            at: 42 } });
+        }, SQ);
+        await page.waitForTimeout(2500);
+        r.misreadPick = await page.evaluate(() => (window.__marks || []).filter(
+          (k) => String(k.popup || '').indexOf('pick up the order in your car') >= 0)
+          .map((k) => k.ll));
+        r.misreadPosts = heldPickupPosts.slice(pickPostsBefore).map((p) => JSON.parse(p || 'null'));
         /* ...and a held order whose end is a DOOR: the fake's own at 1985
            Vosk Parkway, inside the held card's 9.9 mi disc, the NucBox's
            answer carrying the number. The page posts it to /api/held-end for
@@ -13025,6 +13058,9 @@ try:
     eq('...and the pickup is never sent as the held order\'s end', both.get('heldPickPosts'), [])
     eq('...and it stays on the map under the next card while the order is held',
        both.get('heldPickNext'), 1)
+    eq("a planner pickup whose street nothing matches is drawn at the server's pin for the same store",
+       [[round(v, 4) for v in ll] for ll in (both.get('misreadPick') or [])], [[33.9611, -44.5602]])
+    eq('...and that pin is not posted back under the misread street', both.get('misreadPosts'), [])
     # ...and its pin goes to the server as a PICKUP, which is what the GPS
     # drop's restaurant guard (pickupNearEnd in server.js) is fed from: with
     # no post, a door 50-75 m from the restaurant arms and drops the order as
@@ -13815,15 +13851,21 @@ try:
     eq('the same card in a new message does not fit the view again',
        (_hc.get('fit'), _hc.get('view'), _hc.get('pans')), (None, None, []))
     _hm = got.get('hereMoved') or {}
-    eq('a dot that leaves the middle takes the map to it, at the zoom it was at',
-       (_hm.get('pans'), _hm.get('zoom'), _hm.get('fit'), _hm.get('view')),
-       ([[_hm.get('lat'), -44.5499, 14]], 14, None, None))
+    # With a card up the job stays on the glass (the owner's snaps of 21 Dec
+    # 2026): the card's stops would leave it after a pan at zoom 14, so the
+    # view is framed again round them and the dot.
+    _hm_fit = [list(p) for p in (_hm.get('fit') or [])]
+    eq('a dot at the edge with a card up frames the card\'s stops and the dot again, '
+       'rather than panning them off the glass',
+       (_hm.get('pans'), [_hm.get('lat'), -44.5499] in _hm_fit, len(_hm_fit) > 1),
+       ([], True, True))
     # Leaflet says zoomstart for the page's own fit on the way in as it does
     # for a hand on the + button. Read as the driver's, it paused the follow
     # before the follow had moved once.
     ok_('the page\'s own fit is not the driver taking the map: it still follows '
         '(%r, %r)' % (_ho.get('note'), _hm.get('pans')),
-        'not following' not in (_ho.get('note') or '') and len(_hm.get('pans') or []) == 1)
+        'not following' not in (_ho.get('note') or '')
+        and [_hm.get('lat'), -44.5499] in [list(p) for p in (_hm.get('fit') or [])])
     _hr = got.get('hereRough') or {}
     eq('a fix the gate refused is not drawn',
        (len(_hr.get('dots') or []), len(_hr.get('circles') or [])), (0, 0))
@@ -13871,8 +13913,9 @@ try:
     eq('a zoom by hand stops it following too',
        (_hz.get('pans'), _hz.get('fit'), _hz.get('view')), ([], None, None))
     _hu = got.get('hereResumed') or {}
-    ok_('⛶ Map round again follows the dot again (%r)' % (_hu.get('pans'),),
-        len(_hu.get('pans') or []) == 1 and (_hu.get('pans') or [[0, 0, 0]])[0][2] == 14)
+    ok_('⛶ Map round again follows the dot again (%r, %r)' % (_hu.get('pans'), _hu.get('fit')),
+        len(_hu.get('pans') or []) == 1
+        or [got.get('hereResumedLat'), -44.5499] in [list(p) for p in (_hu.get('fit') or [])])
     ok_('...having fitted the view first, as the press always has (%r)'
         % (_hu.get('refit'),), bool(_hu.get('refit')))
     ok_('...and the corner stops saying it is not (%r)' % _hu.get('note'),

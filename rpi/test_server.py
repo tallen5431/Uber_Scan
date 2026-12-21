@@ -1807,7 +1807,8 @@ if shutil.which('python3'):
            # (`plannerHeld`, 30 Oct: whether the Trip Planner is kept on it,
            # which the panel's copy of the stops follows — forgetPlanner.)
            ['arrived', 'card', 'dropoff', 'drops', 'endArea', 'endAt', 'endBy', 'endPinned',
-            'endWhy', 'holdId', 'minutes', 'pay', 'pickAt', 'place', 'plannerHeld', 'visited'])
+            'endWhy', 'holdId', 'minutes', 'pay', 'pickAt', 'picks', 'place', 'plannerHeld',
+            'visited'])
         eq('held end: ...its `drops` null for an order of one door (a batch\'s count, '
            'server.js batchDrops)', (reply.get('held') or {}).get('drops', 'missing'), None)
         # Started after the mark, and the scanner told to speak once it is.
@@ -6830,6 +6831,12 @@ try:
     eq('[gps drop] a held pickup pin is kept',
        post(_gb, '/api/held-pickup', {'holdId': _h.get('holdId'),
                                       'lat': _PIN[0] + 0.0009, 'lon': _PIN[1]})[0], 200)
+    # ...and the same pin again with the text it was asked as: kept under that
+    # name, which is what the panel's map matches a misread planner line's
+    # store against (heldEnd.picks, serverPick in live.html).
+    eq('[gps drop] a held pickup pin with its text is kept under that name',
+       post(_gb, '/api/held-pickup', {'holdId': _h.get('holdId'), 'q': 'Velvet Ovenworks (Harrowen)',
+                                      'lat': _PIN[0] + 0.0009, 'lon': _PIN[1]})[0], 200)
     eq('[gps drop] a door within 150 m of a held pickup is not armed, and says why',
        (_holding(_gb) or {}).get('endWhy'), 'door next to the pickup')
     _beats(_DWELL + _LEAVE)
@@ -6846,6 +6853,9 @@ try:
         'endAt': {'lat': 33.9, 'lon': -44.5},
         # ...and its pickup's pin, the map's last rung (MV.routeLadder).
         'pickAt': {'lat': 33.9009, 'lon': -44.5},
+        # ...and every pickup pinned and ahead of the car, by the text it was
+        # asked as (the owner's snaps of 21 Dec: a misread planner street).
+        'picks': [{'q': 'Velvet Ovenworks (Harrowen)', 'lat': 33.9009, 'lon': -44.5}],
         'endWhy': 'door next to the pickup', 'visited': [],
         # ...and no general area beside a pin (refuseHeldEnd's endArea; the
         # owner, 24 Oct): a door pinned is never routed to roughly.
