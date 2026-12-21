@@ -11463,7 +11463,12 @@ function updateStatusOut(now) {
           if (s && typeof s === 'object' && typeof s.outcome === 'string') {
             updateSeen.value = { outcome: s.outcome, words: typeof s.words === 'string' ? s.words : s.outcome,
                                  atMs: typeof s.atMs === 'number' ? s.atMs : null,
-                                 from: s.from || null, to: s.to || null };
+                                 from: s.from || null, to: s.to || null,
+                                 // Installers an update changed and nobody has re-run
+                                 // yet (tools/autoupdate.sh keeps them until each
+                                 // unit is rewritten): their names, or none.
+                                 installers: s.installers && typeof s.installers === 'object'
+                                   ? Object.keys(s.installers).sort() : [] };
           }
         } catch (e) { updateSeen.value = null; }
       }
@@ -11471,7 +11476,7 @@ function updateStatusOut(now) {
   }
   var v = updateSeen.value;
   if (!v) return null;
-  return { outcome: v.outcome, words: v.words, from: v.from, to: v.to,
+  return { outcome: v.outcome, words: v.words, from: v.from, to: v.to, installers: v.installers,
            ageMs: v.atMs === null ? null : Math.max(0, now - v.atMs) };
 }
 
@@ -13507,8 +13512,50 @@ function sendJson(res, status, obj, extra) {
 // the site is a bare `npm start`. rpi/README.md promises the site keeps serving
 // while the scanner comes and goes; that promise cannot survive the web server
 // being the fragile half.
+/* A request that changes something, sent by a page on ANOTHER site.
+ *
+ * Nothing here has a password: the rig is reached over the car's own wifi
+ * and the tailnet, and that is the whole of its access control. But a browser
+ * on that network will carry out a form or a fetch any web page tells it to,
+ * and a plain POST needs no CORS permission to be SENT — only to read the
+ * answer. So any page open on the driver's phone or the desktop could press
+ * Took, Drop, a restart or a settings change on the rig without the driver
+ * knowing (the code review of 20 Dec 2026).
+ *
+ * The browser says where a request came from. Sec-Fetch-Site (every current
+ * browser) is "same-origin" for this server's own pages and "none" for one a
+ * person started; anything else is another site, refused. A browser too old
+ * to send it still sends Origin on a POST, so then a foreign Origin is
+ * refused instead: compared with Host, or X-Forwarded-Host where a proxy put
+ * the server behind another name. A request with neither is not from a
+ * browser page at all — the sync, the NucBox's tools, curl — and is let
+ * through as before, which is why this is a check on the browser's word and
+ * not a token: a token would need every one of those changed with it. GET and
+ * HEAD change nothing and are never refused. */
+var CROSS_SITE_OK = ['same-origin', 'none'];
+function crossSite(req) {
+  var m = req.method;
+  if (m === 'GET' || m === 'HEAD' || m === 'OPTIONS') return false;
+  var h = req.headers || {};
+  var site = h['sec-fetch-site'];
+  if (site) return CROSS_SITE_OK.indexOf(String(site).toLowerCase()) < 0;
+  var origin = h.origin;
+  if (!origin) return false;
+  if (origin === 'null') return true;
+  var host;
+  try { host = new URL(origin).host.toLowerCase(); } catch (e) { return true; }
+  var mine = [h.host, h['x-forwarded-host']].filter(Boolean)
+    .map(function (v) { return String(v).split(',')[0].trim().toLowerCase(); });
+  return mine.indexOf(host) < 0;
+}
+
 function handler(req, res) {
   try {
+    if (crossSite(req)) {
+      console.error('refused a ' + req.method + ' ' + String(req.url).split('?')[0]
+                    + ' sent by another site (' + (req.headers.origin || req.headers['sec-fetch-site']) + ')');
+      return sendJson(res, 403, { ok: false, error: 'refused: sent by another site' });
+    }
     // The lite edition's shut doors, `/` to its panel, and /api/lite (which
     // answers in either mode). Nothing here when it is not lite but that one.
     if (Lite.answer(LITE, req, res, send)) return;

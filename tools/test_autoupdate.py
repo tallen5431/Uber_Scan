@@ -1043,6 +1043,37 @@ try:
         'disable --now uberscan-update.timer' in open(SYSTEMCTL_LOG).read()
         and value(envtxt, 'ENABLED') == '0'
         and [ln for ln in envtxt.splitlines() if ln.startswith('ENABLED=')] == ['ENABLED=0'])
+
+    # --- a changed installer is held until it is re-run ----------------------------
+    # The note lived one record; a later "current" wrote over it. Now the
+    # installers are kept, each until the unit it writes is newer than the
+    # update that changed it, or dropped when that unit is not on this machine.
+    units = os.path.join(work, 'units')
+    os.makedirs(units, exist_ok=True)
+    sync_unit = os.path.join(units, 'uberscan-sync.service')
+    write(sync_unit, '[Unit]\n')
+    os.utime(sync_unit, (time.time() - 3600, time.time() - 3600))
+    v21 = push('v21', {'tools/install-sync.sh': 'echo v21\n', 'tools/food-refresh.sh': 'echo v21\n'})
+    got = run(extra={'UNIT_DIR': units})
+    st = status()
+    eq('[installers] an update that changed two installers: updated, the one installed here held',
+       (st.get('outcome'), head(), sorted(st.get('installers') or {})),
+       ('updated', v21, ['tools/install-sync.sh']))
+    ok_("...the food timer's installer dropped: no uberscan-food.service on this machine",
+        'tools/food-refresh.sh' not in (st.get('installers') or {}))
+    got = run(extra={'UNIT_DIR': units})
+    eq('[installers] the next run finds nothing new: current, and the installer still held',
+       (status().get('outcome'), sorted(status().get('installers') or {})),
+       ('current', ['tools/install-sync.sh']))
+    got = run(extra={'UNIT_DIR': units}, args=['--status'])
+    ok_('...and --status says to re-run it (%r)' % got.stdout.strip()[-120:],
+        're-run by hand' in got.stdout and 'tools/install-sync.sh' in got.stdout)
+    os.utime(sync_unit, (time.time() + 5, time.time() + 5))
+    got = run(extra={'UNIT_DIR': units})
+    eq('[installers] once its unit is rewritten (the installer re-run): let go',
+       (status().get('outcome'), status().get('installers')), ('current', None))
+    got = run(extra={'UNIT_DIR': units}, args=['--status'])
+    ok_('...and --status says nothing of it', 're-run by hand' not in got.stdout)
 finally:
     srv.shutdown()
 
@@ -1084,7 +1115,8 @@ try:
     node.wait(timeout=10)
     write(sfile, json.dumps({'outcome': 'skipped', 'why': 'a shift: an order is held',
                              'words': 'skipped: a shift: an order is held',
-                             'atMs': int(time.time() * 1000) - 5000, 'from': 'a' * 40, 'to': None}))
+                             'atMs': int(time.time() * 1000) - 5000, 'from': 'a' * 40, 'to': None,
+                             'installers': {'tools/install-sync.sh': time.time() - 86400}}))
     node = subprocess.Popen(node.args, cwd=sdir, env=dict(os.environ, SCANNER='0', PORT=str(SPORT),
                             HTTPS_PORT='0', JOURNAL=os.path.join(sdir, 'journal.jsonl'), HOME=sdir,
                             UPDATE_STATUS=sfile, HOST='127.0.0.1'),
@@ -1102,6 +1134,8 @@ try:
        ('skipped', 'skipped: a shift: an order is held', 'a' * 40, None))
     ok_('[server] ...age %r ms' % up.get('ageMs'), isinstance(up.get('ageMs'), int)
         and 4000 <= up['ageMs'] < 60000 and 'atMs' not in up)
+    eq('[server] ...and the installers still to re-run, by name', up.get('installers'),
+       ['tools/install-sync.sh'])
 finally:
     node.terminate()
     node.wait(timeout=10)

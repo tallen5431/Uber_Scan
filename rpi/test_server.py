@@ -17296,6 +17296,50 @@ try:
        get(base, '/api/journal?days=2')['count'], 4)
 finally:
     stop(proc)
+# --- a request that changes something, sent by another site ----------------
+# Nothing on the rig has a password, and a browser will send any page's form
+# or fetch: a plain POST needs no CORS permission to be SENT. So a page open
+# on the driver's phone could press Took or Drop on the rig (the code review
+# of 20 Dec 2026). The browser's own word about where it came from is what is
+# checked; a request with none (the sync, curl) goes through as before.
+def _xs(base, path, headers, method='POST', body=b'{}'):
+    req = urllib.request.Request(base + path, data=body if method != 'GET' else None,
+                                 headers=dict({'Content-Type': 'application/json'}, **headers),
+                                 method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=5) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+_xj = os.path.join(tempfile.mkdtemp(), 'journal.jsonl')
+open(_xj, 'w').close()
+proc, base = start({'SCANNER': '0'}, _xj)
+try:
+    _host = base.split('//')[1]
+    eq('[cross-site] a POST another site sent (Sec-Fetch-Site) is refused, 403',
+       _xs(base, '/api/delivered', {'Sec-Fetch-Site': 'cross-site'}), 403)
+    eq('...and a same-site one from another machine on the tailnet too',
+       _xs(base, '/api/delivered', {'Sec-Fetch-Site': 'same-site'}), 403)
+    eq('...an older browser\'s foreign Origin with no Sec-Fetch-Site, refused',
+       _xs(base, '/api/delivered', {'Origin': 'http://evil.invalid'}), 403)
+    eq('...and an Origin of "null" (a sandboxed page), refused',
+       _xs(base, '/api/delivered', {'Origin': 'null'}), 403)
+    ok_('...but this server\'s own page (same-origin) is let through',
+        _xs(base, '/api/delivered', {'Sec-Fetch-Site': 'same-origin', 'Origin': base}) != 403)
+    ok_('...its own Origin with no Sec-Fetch-Site, let through',
+        _xs(base, '/api/delivered', {'Origin': 'http://' + _host}) != 403)
+    ok_('...a proxy\'s name in X-Forwarded-Host, let through',
+        _xs(base, '/api/delivered', {'Origin': 'https://rig.invalid',
+                                     'X-Forwarded-Host': 'rig.invalid'}) != 403)
+    ok_('...a request from no browser page at all (the sync, curl), let through',
+        _xs(base, '/api/delivered', {}) != 403)
+    eq('...and a GET from another site is never refused: it changes nothing',
+       _xs(base, '/api/status', {'Sec-Fetch-Site': 'cross-site'}, method='GET'), 200)
+finally:
+    stop(proc)
+
 shutil.rmtree(_rdir, ignore_errors=True)
 
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad

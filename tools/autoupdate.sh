@@ -233,6 +233,7 @@ record() {
     as_owner mkdir -p "$(dirname "$STATUS_FILE")" 2>/dev/null
     OUTCOME="$outcome" WHY="$why" FROM="$from" TO="$to" NOTE="$note" REFUSED="$refused" \
     DROP="$drop" BRANCH="$BRANCH" ROLE="$ROLE" COUNT="${COUNT:-}" NOW_S="$NOW" \
+    INSTALLERS="${INSTALLERS:-}" UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}" \
     as_owner python3 - "$STATUS_FILE" <<'PY' || say "could not write the status file"
 import json, os, sys, time
 path = sys.argv[1]
@@ -281,6 +282,35 @@ elif isinstance(before.get('lastUpdate'), dict):
 if e['OUTCOME'] not in ('updated', 'rolled back') and e.get('DROP') != '1' \
         and isinstance(before.get('pending'), dict):
     out['pending'] = before['pending']
+# Installers an update changed, kept until each is re-run. The note above
+# lived one record: the next night's "current" wrote over it, so an installer
+# changed on Tuesday was forgotten by Wednesday and its unit stayed old with
+# nothing saying so. Each is held with the time it was seen and let go by
+# itself once the unit it writes is newer than that (it was re-run), or when
+# that unit is not on this machine at all (the rig has no food timer, so a
+# changed food-refresh.sh is nothing to re-run there). Only an update adds;
+# a rollback took the change back out.
+UNITS = {
+    'rpi/install-service.sh': 'uberscan.service',
+    'lite/install.sh': 'uberscan-kiosk.service',
+    'tools/install-sync.sh': 'uberscan-sync.service',
+    'tools/install-autoupdate.sh': 'uberscan-update.service',
+    'tools/food-refresh.sh': 'uberscan-food.service',
+}
+held = before.get('installers') if isinstance(before.get('installers'), dict) else {}
+held = {k: v for k, v in held.items() if k in UNITS and isinstance(v, (int, float))}
+if e['OUTCOME'] == 'updated':
+    for f in e.get('INSTALLERS', '').split():
+        if f in UNITS:
+            held[f] = now
+for f in list(held):
+    try:
+        if os.path.getmtime(os.path.join(e['UNIT_DIR'], UNITS[f])) > held[f]:
+            del held[f]
+    except OSError:
+        del held[f]
+if held:
+    out['installers'] = held
 tmp = '%s.%d.part' % (path, os.getpid())
 with open(tmp, 'w', encoding='utf-8') as f:
     json.dump(out, f, indent=1)
@@ -843,6 +873,9 @@ s = json.load(open(sys.argv[1], encoding='utf-8'))
 print('%s  %s' % (s.get('at'), s.get('words') or s.get('outcome')))
 if s.get('note'):
     print('note: ' + s['note'])
+held = s.get('installers')
+if isinstance(held, dict) and held:
+    print('re-run by hand (changed by an update, its unit not rewritten since): ' + ', '.join(sorted(held)))
 if s.get('refused'):
     print('refused (rolled back): %s, %s' % (s['refused'][:7], s.get('refusedAt')))
 lu = s.get('lastUpdate')
@@ -1033,10 +1066,12 @@ except Exception: print("")' "$STATUS_FILE" 2>/dev/null)"
     # A note, not a skip: the units the installers write are not rewritten by
     # a pull, and a changed installer is the owner's to re-run when convenient.
     local note="" changed
+    INSTALLERS=""
     changed="$(g diff --name-only "$from" "$to")"
     for f in rpi/install-service.sh lite/install.sh tools/install-sync.sh tools/install-autoupdate.sh tools/food-refresh.sh; do
         if grep -qx "$f" <<< "$changed"; then
             note="${note:+$note, }$f changed (re-run it by hand to rewrite its unit)"
+            INSTALLERS="${INSTALLERS:+$INSTALLERS }$f"
         fi
     done
 
