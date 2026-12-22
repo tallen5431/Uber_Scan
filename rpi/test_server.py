@@ -6831,12 +6831,6 @@ try:
     eq('[gps drop] a held pickup pin is kept',
        post(_gb, '/api/held-pickup', {'holdId': _h.get('holdId'),
                                       'lat': _PIN[0] + 0.0009, 'lon': _PIN[1]})[0], 200)
-    # ...and the same pin again with the text it was asked as: kept under that
-    # name, which is what the panel's map matches a misread planner line's
-    # store against (heldEnd.picks, serverPick in live.html).
-    eq('[gps drop] a held pickup pin with its text is kept under that name',
-       post(_gb, '/api/held-pickup', {'holdId': _h.get('holdId'), 'q': 'Velvet Ovenworks (Harrowen)',
-                                      'lat': _PIN[0] + 0.0009, 'lon': _PIN[1]})[0], 200)
     eq('[gps drop] a door within 150 m of a held pickup is not armed, and says why',
        (_holding(_gb) or {}).get('endWhy'), 'door next to the pickup')
     _beats(_DWELL + _LEAVE)
@@ -6853,15 +6847,25 @@ try:
         'endAt': {'lat': 33.9, 'lon': -44.5},
         # ...and its pickup's pin, the map's last rung (MV.routeLadder).
         'pickAt': {'lat': 33.9009, 'lon': -44.5},
-        # ...and every pickup pinned and ahead of the car, by the text it was
-        # asked as (the owner's snaps of 21 Dec: a misread planner street).
-        'picks': [{'q': 'Velvet Ovenworks (Harrowen)', 'lat': 33.9009, 'lon': -44.5}],
+        # ...and every NAMED pickup pinned and ahead of the car: a pin posted
+        # with no text is none (the named case is below).
+        'picks': [],
         'endWhy': 'door next to the pickup', 'visited': [],
         # ...and no general area beside a pin (refuseHeldEnd's endArea; the
         # owner, 24 Oct): a door pinned is never routed to roughly.
         'endArea': None})
     eq('[gps drop] ...the same as /api/status says', _state(_holding(_gb)),
        {'endPinned': True, 'arrived': False, 'endWhy': 'door next to the pickup'})
+    # ...and the same pin again with the text it was asked as: kept under that
+    # name and said in `picks`, which the panel's map matches a misread
+    # planner line's store against (serverPick in live.html; the owner's
+    # snaps of 21 Dec). Asked before the car has called there again: a named
+    # pickup the car waits at and leaves is visited, and leaves the list.
+    post(_gb, '/api/held-pickup', {'holdId': _h.get('holdId'), 'q': 'Velvet Ovenworks (Harrowen)',
+                                   'lat': _PIN[0] + 0.0009, 'lon': _PIN[1]})
+    eq('[gps drop] a held pickup pin with its text is said in `picks` under that name',
+       (_holding(_gb) or {}).get('picks'),
+       [{'q': 'Velvet Ovenworks (Harrowen)', 'lat': 33.9009, 'lon': -44.5}])
     _r = post(_gb, '/api/offers/mark', {
         'id': 'g-stream', 'accepted': True,
         'offer': {'id': 'g-stream', 'pay': 12.0, 'minutes': 40.0, 'billedMinutes': 40.0,
