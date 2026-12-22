@@ -6263,7 +6263,12 @@ const framed = (page) => page.waitForFunction(
           window.__es.push({ planner: { stops: [
             { kind: 'pickup', orders: 1, name: 'Velvet Ovenworks & Cafe', expectedBy: 1099,
               street: '7713 Qrsk Meadow kwy NV t', city: null, state: null, zip: null,
-              line: '7713 Qrsk Meadow kwy NV t' }], unfiled: null, asked: false, ms: null,
+              line: '7713 Qrsk Meadow kwy NV t' },
+            // ...and a second stop nobody has a pin for: unfound, so the
+            // walk's record says what the NucBox answered for it.
+            { kind: 'pickup', orders: 1, name: 'Nowhere Bistro', expectedBy: 1099,
+              street: '88 Nowhere Lane', city: null, state: null, zip: null,
+              line: '88 Nowhere Lane' }], unfiled: null, asked: false, ms: null,
             at: 42 } });
         }, SQ);
         await page.waitForTimeout(2500);
@@ -6271,6 +6276,7 @@ const framed = (page) => page.waitForFunction(
           (k) => String(k.popup || '').indexOf('pick up the order in your car') >= 0)
           .map((k) => k.ll));
         r.misreadPosts = heldPickupPosts.slice(pickPostsBefore).map((p) => JSON.parse(p || 'null'));
+        r.mapWalkAll = mapWalkPosts.map((p) => JSON.parse(p || 'null'));
         /* ...and a held order whose end is a DOOR: the fake's own at 1985
            Vosk Parkway, inside the held card's 9.9 mi disc, the NucBox's
            answer carrying the number. The page posts it to /api/held-end for
@@ -10099,7 +10105,7 @@ try:
         and _job[0]['pts'] == _rr_road((34.020, -44.580), (33.980, -44.500))
         and _hr and all(l['color'] == '#f5a524' for l in _hr))
     ok_('[road run] ...and the key names both trips (%r)' % _rr.get('offerKey'),
-        '━ run' in (_rr.get('offerKey') or '') and '━ offer' in (_rr.get('offerKey') or ''))
+        '━ yours' in (_rr.get('offerKey') or '') and '━ offer' in (_rr.get('offerKey') or ''))
 
     # The owner's snap of 24 Oct: a batched trip run through its dropoffs.
     _br = got.get('batchRun') or {}
@@ -12721,7 +12727,7 @@ try:
        'drawn), the lettered pins, the run, the extra and the numbers, and nothing '
        'the public map\'s answers do not have', (on.get('keyShown'), on.get('keyText')),
        (True, ("◯ reach · " if any(h.get('shown') for h in _how) else '')
-        + 'PD pin · ━ run · ━ offer · ┅ extra · 12 order'))
+        + 'PD pin · ━ yours · ━ offer · ┅ added · 12 order'))
 
     # THE figure, and the reason this mode exists. The driver's words: "if it
     # makes sense to pickup the second offer since it would be mostly along the
@@ -13076,6 +13082,17 @@ try:
                     and isinstance(p.get('caption'), str) and isinstance(p.get('skipped'), list)
                     for p in _mw)
         and any(q.get('kind') == 'door pin' for p in _mw for q in p['points']))
+    # ...and each place it could not pin carries what the NucBox said of it
+    # where it was asked (the owner's snaps of 21 Dec: "2 found and they
+    # disagree", and the snap did not say which two): its refusal, how many,
+    # and the candidates, as a list.
+    _sk = [k for p in (both.get('mapWalkAll') or []) if p for k in (p.get('skipped') or [])]
+    _asked = [k for k in _sk if 'nbx' in k]
+    ok_('...and a place it could not pin says what the NucBox answered, with its '
+        'candidates (%r)' % (_asked[:2],),
+        _asked and all(isinstance(k.get('cands'), list) and len(k['cands']) <= 6
+                       and all(set(c) == {'lat', 'lon', 'name'} for c in k['cands'])
+                       for k in _asked))
     _pp = [p for p in both.get('heldPickupPosts') or [] if p]
     ok_('...and its pin is sent to the server as the held order\'s pickup, for the '
         'restaurant guard (%r)' % (_pp,),
@@ -13157,7 +13174,7 @@ try:
        'never "incl. restaurant" over it',
        (_st.get('was'), _st.get('note'), _st.get('pins')), ('function', both.get('one'), 0))
     eq('[held route] a restaurant the NucBox will not pin is no figure, in its disc\'s words',
-       both.get('routeNone'), 'no pin for 77 Nowhere… — none fit its card · within 9.4 mi')
+       both.get('routeNone'), 'no pin for your pickup 77 Nowhere… — none fit its card · within 9.4 mi')
     eq('[held route] ...and one the public map found nothing for is no figure, said',
        nosearch.get('routeLost'), 'the geocoder found nothing for where your order is collected')
     eq('[held route] ...nor one past its card\'s reach, refused in the card\'s words',
@@ -13196,7 +13213,7 @@ try:
         and st.get('cornerHeld') == [33.96, -44.55])
     ok_('a corner whose streets meet twice inside its card is refused, not pinned '
         '(%r)' % st.get('twice'),
-        re.match(r'^no pin for Juniper.* — 2 corners fit its card · within 3 mi$',
+        re.match(r'^no pin for your drop Juniper.* — 2 corners fit its card · within 3 mi$',
                  _bare(st.get('twice'))) and st.get('twiceHeld') is None)
     # The figure to a numberless street is the straight line's wherever on
     # its stretch the stop is, as a range — never one figure measured to the
@@ -13347,7 +13364,10 @@ try:
         'the refusal and the area it is routed to (%r)' % (_k,),
         sorted(k.get('ll')[0] for k in _k) == [33.965, 33.969]
         and st.get('twiceHeld') is None
+        # (The caption names it "your drop", live.html's heldName; a mark's
+        # tip names the place alone.)
         and all(k.get('tip') == _bare(st.get('twice')).split(' · ≈ routed')[0]
+                .replace('no pin for your drop ', 'no pin for ', 1)
                 + ' · ≈ routed to the area, not a door' for k in _k))
     def _crow(a, b):
         import math
@@ -13373,18 +13393,20 @@ try:
         cls = [h.get('cls') or '' for h in (how or [])]
         short = bool(now.get('run'))
         parts = []
-        if any(' mv-disc ' in (h.get('cls') or '') + ' ' and h.get('shown') is not False
-               for h in (how or [])): parts.append("◯ reach" if short else "◯ card's reach")
+        # With the order's run drawn, how each place was found leaves the key
+        # (showKey; the owner, 22 Dec 2026): only the lines and the pins.
+        if not short and any(' mv-disc ' in (h.get('cls') or '') + ' ' and h.get('shown') is not False
+                             for h in (how or [])): parts.append("◯ card's reach")
         if now.get('pins'): parts.append('PD pin')
-        if any(' mv-cand ' in c + ' ' or ' mv-candidate ' in c + ' ' for c in cls):
-            parts.append('● found' if short else '● also found')
-        if any(' mv-out ' in c + ' ' for c in cls): parts.append('○ outside')
-        if now.get('run'): parts.append('━ run')
+        if not short and any(' mv-cand ' in c + ' ' or ' mv-candidate ' in c + ' ' for c in cls):
+            parts.append('● also found')
+        if not short and any(' mv-out ' in c + ' ' for c in cls): parts.append('○ outside')
+        if now.get('run'): parts.append('━ yours')
         # ...and the offer's own trip beside it, in its own colour.
         if now.get('job') and now.get('run'): parts.append('━ offer')
         # The dashed leg is the run's extra only where there is a run to add
         # it to: with the order's end unpinned it is the drive to the pickup.
-        if now.get('extra') and now.get('run'): parts.append('┅ extra')
+        if now.get('extra') and now.get('run'): parts.append('┅ added')
         if now.get('numbered'): parts.append('12 order')
         return ' · '.join(parts) if cls else None
     _keys = [(k[:-6], (v or {}).get('text'),
@@ -13392,11 +13414,15 @@ try:
              for r_ in (both, st) for k, v in r_.items() if k.endswith('KeyNow')]
     eq('the key names the marks that are on the map and no others, on every NucBox '
        'map drawn', [(n, g) for n, g, w in _keys if g != w], [])
-    ok_('...and that is more than one form of it, one with no hollow ring among '
-        'them (%r)' % ([g for _n, g, _w in _keys],),
+    # (With the order's run drawn — every map here has one — the key names
+    # the pins and the lines only: how each place was found leaves it, the
+    # owner's 22 Dec 2026. The hollow ring's own key is checked where nothing
+    # is in the car.)
+    ok_('...and that is more than one form of it, and with the run drawn none names '
+        'how a place was found (%r)' % ([g for _n, g, _w in _keys],),
         len(_keys) >= 6 and len({g for _n, g, _w in _keys}) >= 2
-        and any(g and '○ outside' not in g for _n, g, _w in _keys)
-        and any(g and '○ outside' in g for _n, g, _w in _keys))
+        and all(not g or not any(w in g for w in ('reach', 'found', 'outside'))
+                for _n, g, _w in _keys if g and '━ yours' in g))
     _bad = [h for r in (both, noroad, st) for k, v in r.items() if k.endswith('How')
             for h in (v or []) if not h.get('cls', '').startswith('mv-how mv-')]
     eq('every layer of it carries its kind as a class', _bad, [])
@@ -13807,7 +13833,7 @@ try:
            (True, ['D1', 'D2', 'P', 'P2']))
         ok_('the key names the run, the extra and the numbered stops when they are drawn '
             '(%r)' % _f.get('key'),
-            '━ run' in (_f.get('key') or '') and '┅ extra' in (_f.get('key') or '')
+            '━ yours' in (_f.get('key') or '') and '┅ added' in (_f.get('key') or '')
             and '12 order' in (_f.get('key') or ''))
         _n, _l = md.get('next') or {}, md.get('later') or {}
         _na = _n.get('at') or {}

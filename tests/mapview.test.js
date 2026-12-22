@@ -1632,6 +1632,18 @@ async function nucbox() {
      + 'in place of the disc\'s figures',
      areaSaid, 'no pin for 3150 Gorsebury… — 2 fit its card and disagree · ≈ routed, '
      + '2 within 0.3 mi');
+  // Whose place (the owner's snaps of 21 Dec 2026): the order in the car's
+  // pickup or drop is named as one (live.html's heldName), and the chip then
+  // leaves "its card" out; the new card's own place keeps its bare name.
+  eq('[whose] a held pickup\'s refusal: "your pickup", and no "its card" after it',
+     MV.captionChip('no pin for your pickup 2795… — none fit its card · within 9.6 mi'),
+     'NO PIN · your pickup 2795…, none fit');
+  eq('[whose] ...a held drop\'s, the same',
+     MV.captionChip('no pin for your drop 425… — 2 fit its card and disagree · within 9.6 mi'),
+     'NO PIN · your drop 425…, 2 fit and disagree');
+  eq('[whose] ...the new card\'s pickup as it was',
+     MV.captionChip("no pin for McDonald's… — none fit the card · within 4 mi of you"),
+     "NO PIN · McDonald's…, none fit the card");
   eq('[area] ...and its chip says "≈" as its reason',
      MV.captionChip(areaSaid), 'NO PIN · 3150 Gorsebury…, ≈ routed, 2 within 0.3 mi');
   eq('[area] ...a street\'s one answer, "routed to area"',

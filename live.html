@@ -1015,6 +1015,13 @@
             color: var(--text); background: rgba(11, 13, 16, .85);
             pointer-events: none; }
   #mapKey[hidden] { display: none; }
+  /* ...and larger where the map has the room, the 1024x600 panel: 15px
+     read from the seat where 12px was not (the owner, 22 Dec 2026). The
+     800x480 and 480x320 panels keep 12px, which rpi/test_layout.py holds to
+     their rows. */
+  @media (min-width: 1000px) and (min-height: 560px) {
+    #mapKey { font-size: 15px; padding: 2px 9px; border-radius: 11px; }
+  }
   #mapKey .k-disc { color: #7aa2f7; }
   /* The pins' letters, as the pins draw them: a solid badge for this
      offer's, an edged one for the order already in the car. */
@@ -2249,9 +2256,9 @@
       class="k-item" data-k="cand"><span class="k-sep"> · </span><span class="k-cand">●</span> <span class="k-long">also </span>found</span><span
       class="k-item" data-k="out"><span class="k-sep"> · </span><span class="k-out">○</span> outside</span><span
       class="k-item" data-k="hpick"><span class="k-sep"> · </span><span class="k-hpick">P</span> held pickup</span><span
-      class="k-item" data-k="run" hidden><span class="k-sep"> · </span><span class="k-run">━</span> run</span><span
+      class="k-item" data-k="run" hidden><span class="k-sep"> · </span><span class="k-run">━</span> yours</span><span
       class="k-item" data-k="job" hidden><span class="k-sep"> · </span><span class="k-job">━</span><span class="k-pinword"> offer</span></span><span
-      class="k-item" data-k="extra" hidden><span class="k-sep"> · </span><span class="k-extra">┅</span> extra</span><span
+      class="k-item" data-k="extra" hidden><span class="k-sep"> · </span><span class="k-extra">┅</span> added</span><span
       class="k-item" data-k="order" hidden><span class="k-sep"> · </span><span class="k-num">1</span><span class="k-num">2</span><span class="k-pinword"> order</span></span></span><span class="k-fail" hidden>how each was found: not drawn</span></div><div id="mapTip" hidden></div></div>
     <!-- What the "you are here" dot says about itself — "±12 m · 2 s old" —
          or why there is no dot: "GPS too rough here (±130 m)". Over the map's
@@ -10518,7 +10525,8 @@
     });
     var item = mapKey.querySelector('.k-item[data-k="disc"]');
     if (item && item.mvWanted && discLayers.length) {
-      item.mvWanted.disc = any;
+      // (Never with the order's run drawn: showKey took it off then.)
+      item.mvWanted.disc = any && !item.mvWanted.run;
       // A key with every item off is an empty box over the map: gone too.
       if (!showKeyItems(item.mvWanted) && mapKey.querySelector('.k-fail').hidden) {
         mapKey.hidden = true;
@@ -10622,6 +10630,14 @@
     has.extra = !!lines.extra;
     has.job = !!lines.job;
     has.order = !!lines.order;
+    /* SHORTER WITH A JOB ON IT (the owner, 22 Dec 2026, of the key's size at
+       the wheel). With an order in the car and a card's lines drawn, the key
+       is read for one thing — which line is the order already being driven
+       and which is what this card adds — and how each place was found
+       (reach, also found, outside) is the parked reader's question. Those go
+       while the lines are up; the marks themselves are unchanged and a tap
+       on one still says it. */
+    if (has.run) { has.disc = false; has.cand = false; has.out = false; }
     // Kept for sizeDiscs, which takes the disc's item off while no disc is
     // shown at the zoom the map is at.
     mapKey.querySelector('.k-item[data-k="disc"]').mvWanted = has;
@@ -11331,8 +11347,26 @@
              said: String(label || '').slice(0, 160), wrong: colour === '#f31260' };
   }
   function postWalk(want, found, pts, ladder) {
+    /* ...each with what the NucBox answered for it, when it answered (the
+       owner's snaps of 21 Dec 2026: "425 Ernest…, 2 found and they
+       disagree", and nothing in the snap said which two): its refusal, how
+       many, and the candidates themselves, a few, so the next snap of such a
+       card says why it was not pinned. This file stays on the rig. */
+    var r5 = function (v) { return typeof v === 'number' ? Math.round(v * 1e5) / 1e5 : null; };
+    var nbxSaid = function (q) {
+      var w = want.nbxWhy && want.nbxWhy[q], res = w && w.res;
+      if (!res) return {};
+      var hits = res.seen && Array.isArray(res.seen.hits) ? res.seen.hits : [];
+      return { nbx: res.why || null, n: typeof res.n === 'number' ? res.n : null,
+               cands: hits.slice(0, 6).map(function (h) {
+                 return { lat: r5(h.lat), lon: r5(h.lon),
+                          name: h.name ? String(h.name).slice(0, 80) : null };
+               }) };
+    };
     var skipped = (want.names || []).filter(function (q) { return !found[q]; })
-      .map(function (q) { return { q: String(q).slice(0, 80), why: 'not found' }; });
+      .map(function (q) {
+        return Object.assign({ q: String(q).slice(0, 80), why: 'not found' }, nbxSaid(q));
+      });
     (ladder.drops || []).forEach(function (d) {
       if (d && !d.at) {
         skipped.push({ q: String(d.q || d.name || '').slice(0, 80),
@@ -11463,23 +11497,34 @@
       return MV.nbxRefusal(nbxNo[want.pickup].res, nbxNo[want.pickup].disc,
                            shortPlace(want.pickup, DISC_PLACE_SHOWN), 'new');
     }
+    /* WHOSE PLACE, IN THE NAME (the owner's snaps of 21 Dec 2026). "NO PIN ·
+       2795…, none fit its card" was the order in the car's pickup, a
+       misread Trip Planner street, and read at the wheel as the new offer's:
+       only "its card" against "the card" told them apart. A place of the
+       order in the car is now named as one — "your pickup", "your drop",
+       "②'s drop" — and the new card's own places keep their bare name. */
+    function heldName(q, what, whose) {
+      var n = shortPlace(q, DISC_PLACE_SHOWN);
+      return whose === 'new' ? n : what + ' ' + n;
+    }
     if (want.held && want.held !== want.pickup && nbxNo[want.held]) {
       // In the words of the disc it was searched in: the held card's, unless
       // this card's dropoff is the same place and was searched in this one's.
       return MV.nbxRefusal(nbxNo[want.held].res, nbxNo[want.held].disc,
-                           shortPlace(want.held, DISC_PLACE_SHOWN),
+                           heldName(want.held, 'your drop', nbxNo[want.held].whose),
                            nbxNo[want.held].whose);
     }
     if (want.held2 && want.held2 !== want.pickup && nbxNo[want.held2]) {
       return MV.nbxRefusal(nbxNo[want.held2].res, nbxNo[want.held2].disc,
-                           shortPlace(want.held2, DISC_PLACE_SHOWN),
+                           heldName(want.held2, '②\'s drop', nbxNo[want.held2].whose),
                            nbxNo[want.held2].whose);
     }
     // ...and a held pickup the NucBox would not pin, in its disc's words.
     var noPin = firstPick(function (p) { return nbxNo[p.q] && p.q !== want.pickup; });
     if (noPin) {
       return MV.nbxRefusal(nbxNo[noPin.q].res, nbxNo[noPin.q].disc,
-                           shortPlace(noPin.q, DISC_PLACE_SHOWN), nbxNo[noPin.q].whose);
+                           heldName(noPin.q, 'your pickup', nbxNo[noPin.q].whose),
+                           nbxNo[noPin.q].whose);
     }
     // THIS card's fix, and why there is none: a card that came up with no
     // fix and one whose fix the gate refused are different states, and "no

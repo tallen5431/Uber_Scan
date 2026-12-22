@@ -5980,8 +5980,13 @@
     // disc's place in the sentence.
     [/^no pin for (.+?) — .+? · (\u2248 routed(?:, \d+\+? within [\d.]+ mi|, by card's [\d.]+ mi| to (?:street )?area))$/,
      function (m) { return 'NO PIN · ' + m[1] + ', ' + m[2]; }],
+    // ...and with the place named as the order in the car's ("your pickup
+    // 2795…", live.html's heldName), "its card" after it says it twice, and
+    // took the 3.5" hat's chip a row longer.
     [/^no pin for (.+?) — (.+?)(?: · .*)?$/, function (m) {
-      return 'NO PIN · ' + m[1] + ', ' + (PIN_SHORT[m[2]] || m[2]); }],
+      var why = PIN_SHORT[m[2]] || m[2];
+      if (/^(your (pickup|drop)|②'s drop) /.test(m[1])) why = why.replace(/ its card\b/, '');
+      return 'NO PIN · ' + m[1] + ', ' + why; }],
     [/^no figure for (.+?) — the street runs ([\d.]+) mi in /, function (m) {
       return 'NO FIGURE · ' + m[1] + ', street runs ' + m[2] + ' mi'; }],
     [/^no figure for (.+?) — your order's pickup is a street$/, function (m) {

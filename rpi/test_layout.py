@@ -739,6 +739,18 @@ CAPTION_LINES = [
      "no pin for " + WIDEST_DISC + " — none fit its card · within 99.9 mi "
      "(rig-corrected), nearest 74.9 mi",
      "no pin for " + WIDEST_DISC + " — none fit its card"),
+    # ...and the order in the car's places named as its own (live.html's
+    # heldName; the owner's snaps of 21 Dec 2026), at the widest name.
+    ('no pin, the held pickup, none in its card',
+     "no pin for your pickup " + WIDEST_DISC + " — none fit its card · within 99.9 mi "
+     "(rig-corrected), nearest 74.9 mi",
+     "no pin for your pickup " + WIDEST_DISC + " — none fit its card"),
+    ('no pin, the held drop, none in its card',
+     "no pin for your drop " + WIDEST_DISC + " — none fit its card · within 99.9 mi "
+     "(rig-corrected), nearest 74.9 mi",
+     "no pin for your drop " + WIDEST_DISC + " — none fit its card"),
+    ('no pin, the second order\'s drop, nothing at all',
+     "no pin for ②'s drop " + WIDEST_DISC + " — the NucBox found nothing for it"),
     ('no pin, none in sixty miles of the held card',
      "no pin for " + WIDEST_DISC + " — none found · within 60 mi of your "
      "order's card, nearest 74.9 mi",
@@ -1051,9 +1063,9 @@ _DECLARED = {row[0] for row in CAPTION_LINES if len(row) > 2}
 # are three, and the comment at the foot of the file said the row can say
 # twenty things where it can say twenty-one. A number in a comment that
 # nothing counts is a number that rots; these fail rather than rot.
-eq('the caption table is the size its comments say', len(CAPTION_LINES), 119)
-eq('...and fifty-seven of its entries declare a tail the clamp may eat',
-   len(_DECLARED), 57)
+eq('the caption table is the size its comments say', len(CAPTION_LINES), 122)
+eq('...and fifty-nine of its entries declare a tail the clamp may eat',
+   len(_DECLARED), 59)
 CAPTION_LINES = [(row[0], row[1], row[2] if len(row) > 2 else row[1])
                  for row in CAPTION_LINES]
 for _name, _text, _keep in CAPTION_LINES:
@@ -1162,6 +1174,12 @@ CAPTION_CHIPS = {
         "NO PIN · " + WIDEST_DISC + ", none fit the card",
     "no pin, none in the held card":
         "NO PIN · " + WIDEST_DISC + ", none fit its card",
+    "no pin, the held pickup, none in its card":
+        "NO PIN · your pickup " + WIDEST_DISC + ", none fit",
+    "no pin, the held drop, none in its card":
+        "NO PIN · your drop " + WIDEST_DISC + ", none fit",
+    "no pin, the second order's drop, nothing at all":
+        "NO PIN · ②'s drop " + WIDEST_DISC + ", nothing found",
     "no pin, none in sixty miles of the held card":
         "NO PIN · " + WIDEST_DISC + ", none found",
     "no pin, nothing at all":
@@ -6492,7 +6510,7 @@ try:
                     key.get('inside') and key.get('belowZoom')
                     and 1 <= (key.get('rows') or 9) <= 2 and not key.get('spills'))
                 eq('...saying them after the rest at %s' % panel, key.get('text'),
-                   "◯ reach · PD%s · ● found · ○ outside · P held pickup · ━ run · ━%s · ┅ extra "
+                   "◯ reach · PD%s · ● found · ○ outside · P held pickup · ━ yours · ━%s · ┅ added "
                    "· 12%s" % (('', '', '') if h <= 380 else (' pin', ' offer', ' order')))
                 key = phone.get('keyFailed') or {}
                 ok_('the key saying how each place was found was not drawn sits inside '
