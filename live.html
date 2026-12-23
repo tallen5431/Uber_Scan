@@ -914,8 +914,12 @@
      run and a 9px pin were one more road and one more dot. Desaturated and
      a little darker, they sit back on the dark panel as the ground under the
      marks. The pane only: the marks, the key and Leaflet's own controls are
-     not filtered. The same tiles from the same host; nothing else asked. */
-  #liveMap .leaflet-tile-pane { filter: saturate(.3) brightness(.78) contrast(.9); }
+     not filtered. The same tiles from the same host; nothing else asked.
+     Darker again (the owner's snaps of 22 Dec 2026): at .78 the tiles were
+     still mid-grey and their road labels competed with the run and the
+     letters; .6 leaves them the ground, still a FILTER and never an overlay
+     (AUDITS-DONE.md, Settled beside "crossing lines"). Night stays .45. */
+  #liveMap .leaflet-tile-pane { filter: saturate(.2) brightness(.6) contrast(.85); }
   /* P and D on the pins (drawMap's put): the letter centred on the dot,
      bold, dark on a solid pin and white on a ring, deaf to the pointer so
      the dot under it still opens its popup. */
@@ -930,10 +934,24 @@
   /* ...and each stop's place in the fastest order through the held planner
      (drawMap's planRun; the owner, 31 Oct): a small sky-blue disc above and
      to the right of its pin, so the pin's own P or D stays readable. */
+  /* ...over the pin's top edge, 20px with a dark edge (the owner's snaps
+     of 22 Dec 2026): at 16px, offset off the pin, no number was seen in any
+     snap though every door had one. A door no other mark stands for carries
+     its number INSIDE its pin instead (drawMap's planRun), and needs none —
+     unless its ring says '≈' (an area only) or '✓', when this badge does. */
   #liveMap .mv-plan-n { display: flex; align-items: center; justify-content: center;
-                        font: 700 11px/1 'DejaVu Sans', sans-serif; color: #0b0d10;
-                        background: #38bdf8; border-radius: 50%; border: 0;
+                        font: 700 12px/1 'DejaVu Sans', sans-serif; color: #0b0d10;
+                        background: #38bdf8; border-radius: 50%;
+                        border: 2px solid #0b0d10; box-sizing: border-box;
                         pointer-events: none; }
+  /* ...and the letters larger where the map has the room, the 1024x600
+     panel, with the pins under them (mapDot, PIN_BIG): at 13px on a 12px
+     pin they were smaller than the road shields under them (the owner's
+     snaps of 22 Dec 2026). The 800x480 and 480x320 panels keep theirs, the
+     same gate as #mapKey's. */
+  @media (min-width: 1000px) and (min-height: 560px) {
+    #liveMap .mv-letter { font-size: 17px; }
+  }
   /* Drawn for a driver, not for a desk: the popups on this panel are read at
      arm's length and dismissed with a bluetooth mouse. */
   #liveMap .leaflet-popup-content { font-size: 13px; line-height: 1.45; }
@@ -963,6 +981,11 @@
     font-size: 24px; text-align: center; text-decoration: none; opacity: .55;
   }
   #liveMap .food-btn.on { opacity: 1; background: #5f3dc4; }
+  /* The glyph dark on Leaflet's white bar while the layer is off, white on
+     the violet while it is up: white on both, it vanished whenever an order
+     was in the car (the layer off), the one time the switch is wanted. */
+  #liveMap .food-btn .food-glyph { vertical-align: middle; color: #0b0d10; }
+  #liveMap .food-btn.on .food-glyph { color: #fff; }
   /* A restaurant area's count of places (drawLiveFoodNow): a number on the
      map, never a colour. */
   .food-count span { display: inline-block; transform: translate(-50%, -50%);
@@ -1689,6 +1712,13 @@
   .wayline .fig, .wayline .why { flex: none; }
   .wayline .more { min-width: 0; overflow: hidden; text-overflow: ellipsis;
                    color: var(--muted); }
+  /* ...and what accepting adds, after the line on the short form (showWay,
+     addsSaid): cut at its end, the miles first so the cards' minutes are
+     what goes, and the line's own `.more` given up before it. The line's
+     own neutral colour: a figure beside the verdict, never one (no verdict
+     colour on the pair line, Settled). */
+  .wayline .adds { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .wayline:has(> .adds) > .more { flex-shrink: 100; }
   .wayline.way-wait .call { color: var(--muted); border-style: dashed; }
   .wayline.open { display: block; white-space: normal; color: var(--muted);
                   font-weight: 400; text-align: center; }
@@ -2115,6 +2145,228 @@
        `#verdict:has(#warn...)` above); in this form the other three are
        gone and the pay's cell stays. */
     .live.driving #verdict:not(.novalue):has(#warn:not([hidden])) .submetrics { display: grid; }
+  }
+
+  /* ---------- The big map: the card over it (body.bigmap) ----------
+   *
+   * The owner, 22 Dec 2026: "It might also be good to have a full screen map
+   * mode so its easier to read, the offer cards could be an overlay on the
+   * map so I can see the helpful metrics to decide if it is worth it." The
+   * switch is on the map (bigButton, the corner opposite the zoom), never on
+   * the driving bar (Settled: no seventh control), remembered per browser
+   * and off until pressed.
+   *
+   * CSS and nothing moved in the DOM. The card and the picture's pane share
+   * row one of #app's grid already, so with one column the card is put in
+   * that cell's bottom-right corner over the map, at the size of a card and
+   * no more. The verdict, its colour, the speech and every check on the
+   * card are the same elements doing the same things, so the overlay cannot
+   * say anything the card does not. Gated on Map view (`#liveMap` shown) in
+   * every rule: Map view is the one mode whose stream is closed (the ⛶
+   * press points the <img> at a blank pixel), and a rule on body.bigmap
+   * alone would have put a card over a phone picture still pulling frames.
+   *
+   * Not on the 3.5" hat: its map is about 464x200 with the zoom pair and the
+   * restaurant switch already in 168px of that height, and a card over it
+   * would leave a strip. There the class changes nothing and the switch is
+   * not drawn (the rule under this block). Between offers the map is the
+   * whole width already (body.between), so the mode only changes what a
+   * card does when it comes. */
+  @media (orientation: landscape) and (min-height: 381px) {
+    body.bigmap #app:has(#liveMap:not([hidden])) {
+      grid-template-columns: [pic-start card-start] minmax(0, 1fr) [pic-end card-end];
+    }
+    /* Leaflet's panes are z-index 400 to 1000 and the "you are here" label
+       1001: without a stacking context of the pane's own they are compared
+       with the card's 2 and painted over it. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > #viewWrap { isolation: isolate; }
+    /* In the corner, over the map and the caption's right end (which keeps
+       its words clear of it, below), the card's own height and never more
+       than the row less its top 66px, where the switch (the map's top 6,
+       then 10 + 48) and the "you are here" label beside it are. 340px at 800x480, 420 at
+       1024x600: the 800x480 card beside a scene picture is 388 and the
+       caption there 388 too, so the caption keeps more room than it has in
+       the ordinary half (784 - 340 - 8 = 436), and the map keeps the whole
+       width over the card's top. On its own black, so the line under the
+       card (#detail, the reading's age) is read over the tiles too. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live {
+      grid-column: pic-start / card-end; grid-row: 1;
+      justify-self: end; align-self: end; position: relative; z-index: 2;
+      width: 340px; max-width: calc(100% - 90px); max-height: calc(100% - 66px);
+      min-height: 0; margin: 0 6px 6px 0; padding: 3px; gap: 2px;
+      box-sizing: border-box; border-radius: 20px; background: var(--bg);
+      box-shadow: 0 2px 12px rgba(0, 0, 0, .6);
+    }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict {
+      padding: 4px 10px 6px; border-radius: 16px;
+    }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict:not(.novalue) {
+      justify-content: flex-start;
+    }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live .pending { font-size: 13px; line-height: 1.3; }
+    /* What the map draws, the card does not say twice: the places (the
+       pins), the order in the car (its pins and its run), the Trip Planner's
+       stops (numbered on the map) and the working, whose raw $/hr has its
+       own box here (below). Only under an offer: between offers with an
+       order in the car its next stop is the card, as everywhere else.
+       Never a hedge: the pair line with its chips, the answer on the card
+       and every notice stay. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict:not(.novalue)
+      > :is(#working, #heldLine, #heldLine2, #whose, #stops) { display: none; }
+    /* ...and between offers too, the Trip Planner's stops: numbered on the
+       map, and a list of four of them made the card with the order in the
+       car 310px of a 463px map at 1024x600 and 261 of 345 at 800x480
+       (rpi/test_layout.py, the review of 22 Dec). The next stop and the
+       order's pay stay: they are the card between offers. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict > #stops { display: none; }
+    /* The address line is not only addresses. At its head it carries the
+       same-store note (sameNote) and the store's usual wait (waitNote),
+       which no pin says; the first cut put the whole line away and a
+       same-restaurant pair lost both (review of 22 Dec). So the plain ends
+       go only once the map has every end this card names pinned (drawMap
+       sets `ends-pinned`; an area, a refused pin or DoorDash's ≈ label is
+       not one, and a NucBox or geocoder with no answer leaves it off: then
+       the card names its ends as it always did). With them pinned the note
+       goes where the 3.5" hat puts it, on the pair line's first row in its
+       short form ("same store ②", a track after the words that give way,
+       which costs the card no row: on the address line it was the 15px row
+       that pushed the first notice out at 800x480, measured), and the line
+       stays only for the wait, with the pickup's name after it cut at its
+       end. */
+    body.bigmap #app:has(#liveMap.ends-pinned:not([hidden])) > .live #verdict:not(.novalue)
+      > #places:not(:has(.wait)) { display: none; }
+    body.bigmap #app:has(#liveMap.ends-pinned:not([hidden])) > .live #verdict:not(.novalue)
+      > #places:not([hidden]) { display: block; min-height: 0; font-size: 12px; }
+    body.bigmap #app:has(#liveMap.ends-pinned:not([hidden])) > .live #verdict:not(.novalue)
+      #places :is(.end, .same, .sp) { display: none; }
+    body.bigmap #app:has(#liveMap.ends-pinned:not([hidden])) > .live #verdict:not(.novalue)
+      #places > .withsame { display: flex; justify-content: center; column-gap: .3em; min-width: 0; }
+    body.bigmap #app:has(#liveMap.ends-pinned:not([hidden])) > .live #verdict:not(.novalue)
+      #places > .withsame > .wait { flex: none; }
+    body.bigmap #app:has(#liveMap.ends-pinned:not([hidden])) > .live #verdict:not(.novalue)
+      #places > .withsame > .end { display: block; flex: 1 1 0; min-width: 0; overflow: hidden;
+                                   text-overflow: ellipsis; white-space: nowrap; }
+    body.bigmap #app:has(#liveMap.ends-pinned:not([hidden])) > .live
+      .stackline .sum.withsame { grid-template-columns: auto minmax(0, max-content) auto; }
+    body.bigmap #app:has(#liveMap.ends-pinned:not([hidden])) > .live
+      #stack .sum .same { display: inline; font-size: 0.88em; }
+    /* ...but on the 340px card under a notice the wait's 14px row is the
+       first notice's (the long pickup's pair under the notices, measured),
+       and the notice is the reason to doubt the card, so the wait gives
+       way there, as the hat's does with its address line (rpi/test_layout.py
+       holds both). The 420px card has the row (the 1024x600 block). */
+    body.bigmap #app:has(#liveMap.ends-pinned:not([hidden])) > .live
+      #verdict:not(.novalue):has(#warn:not([hidden])) > #places { display: none; }
+    /* The driving form between offers with an order in the car is the card
+       over the map too, and then the map is what the driver reads. Its '--'
+       is put away (`novalue`) but while aiming, when it is the card's pixel
+       count at the driving form's min(20vw, 34dvh, 240px): 200px of a 534px
+       map. A card's headline here is 44px; the count gets that. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live.driving #verdict #perHour {
+      font-size: min(44px, calc((100cqw - 40px) / (var(--chars) * 0.62)));
+    }
+    /* The word on one line, sized to the card's width over its letters as
+       on the rig's panel (`--lchars`, fitLabel). */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live:not(.driving) #verdict:not(.novalue) .verdict-label {
+      flex: none; height: auto; white-space: nowrap; line-height: 1.2;
+      font-size: min(22px, calc(100cqw / (var(--lchars, 20) * 0.8)));
+    }
+    /* The headline smaller than the half-width card's: 44px here, still the
+       largest type on the card by twice. Its box is its figures' own. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live:not(.driving) #verdict #perHour {
+      font-size: min(44px, calc((100cqw - 40px) / (var(--chars) * 0.62)));
+    }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict:not(.novalue) .rate.big {
+      flex: none; height: auto; margin: 0 0 2px; line-height: .9;
+    }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live .rate-unit { font-size: 18px; }
+    /* The five figures in two rows, as the rig's panel has them: the raw
+       $/hr and $/mi across the top (the owner's two "always show clearly"),
+       then pay, minutes and miles. The working is not drawn here, and below
+       the 1000px panel it is where the raw $/hr would otherwise have been,
+       so its own box is brought back. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live:not(.driving) .submetrics {
+      grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2px 4px; padding-top: 3px;
+    }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live:not(.driving) .submetrics .sub {
+      display: flex; grid-column: span 2; gap: 0; line-height: 1.1; font-size: 20px; order: 0;
+    }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live:not(.driving) .submetrics .sub.rawfig {
+      grid-column: span 3; column-gap: .3em; flex-direction: row;
+      align-items: baseline; justify-content: center;
+    }
+    /* ...the label beside its figure on that top row, as on the rig's
+       panel: a row of labels under it was the 12px the first notice did
+       not have at 800x480 (the long pickup's pair with the notices,
+       measured), and the notices' 6px over them is 2. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict > #warn { margin-top: 2px; }
+    /* ...and the ⤳ route link off the pair line: it opens a map in another
+       tab over the panel, and here the map with the run on it is the whole
+       panel already. A control, not a fact (the driving form puts it away
+       too); its row was the next 16px the first notice lacked. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live #stack .maplink { display: none; }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live .sub small { font-size: 11px; }
+    /* ...and the way line's ADDS wraps to a row of its own: on the 420px
+       card it was cut at "+4 m…" beside a way call, the minutes it exists
+       to say (screenshot of 23 Dec 2026). Not with a notice up: that row
+       pushed the notice's own chip out of the 1024x600 card (rpi/test_layout
+       [big map], the long pickup's pair), and a hedge goes before a figure. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict:not(:has(#warn:not([hidden])))
+      .wayline:has(> .adds) { flex-wrap: wrap; }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict:not(:has(#warn:not([hidden])))
+      .wayline > .adds { flex-basis: 100%; white-space: normal; text-align: center; }
+    /* The caption's words keep left of the card, which sits over its right
+       end: a sentence under the card is a figure nobody can read. Opened or
+       closed, chipped or not. */
+    body.bigmap:not(.between) #app:has(#liveMap:not([hidden])) #viewWrap #viewNote {
+      padding-right: 352px;
+    }
+    /* ...and what runs along the map's foot keeps left of the card too. */
+    body.bigmap:not(.between) #app:has(#liveMap:not([hidden])) :is(#mapKey, #foodNext) {
+      max-width: calc(100% - 362px);
+    }
+    body.bigmap:not(.between) #app:has(#liveMap:not([hidden])) #mapTip { right: 354px; }
+  }
+  /* ...and a fifth larger on the rig's own 1024x600: a 420px card, the
+     headline 64px, the figures 26 over 14. */
+  @media (orientation: landscape) and (min-width: 1000px) and (min-height: 560px) {
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live { width: 420px; }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live:not(.driving) #verdict:not(.novalue) .verdict-label {
+      font-size: min(30px, calc(100cqw / (var(--lchars, 20) * 0.8)));
+    }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live:not(.driving) #verdict #perHour {
+      font-size: min(64px, calc((100cqw - 40px) / (var(--chars) * 0.62)));
+    }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live .rate-unit { font-size: 22px; }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live:not(.driving) .submetrics .sub { font-size: 26px; }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live .sub small { font-size: 14px; }
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live .pending { font-size: 15px; }
+    body.bigmap #app:has(#liveMap.ends-pinned:not([hidden])) > .live
+      #verdict:not(.novalue):has(#warn:not([hidden])) > #places:has(.wait):not([hidden]) {
+      display: block;
+    }
+    body.bigmap:not(.between) #app:has(#liveMap:not([hidden])) #viewWrap #viewNote {
+      padding-right: 432px;
+    }
+    body.bigmap:not(.between) #app:has(#liveMap:not([hidden])) :is(#mapKey, #foodNext) {
+      max-width: calc(100% - 442px);
+    }
+    body.bigmap:not(.between) #app:has(#liveMap:not([hidden])) #mapTip { right: 434px; }
+  }
+  /* The switch (bigButton): 48px like the zoom, in the top-right corner,
+     the "you are here" label moved left of it while it is drawn. Not drawn
+     where the mode does not apply: the hat, and a phone held upright. */
+  #liveMap .big-btn {
+    display: flex; align-items: center; justify-content: center;
+    width: 48px; height: 48px; color: #222; text-decoration: none;
+  }
+  #liveMap .big-btn svg { width: 26px; height: 26px; fill: none; stroke: currentColor;
+                          stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  #liveMap .big-btn.on { background: #1971c2; color: #fff; }
+  #viewWrap:has(#liveMap.hasbig) #hereNote { right: 66px; max-width: calc(100% - 146px); }
+  @media (max-height: 380px), (orientation: portrait) {
+    #liveMap .big-btn-wrap { display: none; }
+    #viewWrap:has(#liveMap.hasbig) #hereNote { right: 8px; max-width: calc(100% - 80px); }
   }
 
   /* The route view (ROUTE_VIEW in the script, /live.html?route): the map and
@@ -2701,6 +2953,7 @@
     var key = JSON.stringify([text, lab.textContent, el.verdict.className,
                               document.querySelector('.live').className,
                               lab.style.getPropertyValue('--lchars'),
+                              document.body.classList.contains('bigmap'),
                               window.innerWidth, window.innerHeight]);
     if (key === targetKey) return;
     targetKey = key;
@@ -3349,7 +3602,8 @@
     if (!drawnAs(el.stack, JSON.stringify([lo, hi, s.heldCount, s.minMinutes, s.maxMinutes,
                                            s.sure, s.uncosted, s.ends, s.vsFirst,
                                            s.sameStore, s.sameStoreN, s.onTime, s.lateMin,
-                                           s.offWayMi, s.along, waySearch, compact]))) return;
+                                           s.offWayMi, s.along, s.added, waySearch,
+                                           waySearch === true && wayFigured(), compact]))) return;
     // Built from parts rather than one string, because the parts have different
     // priorities when the row runs out of room. See .stackline in styles.css:
     // this is the half that gives way, and it can because the same figures are
@@ -3399,8 +3653,8 @@
     // is what this row exists for. First in the words, so it is the last of
     // them the ellipsis reaches. No verdict colour: it decides nothing. With
     // no deadline it falls back to the road miles the new pickup adds, said
-    // only where the card's own way line, which says that figure, will not
-    // be up (no NucBox search).
+    // only where the card's own way line, which says that figure, is not
+    // stating it (no NucBox search, or the line refusing: wayFigured).
     var hint = onTimeSaid(s);
     if (hint) {
       var ot = document.createElement('span');
@@ -3449,6 +3703,20 @@
       // placed dropoffs are in Solvane, which is 135 square miles, and a metro
       // ZIP is a few.
       ));
+    // ...and LAST in the words what accepting adds to the run in the car
+    // (addsSaid, the owner's decisions of 22 Dec 2026), so the ellipsis at
+    // the right end takes it before the pair's minutes and its claims. It
+    // was first drawn inside the on-time hint, ahead of the minutes; at the
+    // layout's widest pair its seventy characters pushed "over 40–65 min"
+    // off the 800x480 card (review of 23 Dec). The range is the verdict's;
+    // this is a figure beside it, and the first thing to go.
+    var addsLong = addsSaid(s, false);
+    if (addsLong) {
+      var adl = document.createElement('span');
+      adl.className = 'adds';
+      adl.textContent = ' \u00b7 ' + addsLong;
+      more.appendChild(adl);
+    }
     // The short form (stackCompact): the same range and minutes, BOTH for
     // the framing, and the long words on the line's title and a tap away.
     setTitle(el.stack, compact ? range.textContent + more.textContent : '');
@@ -3554,6 +3822,81 @@
     put(chip);
   }
 
+  /* Whether the card's way line states a figure for this card now (MV.wayLine
+     with a `fig`), as showWay would draw it: the "+x road mi out of your way"
+     the on-time hint's road miles would only repeat. A refusal, a "checking"
+     or no line at all is not one, and then the pair line says the server's
+     figure itself. It was hidden whenever the NucBox search was set, on the
+     grounds that the way line says it; the owner's snaps of 22 Dec had the
+     way line refusing ("card may not count the drive") on every card, and
+     the server's +0.5 mi said nowhere. */
+  function wayFigured() {
+    var want = last && onRecordIs(last) ? mapWants() : null;
+    return !!want && !!way && way.key === want.key && !!way.ans && !!way.ans.fig;
+  }
+
+  /* What accepting the card adds to the run in the car (server.js addedHint;
+     the owner's decisions of 22 Dec 2026), or null. `short` is the short
+     form's, after the way line (showWay), upper-case ADDS to lead it; else
+     the long form's words.
+       road     "+3.0 mi · +6 min road, no traffic": the run left by road in
+                its quickest order with the new stops and without. The miles
+                through the new drop where it is a door the rig searched, or
+                "pickup" where it is not (a DoorDash "Customer dropoff"), and
+                then the along range for the drop beside it, "≈". The minutes
+                are the NucBox router's own over the road it chose, free-flow:
+                said as road time with no traffic, never as the job's time.
+       cards    "cards +5–28 min": the cards' own minutes, from the new one
+                riding along inside the longest held order (its minutes less
+                that order's left) to all of it after (its own minutes);
+                an add-on's extension both ends. No pace, no distance in it;
+                said only beside a road figure, since alone it is the card's
+                own minutes again (the critic of 22 Dec). On the short form
+                only: the long form says "over 40–65 min" just before it, and
+                at 800x480 and on the hat what it adds is already the end the
+                ellipsis takes first.
+     With no road figure: the along words, or the on-time hint's fallback miles
+     to the pickup where the way line is not stating that figure itself, on
+     the short form only (the long form says those in onTimeSaid, as before).
+     DISPLAY ONLY: nothing reads this but the line it is drawn on. */
+  function addsSaid(s, short) {
+    if (!s) return null;
+    var tenth = function (v) { return v === 0 ? '0' : v.toFixed(1); };
+    var a = s.added;
+    var road = a && typeof a.addMi === 'number' ? a : null;
+    var parts = [];
+    var dropAl = s.along && typeof s.along.dropLo === 'number' && typeof s.along.dropHi === 'number'
+      ? (s.along.dropLo === s.along.dropHi ? tenth(s.along.dropHi)
+         : tenth(s.along.dropLo) + '\u2013' + tenth(s.along.dropHi)) : null;
+    if (road) {
+      parts.push((road.incl === 'pickup' ? 'pickup ' : '') + '+' + road.addMi.toFixed(1) + ' mi');
+      if (typeof road.addSec === 'number') {
+        // ("no traffic" on the tap only: at the wheel's row it pushed the
+        // minutes themselves past the card's edge, measured on 1024x600.)
+        parts.push('+' + Math.round(road.addSec / 60) + (short ? ' min road' : ' min road, no traffic'));
+      }
+      if (road.incl === 'pickup' && dropAl !== null) parts.push('drop +' + dropAl + ' mi \u2248');
+      var lefts = Array.isArray(s.leftEach) ? s.leftEach : [s.leftMinutes];
+      var sumLeft = lefts.reduce(function (x, y) { return x + (Number(y) || 0); }, 0);
+      if (short && typeof s.minMinutes === 'number' && typeof s.maxMinutes === 'number'
+          && typeof s.leftMinutes === 'number') {
+        var lo = Math.round(Math.max(0, s.minMinutes - s.leftMinutes));
+        var hi = Math.round(Math.max(0, s.maxMinutes - sumLeft));
+        parts.push('cards +' + (lo === hi ? hi : Math.min(lo, hi) + '\u2013' + hi) + ' min');
+      }
+    } else if (!short) {
+      return null;
+    } else if (s.along && typeof s.along.pickMi === 'number' && dropAl !== null) {
+      if (s.along.along) return 'ADDS little: along your route (\u2248)';
+      parts.push('pickup +' + s.along.pickMi.toFixed(1) + ' mi', 'drop +' + dropAl + ' mi \u2248');
+    } else if (typeof s.offWayMi === 'number' && (waySearch !== true || !wayFigured())) {
+      parts.push('pickup +' + s.offWayMi.toFixed(1) + ' mi');
+    } else {
+      return null;
+    }
+    return (short ? 'ADDS ' : 'adds ') + parts.join(' \u00b7 ');
+  }
+
   function onTimeSaid(s) {
     if (!s) return null;
     if (s.onTime === 'both') return 'both on time';
@@ -3565,9 +3908,14 @@
     // range the card's miles allow the customer, "≈" because it is an area
     // and not a door. Said whole where the card's way line says the store's
     // figure too: this is the only place the customer's range is said.
+    // ...unless the road figures are in (addsSaid), which say the store's
+    // road with the rest and the customer's range beside it.
+    if (s.added && typeof s.added.addMi === 'number') return null;
     var al = alongSaid(s.along);
     if (al) return al;
-    if (typeof s.offWayMi === 'number' && waySearch !== true) {
+    // The miles to the pickup where the card's way line is not saying them:
+    // no NucBox search, or a way line refusing or still checking (wayFigured).
+    if (typeof s.offWayMi === 'number' && (waySearch !== true || !wayFigured())) {
       return '+' + s.offWayMi.toFixed(1) + ' mi out of the way';
     }
     return null;
@@ -7421,6 +7769,22 @@
   // link the driver opened, so the press is theirs.
   if (ROUTE_VIEW) { viewMode = 'map'; mapPressed = true; }
 
+  /* THE BIG MAP, the card over it (the owner, 22 Dec 2026; body.bigmap in
+     the stylesheet has the layout). Remembered per browser like the view,
+     so the rig's glass and a phone each keep their own, and off until the
+     switch on the map is pressed. Not on the route view, a phone held
+     upright where the card is already over the map's foot. Not on a lite
+     rig either: /api/lite is asked first, as the route view's ◷ Shift asks
+     it, and only a plain `lite: true` withholds it; lite's own panel has
+     no map at all, and a lite rig stays the card and nothing it has to
+     learn (CLAUDE.md, the lite edition). No timer and no observer: the
+     class changes on the press and on the answer, and nowhere else. */
+  var BIG_KEY = 'uberscan.bigMap';
+  var bigMap = false;
+  try { bigMap = localStorage.getItem(BIG_KEY) === '1'; } catch (e) { bigMap = false; }
+  // null until /api/lite has answered: no switch and no class before then.
+  var bigAllowed = ROUTE_VIEW ? false : null;
+
   /* Which picture to ask the rig for. In map mode there is no picture: the
      frame requests stop, which is also what tells the scanner nobody is
      watching. Asked for `screen` anyway when the value is wanted, because the
@@ -8011,13 +8375,43 @@
     });
   }
 
+  /* What covers the map's edges, in px from its right and its bottom, so no
+     pin is framed under it: the key across the foot (#mapKey, 18px up),
+     on every panel (the owner's snaps of 21 Dec 2026, the held order's D in
+     the key's strip), and with the big map the card over the bottom-right
+     corner. A fit pads by a rectangle and the card is a corner, so the card
+     is taken off whichever side leaves the larger view: off the right on
+     the panels (the card is tall beside a wide map), off the bottom where
+     that keeps more. */
+  function mapCover() {
+    var size = theMap.getSize();
+    var out = { r: 0, b: 0 };
+    if (!mapKey.hidden && mapKey.offsetHeight) out.b = mapKey.offsetHeight + 18;
+    if (!document.body.classList.contains('bigmap')) return out;
+    var card = document.querySelector('.live');
+    var cr = card.getBoundingClientRect(), mr = liveMap.getBoundingClientRect();
+    if (getComputedStyle(card).display === 'none' || !cr.width || cr.left >= mr.right
+        || cr.top >= mr.bottom || cr.right <= mr.left) return out;
+    var r = Math.max(0, mr.right - cr.left), b = Math.max(0, mr.bottom - cr.top);
+    var byRight = Math.max(0, size.x - r) * Math.max(0, size.y - out.b);
+    var byFoot = size.x * Math.max(0, size.y - Math.max(out.b, b));
+    if (byRight >= byFoot) out.r = r;
+    else out.b = Math.max(out.b, b);
+    return out;
+  }
+
   /* The pins, and the dot's position when this Map view was entered (or
      last followed), if it had one: the fit every new card's map makes, and
-     the one ⛶ Map makes on the way in. */
+     the one ⛶ Map makes on the way in. 70px in on the left, clear of the
+     zoom pair's 62 (a pin at the left edge sat under the buttons), and what
+     mapCover says on the right and the foot, over the 34 it always had. */
   function fitView(pins) {
     var b = hereAnchor ? pins.concat([hereAnchor]) : pins;
     judgedPos = herePos;
-    if (b.length > 1) moveMap(function () { theMap.fitBounds(b, { padding: [34, 34] }); });
+    var cover = mapCover();
+    var pad = { paddingTopLeft: [70, 34],
+                paddingBottomRight: [34 + cover.r, Math.max(34, cover.b + 10)] };
+    if (b.length > 1) moveMap(function () { theMap.fitBounds(b, pad); });
     else if (b.length) moveMap(function () { theMap.setView(b[0], 13); });
   }
 
@@ -8027,13 +8421,19 @@
      its edges, once the map is panned to put `at` (the dot, in pixels) in
      the middle? */
   var FOLLOW_EDGE_PX = 20, FOLLOW_JOB_EDGE_PX = 30;
+  // ...the glass being what the key and the big map's card leave of it
+  // (mapCover): a pan that slid a stop under the card kept it "on the map"
+  // and out of sight.
   function stopsStayAfterPan(at, size) {
     var dx = at.x - size.x / 2, dy = at.y - size.y / 2;
+    var cover = mapCover();
+    var right = size.x - FOLLOW_EDGE_PX - cover.r;
+    var foot = size.y - Math.max(FOLLOW_EDGE_PX, cover.b);
     return lastBounds.every(function (ll) {
       var p = theMap.latLngToContainerPoint(ll);
       var x = p.x - dx, y = p.y - dy;
-      return x >= FOLLOW_EDGE_PX && x <= size.x - FOLLOW_EDGE_PX
-        && y >= FOLLOW_EDGE_PX && y <= size.y - FOLLOW_EDGE_PX;
+      return x >= FOLLOW_EDGE_PX && x <= right
+        && y >= FOLLOW_EDGE_PX && y <= foot;
     });
   }
 
@@ -8072,11 +8472,27 @@
     moveMap(function () { theMap.panTo([d.lat, d.lon]); });
   }
 
+  /* ONE CAR MARK (the owner's snaps of 22 Dec 2026): the card's "where you
+     were" ring (drawMap) under the live dot, two blue marks for one car,
+     while the car has not moved off it (MV.oneCarMark). The ring is hidden,
+     never taken off: framed and posted as before, every figure still
+     measured from it, and shown again on the first fix that moves away or
+     goes grey. Asked on every fix (drawHere) and on every draw. */
+  var carRing = null, carRingAt = null;
+  function carRingShown() {
+    if (!carRing || typeof carRing.setStyle !== 'function') return;
+    var d = viewMode === 'map' && MV && MV.oneCarMark && gpsNow
+      ? MV.hereDot(gpsNow.fix, Date.now() - gpsAt) : null;
+    var one = !!d && MV.oneCarMark(d, carRingAt);
+    carRing.setStyle({ opacity: one ? 0 : 1, fillOpacity: one ? 0 : 0.35 });
+  }
+
   function drawHere() {
     var onMap = viewMode === 'map' && !!theMap;
     var d = onMap && MV && gpsNow ? MV.hereDot(gpsNow.fix, Date.now() - gpsAt) : null;
+    carRingShown();
     setHidden(hereNote, !d);
-    setText(hereNote, d ? (d.line || d.label + (following ? '' : FOLLOW_PAUSED)) : '');
+    setText(hereNote, d ? (d.line || (d.brief || d.label) + (following ? '' : FOLLOW_PAUSED)) : '');
     hereNote.classList.toggle('grey', !!(d && d.grey));
     if (!theMap) return;
     var key = d && !d.line ? [d.lat, d.lon, d.err, d.grey].join('|') : '';
@@ -8156,7 +8572,13 @@
     if (!MV || !MV.sayCaption) { plainNote(text); return; }
     // Drawn again only when the words or their state move: every message in
     // Map view comes through here with the line it already shows.
-    if (drawnAs(viewNote, 'chip\n' + open + '\n' + text)) MV.sayCaption(viewNote, text, open);
+    // ...and with a card up, a leading yardstick chip goes (MV.chipWithCard):
+    // the card prints it under its figures at that moment, and with it the
+    // caption ran to two rows (the owner's snaps of 22 Dec 2026).
+    var cardUp = !document.body.classList.contains('between');
+    if (drawnAs(viewNote, 'chip\n' + open + '\n' + cardUp + '\n' + text)) {
+      MV.sayCaption(viewNote, text, open, cardUp);
+    }
     if (open) {
       captionBack = setTimeout(function () {
         if (captionSaid === text) { captionOpenAt = 0; mapSay(text); }
@@ -8944,6 +9366,16 @@
      a seventh control on the driving bar (Settled). The line at the map's
      foot (drawFoodNext) reads the index, not the layer, and is as it was. */
   var foodPress = null, foodPressFor = null, foodBtn = null;
+  /* The switch's fork and knife, drawn (the owner's snaps of 22 Dec 2026: an
+     empty box on the glass). "🍴" is past the Basic Multilingual Plane, and
+     the rig's Chromium paints with DejaVu, which has no emoji — the 📷
+     control's story (#snap .cam). Filled in the text's colour, so the dim
+     and violet states are the control's own. */
+  var FOOD_GLYPH = '<svg class="food-glyph" viewBox="0 0 24 24" width="26" height="26" '
+    + 'fill="currentColor" aria-hidden="true" focusable="false">'
+    + '<path d="M6 2h1.5v6h1V2H10v6h1V2h1.5v7a3 3 0 0 1-2.25 2.9V22h-2.5V11.9A3 3 0 0 1 '
+    + '5.5 9V2z"/><path d="M15.5 2c2.2 0 3.5 2.6 3.5 6.5 0 2.3-.9 3.8-2.25 4.3V22h-2.5V2z"/>'
+    + '</svg>';
   function foodShown() {
     var sit = foodIdle ? 'free' : 'work';
     if (foodPress !== null && foodPressFor === sit) return foodPress;
@@ -8971,7 +9403,7 @@
         var a = L.DomUtil.create('a', 'food-btn', wrap);
         a.href = '#';
         a.setAttribute('role', 'button');
-        a.innerHTML = '🍴';
+        a.innerHTML = FOOD_GLYPH;
         L.DomEvent.disableClickPropagation(wrap);
         L.DomEvent.on(a, 'click', function (ev) {
           L.DomEvent.preventDefault(ev);
@@ -8986,6 +9418,91 @@
     new Btn().addTo(theMap);
     foodButtonSay();
   }
+  /* The big map's switch: a Leaflet control in the corner opposite the zoom
+     (the zoom, 🍴 under it and the map's height at 480x320 hold the left),
+     drawn as foodButton is, and an inline drawing of four corners rather
+     than a glyph: the kiosk's fonts have no emoji, and on the owner's snap
+     of 22 Dec 2026 the 🍴 beside it is an empty box. The "you are here"
+     label moves left of it (#liveMap.hasbig). Made once, with the map, and
+     only once /api/lite has said this is not a lite rig. */
+  var bigBtn = null;
+  // The stylesheet's gate for the card over the map, word for word.
+  var BIG_MEDIA = '(orientation: landscape) and (min-height: 381px)';
+  var BIG_GLYPH = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5'
+                  + 'M20 15v5h-5M9 20H4v-5"/></svg>';
+  function bigButtonSay() {
+    if (!bigBtn) return;
+    bigBtn.classList.toggle('on', bigMap);
+    bigBtn.setAttribute('aria-pressed', bigMap ? 'true' : 'false');
+    bigBtn.title = bigMap ? 'Big map, the card over it — press for the map beside the card'
+                          : 'Map beside the card — press for the big map, the card over it';
+    bigBtn.setAttribute('aria-label', 'big map');
+  }
+  function bigButton() {
+    if (bigBtn || bigAllowed !== true || !theMap || !L.Control
+        || typeof L.Control.extend !== 'function') return;
+    var Btn = L.Control.extend({
+      options: { position: 'topright' },
+      onAdd: function () {
+        var wrap = L.DomUtil.create('div', 'leaflet-bar big-btn-wrap');
+        var a = L.DomUtil.create('a', 'big-btn', wrap);
+        a.href = '#';
+        a.setAttribute('role', 'button');
+        a.innerHTML = BIG_GLYPH;
+        L.DomEvent.disableClickPropagation(wrap);
+        L.DomEvent.on(a, 'click', function (ev) {
+          L.DomEvent.preventDefault(ev);
+          bigMap = !bigMap;
+          try { localStorage.setItem(BIG_KEY, bigMap ? '1' : '0'); } catch (e) { /* private mode */ }
+          applyBig();
+        });
+        bigBtn = a;
+        return wrap;
+      }
+    });
+    new Btn().addTo(theMap);
+    liveMap.classList.add('hasbig');
+    bigButtonSay();
+    applyBig();
+  }
+  /* The class, the switch's state, and the map told its new size. The card
+     over the map's bottom-right corner covers where Leaflet keeps the
+     tiles' attribution, which stays on the glass (the tiles are given on
+     that condition), so it goes to the bottom-left while the mode is on,
+     under the key. Then the pins are framed again in what the card leaves
+     (fitView), in the same frame and once more after the next, as
+     setBetween does: Leaflet keeps the old size until told. */
+  function applyBig() {
+    var on = bigMap && bigAllowed === true;
+    var was = document.body.classList.contains('bigmap');
+    document.body.classList.toggle('bigmap', on);
+    bigButtonSay();
+    if (!theMap) return;
+    // ...only where the card is over the map: not on the hat, whose
+    // stylesheet leaves the card in its column (the 380px line).
+    var over = on && !!(window.matchMedia
+                        && window.matchMedia(BIG_MEDIA).matches);
+    try {
+      if (theMap.attributionControl && theMap.attributionControl.setPosition) {
+        theMap.attributionControl.setPosition(over ? 'bottomleft' : 'bottomright');
+      }
+    } catch (e) { /* the attribution where it was */ }
+    if (was === on || viewMode !== 'map') return;
+    theMap.invalidateSize();
+    if (lastBounds) fitView(lastBounds);
+    requestAnimationFrame(function () {
+      if (!theMap) return;
+      theMap.invalidateSize();
+      if (lastBounds && viewMode === 'map') fitView(lastBounds);
+    });
+  }
+  if (bigAllowed === null) {
+    askLite().then(function (ans) {
+      bigAllowed = !(ans && ans.lite === true);
+      if (bigAllowed) { bigButton(); applyBig(); }
+    }, function () { bigAllowed = true; bigButton(); applyBig(); });
+  }
+
   /* Told by showMap each time it decides `foodIdle`: the layer comes or goes
      only when what it should be has changed, never redrawn for nothing. */
   var foodWasShown = null;
@@ -9435,6 +9952,29 @@
     return gone() ? WALK_LEFT : road;
   }
 
+  /* The road of the leg drawnPlan draws for this card's pickup, under a
+     refusal for want of a yardstick (MV.yardRefusal) — where askRoad asks
+     nothing, the figure being withheld. The leg's own points, prev ->
+     pickup -> next (prev -> pickup alone where the new drop comes straight
+     after it), one MV.NbxSearch.runLine question through the relay and its
+     cache: { line, run, gap } for drawMap to check it is still the leg it
+     draws, null for no road or no such refusal, WALK_LEFT once the walk
+     was left. Under any other refusal nothing is asked: a road to a pin the
+     map doubts is drawn with more confidence than the pin. */
+  async function askAddRoad(want, found, here, heldRoad, areas, nbx, gone) {
+    if (!nbx.route || !mapNbx || !mapNbx.runLine || !MV.yardRefusal || !MV.drawnRoute) return null;
+    var aj = mapJudge(want, found, here);
+    var said = mapRefusal(want, found, here, aj);
+    if (said === null || !MV.yardRefusal(said)) return null;
+    var ap = drawnPlan(want, aj, here, null, { said: said }, heldRoad, areas.stores);
+    if (!ap) return null;
+    var ag = ap.route.gap, adr = ap.route.drop;
+    var pts = adr && adr.gap === ag.gap || !ag.to ? [ag.from, aj.pick] : [ag.from, aj.pick, ag.to];
+    var line = await mapNbx.runLine(pts);
+    if (gone()) return WALK_LEFT;
+    return line ? { line: line, run: ap.route.run, gap: ag.gap } : null;
+  }
+
   /* The map, made once: opened on where this card was read, else the car's
      newest dot, else the neutral view (MV.openingView); drawMap fits to the
      pins and the car the moment it has them. A map-view.js older than this
@@ -9475,6 +10015,8 @@
     // that it does, and a panel being small is not an exemption.
     L.tileLayer(TILE_URL, TILE_OPTS).addTo(theMap);
     liveFoodStart();
+    // The big map's switch, once /api/lite has answered (or now, if it has).
+    try { bigButton(); applyBig(); } catch (e) { /* no switch; the map beside the card */ }
     mapGeo = new MV.Geocoder({
       // No "near" box on this panel and nothing to type one into at the
       // wheel. The box around the car's own position is the better answer
@@ -9764,8 +10306,13 @@
         // figure, so no road is drawn to a pin the map calls wrong.
         var tj = mapJudge(want, found, here);
         if (here && tj.runs && mapRefusal(want, found, here, tj) === null) {
-          var draws = tj.runs.known ? [tj.runs.runs[0]] : tj.runs.own;
-          heldRoad = { lines: [] };
+          // (The order not known: the ordering the road figure chose its
+          // leg on, else the cheaper — one run, MV.heldRunsDrawn's rule.)
+          var tRun = tj.runs.known ? 0 : road && typeof road.run === 'number' ? road.run
+            : MV.cheaperRun ? MV.cheaperRun(here, tj.runs.runs, tj.pick, newDropPin(want, tj))
+            : null;
+          var draws = tRun === null ? tj.runs.own : [tj.runs.runs[tRun]];
+          heldRoad = { lines: [], run: tRun === null ? undefined : tRun };
           for (var di = 0; di < draws.length; di++) {
             heldRoad.lines.push(await mapNbx.runLine(   // eslint-disable-line no-await-in-loop
               [here].concat(draws[di].filter(Boolean))));
@@ -9780,9 +10327,9 @@
              figure stays refused (mapRefusal, over `found`). */
           var tat = await twoRunPoints(want, found, here, tj, areas, notes, nbx.streets, gone);
           if (!tat) return;
-          var drawn = MV.heldRunsDrawn(want.runs, tat);
           var tstart = here || want.carNow;
-          heldRoad = { lines: [], pts: drawn.lines };
+          var drawn = MV.heldRunsDrawn(want.runs, tat, tstart, tj.pick, newDropPin(want, tj));
+          heldRoad = { lines: [], pts: drawn.lines, run: drawn.run };
           for (var ti = 0; ti < drawn.lines.length; ti++) {
             var tpts = (tstart ? [tstart] : []).concat(drawn.lines[ti]);
             heldRoad.lines.push(tpts.length >= 2   // eslint-disable-line no-await-in-loop
@@ -10121,6 +10668,13 @@
           if (jr && sskip && MV.storesSkipped) notes.push('trip: ' + MV.storesSkipped(sskip));
         }
       }
+      /* ...and the added leg by road under a yardstick refusal (the owner's
+         snaps of 22 Dec 2026: the violet leg cut straight across the amber
+         road run, the road asked only where a figure is stated). ONE
+         question a card, the drawn leg's own three points (askAddRoad);
+         drawing only, no figure comes of it. */
+      var addRoad = await askAddRoad(want, found, here, heldRoad, areas, nbx, gone);
+      if (addRoad === WALK_LEFT) return;
       /* ②'s end, not read yet, by DoorDash's map label (want.guess2): a
          door or area in its own card's disc, ALWAYS approximate (MV.dropPoint),
          drawn faded "≈" with a dashed leg from ①'s end. Drawing only. */
@@ -10154,7 +10708,7 @@
       }
       drawMap(want, found, here, true, road, heldRoad, jobRoad,
               { notes: notes, pickRoad: pickRoad, areas: areas, drops: ladDrops,
-                planRun: planRun });
+                planRun: planRun, addRoad: addRoad });
       if (want.refit) { fitFor = cardId; fitWanted = false; }
     } finally {
       mapBusy = false;
@@ -10375,9 +10929,33 @@
     var line = MV.wayLine(ans || { pending: true }, r.stack.ends);
     var open = !!wayOpenAt && Date.now() - wayOpenAt < WARN_OPEN_MS && wayOpenOn === line.said;
     if (!open) wayOpenAt = 0;
+    // ...and after it, on the short form, what accepting adds (addsSaid):
+    // the long form has it in the pair line's words, but here those are a
+    // tap away, and the owner's snaps of 22 Dec showed what that cost — the
+    // server had "+0.5 road mi" and the customer's range on every card while
+    // the panel said nothing about the road at all, this line refusing
+    // ("card may not count the drive") under it. On this row and not one of
+    // its own: a row more ran the 1024x600 card 22px past its border
+    // (rpi/test_layout.py, measured), and this row is the one that answers
+    // the same question. Cut before the call and the figure or the
+    // refusal's state, after what may be cut of the line's own (`.more`).
+    var adds = !open && stackCompact() ? addsSaid(r.stack, true) : null;
     // Drawn again only when it says something else (drawnAs): it rides
     // every reading of the card.
-    if (drawnAs(el.way, JSON.stringify([line, open]))) MV.sayWay(el.way, line, open);
+    if (drawnAs(el.way, JSON.stringify([line, open, adds]))) {
+      MV.sayWay(el.way, line, open);
+      if (adds) {
+        var ad = document.createElement('span');
+        ad.className = 'adds';
+        ad.textContent = ' \u00b7 ' + adds;
+        ad.title = 'What taking this order adds to the run you are on: road miles, and the '
+          + 'NucBox router\'s drive minutes over them with no traffic in them; to its pickup '
+          + 'only where the drop has no door to measure to (\u2248 is the area the card\'s '
+          + 'miles allow). Then the cards\' own minutes: from the new one riding along to '
+          + 'all of it after. Shown only: nothing here moves the verdict or the range.';
+        el.way.appendChild(ad);
+      }
+    }
     setHidden(el.way, false);
   }
   el.way.tabIndex = 0;
@@ -10414,10 +10992,16 @@
      and "this offer" differ at a glance by more than a shade of fill. */
   // `faded`: a place already behind the car (a visited pickup), drawn at
   // half strength so it reads as where the order came from, not a stop.
+  /* The pins a size up on the 1024x600 panel, under the letters' 17px
+     (.mv-letter's rule, the same gate): 15/16 where the smaller panels keep
+     12/13. A bare ring (no letter) stays 11 on every panel. */
+  var PIN_BIG = window.matchMedia
+    ? window.matchMedia('(min-width: 1000px) and (min-height: 560px)') : null;
   function mapDot(at, colour, label, name, ring, letter, faded) {
     var held = ring && !!letter;
+    var big = !!(PIN_BIG && PIN_BIG.matches);
     return L.circleMarker([at.lat, at.lon], {
-      radius: !ring ? 12 : held ? 13 : 11, weight: held ? 4 : 3,
+      radius: !ring ? (big ? 15 : 12) : held ? (big ? 16 : 13) : 11, weight: held ? 4 : 3,
       color: held ? colour : '#0b0d10', opacity: faded ? 0.45 : 1,
       fillColor: colour, fillOpacity: faded ? 0.12 : ring ? 0.35 : 1
     }).bindPopup('<b>' + esc(label) + '</b>'
@@ -10434,6 +11018,8 @@
      nowhere, and a map that could not be loaded at all. */
   function clearMap() {
     if (theMap && mapLayer) { theMap.removeLayer(mapLayer); mapLayer = null; }
+    carRing = null;
+    liveMap.classList.remove('ends-pinned');
     discLayers = [];
     lastBounds = null;
     mapKey.hidden = true;
@@ -10721,6 +11307,106 @@
     return (j.heldPicks || []).map(function (p) { return p.at; });
   }
 
+  /* THE ROUTE AS DRAWN (the owner, 22 Dec 2026: "The routing should try to
+     make the most efficient path to pickup and drop off the orders. Could it
+     visually also be improved to make it easier to read at a glance?").
+     The run the lines follow and the numbers on the pins, in one answer for
+     drawMap and the walk's road question (askAddRoad), so the road asked
+     for is the leg drawn. DRAWING ONLY: the figure is mapFigure's, measured
+     through the run detourThrough and nobody else gives, and nothing here
+     reaches it, the verdict, the pair line or a spoken word.
+
+     `route` is MV.drawnRoute's over the run in the car — the held order's
+     pickups and end, or with none its DoorDash stores (want.heldStores:
+     drawn through, never a figure's stop, so never numbered); with two
+     orders the planner's run, or both orderings with the cheaper drawn
+     (`force.run` the one the road was asked along, heldRoad.run) — the new
+     pickup in its cheapest gap (the figure's own gap where it states one,
+     so the numbers are the figure's) and the new order's drop where the rig
+     has a real pin for it (newDropPin; D2). `numbers` is what the pins say:
+     where a figure is stated with a gap, or the caption refuses only for
+     want of a yardstick (MV.yardRefusal) — never under a wrong pin, a NO
+     PIN or a stray, never with the order of two ends unknown, never
+     through a numberless street. Null with no car, no pickup or no run. */
+  function newDropPin(want, j) {
+    /* The new order's own end, as a stop the drawn run may go through (the
+       owner's D2, 22 Dec 2026): a door the rig pinned — an Uber card's
+       customer, a DoorDash one only once its door was found. Never
+       DoorDash's ≈ map label (areas.guess, drawing only: CLAUDE.md
+       Settled), an area, a street or a corner; never a pin the map calls
+       wrong; never one of several customers (which first is not known),
+       a run through the card's other stores, or a place the car is already
+       going to. */
+    var d = j.drop;
+    if (!d || !want.dropoff || !MV.routeRung || !MV.searchPlan) return null;
+    // (A door: a house number on the card, pinned as a door — not "Church
+    // St", whose pin is somewhere along it.)
+    var sp = MV.searchPlan(want.dropoff);
+    if (!sp || sp.door !== true || MV.routeRung(want.dropoff, d, null) !== 'door') return null;
+    if ((j.wrong || {})[want.dropoff] || (want.nbxWhy || {})[want.dropoff]) return null;
+    if (Number((want.card || {}).dropoffs) > 1) return null;
+    if (want.dropoff === want.held || want.dropoff === want.held2) return null;
+    if ((want.heldPicks || []).some(function (p) { return p.q === want.dropoff; })) return null;
+    return d;
+  }
+
+  function drawnPlan(want, j, here, road, ans, heldRoad, stores) {
+    if (!MV.drawnRoute || !here || !j.pick) return null;
+    var stops = j.heldPicks.map(function (p) { return p.at; });
+    var viaStores = false, runs, keys = null, force = {};
+    var roadSaid = !!road && isFinite(road.miles) && typeof road.gap === 'number';
+    if (j.runs) {
+      if (j.runs.known) {
+        runs = [j.runs.runs[0]];
+        keys = want.runs.runs[0].map(function (e) { return e.q; });
+      } else {
+        runs = j.runs.runs;
+        var pinned = heldRoad && typeof heldRoad.run === 'number' ? heldRoad.run
+          : roadSaid && typeof road.run === 'number' ? road.run : null;
+        if (pinned !== null) force.run = pinned;
+      }
+      // A run with a stop that has no pin draws no added leg, as before.
+      runs = runs.map(function (r) { return r.some(function (p) { return !p; }) ? [] : r; });
+    } else {
+      if (!j.held) return null;
+      var picks = stops.filter(Boolean);
+      if (!stops.length && want.heldStores && want.heldStores.pts.length) {
+        picks = want.heldStores.pts;
+        viaStores = true;
+      } else if (picks.length === stops.length) {
+        keys = j.heldPicks.map(function (p) { return p.q; }).concat([want.held]);
+      }
+      runs = [picks.concat([j.held])];
+    }
+    if (!viaStores) {
+      if (roadSaid && (!j.runs || j.runs.known || road.run === force.run)) force.gap = road.gap;
+      else if (ans && ans.fig && typeof ans.fig.gap === 'number') force.gap = ans.fig.gap;
+    }
+    // (...and not through a card's other stores: the teal job runs through
+    // them to the drop, and where its drop falls among them is not asked.)
+    var drop = stores && stores.some(function (st) { return st && st.at; }) ? null
+      : newDropPin(want, j);
+    var route = MV.drawnRoute(here, j.pick, runs, drop, force);
+    if (!route) return null;
+    var numbers = null;
+    var stated = !!(ans && ans.fig && typeof ans.fig.gap === 'number');
+    var yard = !!(ans && !ans.fig && MV.yardRefusal && MV.yardRefusal(ans.said));
+    var street = [j.pick, j.held, j.held2].concat(stops).some(function (p) {
+      return p && p.stretch;
+    });
+    if ((stated || yard) && !street && keys && keys.length === route.stops.length
+        && MV.stopOrder) {
+      var order = MV.stopOrder(keys.length, route.gap.gap,
+                               route.drop ? route.drop.gap : null);
+      if (order) {
+        numbers = { of: {}, pickup: String(order.pickup),
+                    drop: order.drop ? String(order.drop) : null };
+        keys.forEach(function (q, i) { numbers.of[q] = String(order.stops[i]); });
+      }
+    }
+    return { route: route, viaStores: viaStores, numbers: numbers };
+  }
+
   /* `settled` is false while places are still being asked about, and the tail
      of this function is the whole of what it changes: pins and lines go up as
      they land, and not one geocoded CLAIM is made until every answer is in.
@@ -10734,6 +11420,17 @@
     var ladder = runs || {};
     var j = mapJudge(want, found, here);
     var wrong = j.wrong, pick = j.pick, drop = j.drop, held = j.held, off = j.off;
+    /* Whether every end this card names is a pin on the glass: the big
+       map's card puts its plain addresses away only then (body.bigmap in
+       the stylesheet), so a card whose NucBox or geocoder answered nothing
+       still names its ends. An area (`approx`, drawn faded ≈) is no pin,
+       nor is DoorDash's map label (drawing only), nor a pin refused as
+       too far from the car or the card (red): each keeps its words. */
+    var pinned = function (q, at, refused) {
+      return !q || !!(at && !at.approx && !refused && !(wrong && wrong[q]));
+    };
+    liveMap.classList.toggle('ends-pinned', !!(want.pickup || want.dropoff)
+                             && pinned(want.pickup, pick, off.pick) && pinned(want.dropoff, drop, null));
 
     if (mapLayer) theMap.removeLayer(mapLayer);
     mapLayer = L.layerGroup().addTo(theMap);
@@ -10744,25 +11441,49 @@
        carry as 1, 2, 3 — the held order's run (its pickups still ahead, then
        its end; with two orders the run through both, in the planner's order)
        with the new pickup in the gap the figure chose (fig.gap,
-       MV.stopOrder). Only where the figure is stated and that order is
-       known: a refusal, two orders both ways round or an end that is a
-       stretch of street are numbered nothing, and keep their letters. */
+       MV.stopOrder). Only where that order is known: two orders both ways
+       round or an end that is a stretch of street are numbered nothing,
+       and keep their letters.
+
+       ...and under a refusal for want of a YARDSTICK too (the owner's snaps
+       of 22 Dec 2026, four DoorDash offers under "card may not count the
+       drive", the cheapest order drawn and P/P/D on every pin): every pin
+       is in and none refused by then, so the order is as known as under a
+       figure; what is missing is a card to check a pin against, which a
+       number on a pin does not claim (drawnPlan, MV.yardRefusal). This
+       reverses "a refusal numbers nothing" for those three refusals only;
+       a wrong pin, a NO PIN or a stray still numbers nothing. With the new
+       order's drop a real pin (D2), the run goes on through it and it is
+       numbered too. */
     var ans = settled ? mapLine(want, found, here, j, road) : null;
-    var runKeys = j.runs ? (j.runs.known ? want.runs.runs[0].map(function (e) { return e.q; })
-                                         : null)
-      : held ? j.heldPicks.map(function (p) { return p.q; }).concat([want.held]) : null;
-    var order = ans && ans.fig && runKeys && MV.stopOrder
-      ? MV.stopOrder(runKeys.length, ans.fig.gap) : null;
-    var numberOf = {};
-    if (order) runKeys.forEach(function (q, i) { numberOf[q] = String(order.stops[i]); });
+    var plan = drawnPlan(want, j, here, road, ans, heldRoad, (ladder.areas || {}).stores);
+    var numberOf = {}, order = null;
+    if (plan && plan.numbers) {
+      numberOf = plan.numbers.of;
+      order = plan.numbers;
+    } else if (!MV.drawnRoute) {
+      // (A map-view.js from before drawnPlan, which sw.js may serve: the
+      // figure's own numbers, as before.)
+      var runKeys = j.runs ? (j.runs.known ? want.runs.runs[0].map(function (e) { return e.q; })
+                                           : null)
+        : held ? j.heldPicks.map(function (p) { return p.q; }).concat([want.held]) : null;
+      var old = ans && ans.fig && runKeys && MV.stopOrder
+        ? MV.stopOrder(runKeys.length, ans.fig.gap) : null;
+      if (old) {
+        runKeys.forEach(function (q, i) { numberOf[q] = String(old.stops[i]); });
+        order = { pickup: String(old.pickup), drop: null };
+      }
+    }
     var bounds = [];
     // ...and every mark put down, for a 📷 Snap's mapwalk.json (postWalk).
     var walkPts = [];
     /* ...and what the view frames: the car and every stop of the run with
        the new pickup among them — the question the driver opened the map
        to see. Not the new job's own end, which is past where the figure
-       stops (Settled) and can sit miles off the run, nor a pickup the car
-       has already left behind. With nothing in the car, the car and this
+       stops (Settled) and can sit miles off the run — unless the drawn run
+       goes through it and numbers it (drawnPlan, the owner's D2 of 22 Dec
+       2026: a numbered stop off the glass is a route nobody can read) —
+       nor a pickup the car has already left behind. With nothing in the car, the car and this
        job's two ends, as it always was. */
     var frame = [];
     var inCar = !!(held || j.held2 || j.heldPicks.length
@@ -10777,16 +11498,18 @@
       walkPts.push(walkPoint(at, label, name, letter, colour));
       var faded = !!(how && how.faded);
       if (!(how && how.aside)) frame.push([at.lat, at.lon]);
-      mapDot(at, colour, label, name, ring, letter, faded).addTo(mapLayer);
+      var dot = mapDot(at, colour, label, name, ring, letter, faded).addTo(mapLayer);
       if (letter) {
         L.marker([at.lat, at.lon], {
           interactive: false, keyboard: false,
           icon: L.divIcon({ className: 'mv-letter' + (ring ? ' mv-letter-ring' : '')
                                        + (faded ? ' mv-done' : ''),
-                            html: letter, iconSize: [26, 26], iconAnchor: [13, 13] })
+                            html: letter, iconSize: PIN_BIG && PIN_BIG.matches ? [32, 32] : [26, 26],
+                            iconAnchor: PIN_BIG && PIN_BIG.matches ? [16, 16] : [13, 13] })
         }).addTo(mapLayer);
       }
       bounds.push([at.lat, at.lon]);
+      return dot;
     }
 
     // The car first, because every other mark here is a guess and this one is
@@ -10795,8 +11518,11 @@
     // The one mark here that was MEASURED rather than looked up: where the
     // car was when this card came up, which is what every figure under the
     // map is measured from. The live dot beside it is where the car is now.
-    put(here, '#7aa2f7', 'where you were when this card came up',
-        here ? '±' + Math.round(want.card.gpsErr) + ' m' : null, true);
+    // (Hidden, not left out, while the live dot sits on it: carRingShown.)
+    carRing = put(here, '#7aa2f7', 'where you were when this card came up',
+                  here ? '±' + Math.round(want.card.gpsErr) + ' m' : null, true) || null;
+    carRingAt = carRing ? here : null;
+    carRingShown();
     /* Red beats both roles, the same rule the whole-shift map keeps: whether a
        wrong coordinate was a pickup or a dropoff is not the thing to notice
        about it. Drawn rather than hidden, because a pin quietly dropped is the
@@ -11003,21 +11729,35 @@
     });
     put(drop, colourFor(want.dropoff, '#f5a524'),
         sayFor(want.dropoff, 'and drop it here'),
-        tapped.dropoff ? want.dropoff + ' · addr from tap' : want.dropoff, false, 'D',
-        { aside: inCar });
+        tapped.dropoff ? want.dropoff + ' · addr from tap' : want.dropoff, false,
+        order && order.drop ? order.drop : 'D',
+        // (...framed with the run, where the run goes through it.)
+        { aside: inCar && !(plan && plan.route.drop) });
 
     // The run already committed to, and the run this card would add. Dashed
     // for the detour, solid for the job, which is the same distinction the map
     // page draws: a dashed line is miles nobody pays for.
     //
-    // 5px over a 9px dark casing, the way a road map draws a route over its
+    // 5px over a 10px dark casing, the way a road map draws a route over its
     // roads: at 3px and no casing they were the same weight as the tiles' own
     // streets and an orange run read as one more of them. Each casing is put
     // down before its line, so the lines are over every casing they cross.
-    function runLine(pts, opts) {
-      L.polyline(pts, { color: '#0b0d10', weight: 9, opacity: .55, interactive: false,
-                        lineCap: 'round', lineJoin: 'round',
-                        className: 'mv-casing' }).addTo(mapLayer);
+    // At .8 (was 9px at .55; the owner's snaps of 22 Dec 2026): the halo
+    // held over the dark tiles but not over the bright motorways and parks.
+    // `under` (the violet added legs, drawn last): the casing goes to the
+    // BACK of the lines instead. Put down in turn like the rest, a violet
+    // leg's solid 10px band at .8 lay over the amber run wherever the two
+    // shared road — and a road-drawn detour shares the run's corridor for
+    // most of its length — so the run vanished under a dark band with dots
+    // on it. At the back it still haloes the dots where they leave the run,
+    // and the run stays visible under them. (drawHow's discs, sent back
+    // after this, still end lowest.)
+    function runLine(pts, opts, under) {
+      var c = L.polyline(pts, { color: '#0b0d10', weight: 10, opacity: .8, interactive: false,
+                                lineCap: 'round', lineJoin: 'round',
+                                className: 'mv-casing' + (under ? ' mv-casing-under' : '') })
+        .addTo(mapLayer);
+      if (under && c.bringToBack) c.bringToBack();
       L.polyline(pts, Object.assign({ weight: 5, lineCap: 'round', lineJoin: 'round' }, opts))
         .addTo(mapLayer);
     }
@@ -11038,19 +11778,27 @@
     var drewRun = false, drewExtra = false;
     // With TWO orders in the car (j.runs, MV.heldRuns): ONE run through both
     // when a planner gave their order — the car, then its stops and both
-    // ends as it lists them — and otherwise each order's own, car -> its
-    // pickups -> its end, two lines, because which end comes first is not
-    // known and one line through both would draw an order nobody gave.
-    // `heldRoad` is then { lines }, a road or null per line, in that order.
+    // ends as it lists them — and otherwise the CHEAPER of the two orderings
+    // (the owner, 22 Dec 2026), one run, with its letters and no numbers:
+    // two lines from the car, each order's own, was the old drawing, and it
+    // drew no route anyone can drive (MV.heldRunsDrawn, MV.cheaperRun).
+    // `heldRoad` is then { lines, run }, the road or null, and which
+    // ordering it was asked along; drawnPlan draws the added leg on that same
+    // ordering. Each order's own is left only for a map-view.js before it.
     if (j.runs) {
-      (j.runs.known ? [j.runs.runs[0]] : j.runs.own).forEach(function (r0, i) {
+      var runPick = j.runs.known ? 0
+        : heldRoad && typeof heldRoad.run === 'number' ? heldRoad.run
+        : plan ? plan.route.run
+        : MV.cheaperRun ? MV.cheaperRun(here || want.carNow, j.runs.runs) : null;
+      (runPick === null ? j.runs.own : [j.runs.runs[runPick]]).forEach(function (r0, i) {
         var line = heldRoad && heldRoad.lines ? heldRoad.lines[i] : null;
         // (...through an approximate end where the walk drew one: twoRunPoints.)
         var r = heldRoad && heldRoad.pts && heldRoad.pts[i] ? heldRoad.pts[i] : r0;
         var pts = line || MV.heldRun(here || want.carNow, r.slice(0, -1), r[r.length - 1]);
         if (pts.length) {
           runLine(pts, { color: '#f5a524', opacity: .9,
-                         className: 'mv-held-run' + (j.runs.known ? '' : ' mv-order-' + (i + 1))
+                         className: 'mv-held-run' + (j.runs.known ? ''
+                           : runPick === null ? ' mv-order-' + (i + 1) : ' mv-cheaper')
                                     + (line ? ' mv-road' : '') });
           drewRun = true;
         }
@@ -11080,43 +11828,8 @@
         }
       }
     }
-    // The detour, car -> pickup -> held end, along the road the router
-    // measured it on when it did (`road.line`: only with a figure, see
-    // MV.NbxSearch.detour); the two straight legs otherwise. With the held
-    // order's pickups still ahead it leaves the held run where the figure
-    // put the new pickup — before its restaurant (car -> pickup ->
-    // restaurant) or after it (restaurant -> pickup -> end) — and rejoins it
-    // there: the road of that gap, or MV.detourThrough's two straight legs
-    // over the stops that have a pin.
-    var detourRoad = road && road.line && here && pick && held ? road.line : null;
-    if (detourRoad) {
-      runLine(detourRoad, { color: '#c084fc', dashArray: '2 9', opacity: .95,
-                            className: 'mv-detour mv-road' });
-      drewExtra = true;
-    }
-    // With no stops the gap is the car and the held end, as it always was,
-    // either of them missing included — and so with a map-view.js from
-    // before MV.detourThrough, which is handed no stops (mapWants).
+    // The held order's pickups with a pin, for the added leg (below).
     var stopsAt = heldAt.filter(Boolean);
-    // ...and with two orders, the gap the figure put the new pickup in, of
-    // the first run (MV.detourOrders) — only where the line states a figure:
-    // with the order of the stops unknown and the orderings disagreeing, by
-    // road or in straight lines, nothing is drawn, as nothing is stated.
-    var twoFig = j.runs && here && pick && !(road && road.why === 'order')
-      ? MV.detourOrders(here, pick, j.runs.runs) : null;
-    var gap = !detourRoad && pick
-      ? (j.runs ? (twoFig && twoFig.stated ? twoFig.gap : {})
-         : (here && held && stopsAt.length && MV.detourThrough(here, pick, stopsAt, held))
-           || { from: here, to: held })
-      : {};
-    if (gap.from) {
-      // ...along the road with nothing in the car (the ladder's pickup rung).
-      var toPick = !inCar && ladder.pickRoad ? ladder.pickRoad : null;
-      runLine(toPick || [[gap.from.lat, gap.from.lon], [pick.lat, pick.lon]],
-              { color: '#c084fc', dashArray: '2 9', opacity: .95,
-                className: 'mv-detour' + (toPick ? ' mv-road' : '') });
-      drewExtra = true;
-    }
     // The job itself, solid: along the road when the router drew it (see
     // showMap), straight otherwise. In its own teal, not the pickup pins'
     // green: beside the held order's amber run the two trips are the
@@ -11167,16 +11880,72 @@
                              className: 'mv-job mv-guess mv-one-of' });
       }
     }
-    /* ...and on from the pickup to where the figure rejoins the run: to the
-       end THROUGH the batched trip's dropoffs still ahead, in order, as the
-       run goes (MV.detourOnward; the owner's ask of 24 Oct — it ran straight
-       from the pickup to the end, past D1). DRAWING ONLY: the stated figure
-       is still the one measured pickup -> end (detourThrough is handed the
-       pickups alone), and no mile is measured to a dropoff. */
-    if (gap.to) {
-      var onward = MV.detourOnward ? MV.detourOnward(pick, gap.to, held, aheadAt) : null;
-      runLine(onward || [[pick.lat, pick.lon], [gap.to.lat, gap.to.lon]],
-              { color: '#c084fc', dashArray: '2 9', opacity: .95, className: 'mv-detour' });
+    /* The miles this card adds, in violet dots, AFTER the run and the job
+       so the dots ride on top of them (the owner's snap 5_0 of 22 Dec 2026:
+       drawn first, the dots ran under the amber run the whole corridor and
+       read as one more dotted orange line).
+
+       The detour, car -> pickup -> held end, along the road the router
+       measured it on when it did (`road.line`: only with a figure, see
+       MV.NbxSearch.detour) — or, under a yardstick refusal, the one road
+       the walk asked for the drawn leg (ladder.addRoad, askAddRoad); the two
+       straight legs otherwise. With the held order's pickups still ahead
+       it leaves the held run where drawnPlan put the new pickup — before
+       its restaurant or after it — and rejoins it there. With the new
+       order's drop a real pin (D2) the route goes on through it, at its
+       cheapest place after the pickup: straight after it, where the job's
+       own teal line is that leg and the road on to the run is cut at the
+       pickup (MV.splitAt), or between two later stops, or last. On from
+       the pickup to the held end it goes THROUGH the batched trip's
+       dropoffs still ahead, in order (MV.detourOnward; the owner's ask of 24
+       Oct). DRAWING ONLY, every leg: the stated figure is still the one
+       measured pickup -> end (detourThrough is handed the pickups alone),
+       and no mile is measured to a dropoff. */
+    var violet = { color: '#c084fc', dashArray: '2 9', opacity: .95 };
+    function addLeg(pts, cls) {
+      runLine(pts, Object.assign({ className: cls }, violet), true);
+      drewExtra = true;
+    }
+    function ll(p) { return [p.lat, p.lon]; }
+    if (plan && pick) {
+      var g = plan.route.gap, dr = plan.route.drop;
+      var dropNext = !!dr && dr.gap === g.gap;
+      var addRoad = null;
+      if (road && road.line && isFinite(road.miles) && !plan.viaStores) addRoad = road.line;
+      else if (ladder.addRoad && ladder.addRoad.line && ladder.addRoad.run === plan.route.run
+               && ladder.addRoad.gap === g.gap) addRoad = ladder.addRoad.line;
+      var roadLeg = addRoad && dropNext && MV.splitAt ? MV.splitAt(addRoad, pick) : addRoad;
+      if (roadLeg) {
+        addLeg(roadLeg, 'mv-detour mv-road');
+      } else {
+        addLeg([ll(g.from), ll(pick)], 'mv-detour');
+        if (!dropNext && g.to) {
+          var onward0 = MV.detourOnward ? MV.detourOnward(pick, g.to, held, aheadAt) : null;
+          addLeg(onward0 || [ll(pick), ll(g.to)], 'mv-detour');
+        }
+      }
+      if (dr) {
+        if (!dropNext) addLeg([ll(dr.from), ll(drop)], 'mv-detour mv-drop-leg');
+        if (dr.to) addLeg([ll(drop), ll(dr.to)], 'mv-detour mv-drop-leg');
+      }
+    } else if (pick && !j.runs) {
+      /* No drawn plan — nothing in the car, its end not found, no fix, or a
+         map-view.js before drawnPlan: as it always was. The gap is the car
+         and the held end, either of them missing included; along the road
+         with nothing in the car (the ladder's pickup rung). */
+      var detourRoad = road && road.line && here && held ? road.line : null;
+      if (detourRoad) addLeg(detourRoad, 'mv-detour mv-road');
+      var gap0 = detourRoad ? {}
+        : (here && held && stopsAt.length && MV.detourThrough(here, pick, stopsAt, held))
+          || { from: here, to: held };
+      if (gap0.from) {
+        var toPick = !inCar && ladder.pickRoad ? ladder.pickRoad : null;
+        addLeg(toPick || [ll(gap0.from), ll(pick)], 'mv-detour' + (toPick ? ' mv-road' : ''));
+      }
+      if (gap0.to) {
+        var onward = MV.detourOnward ? MV.detourOnward(pick, gap0.to, held, aheadAt) : null;
+        addLeg(onward || [ll(pick), ll(gap0.to)], 'mv-detour');
+      }
     }
 
     /* ...and every door on the held planner, whoever's it is, and the
@@ -11211,14 +11980,22 @@
                 ? 'a pickup on the Trip Planner' : 'a dropoff on the Trip Planner')
                 + (d.done ? (d.kind === 'pickup' ? ' — collected' : ' — behind the car') : ''),
               [d.name, String(d.q || '').replace(/,$/, '')].filter(Boolean).join(' · '), true,
-              approx ? '≈' : d.done ? '✓' : d.label,
+              // Its place in the fastest order INSIDE the pin where it has
+              // one (the owner's snaps of 22 Dec 2026: the badge beside it
+              // was never seen) — the ring's colour says pickup or dropoff,
+              // the tip box says the app's own P2 / D3.
+              approx ? '≈' : d.done ? '✓' : d.n ? String(d.n) : d.label,
               { faded: approx || !!d.done, aside: !!d.done });
         }
-        if (d.n) {
+        // ...and over the top edge of a pin another mark already letters —
+        // or of its own ring where the ring carries no number: a door found
+        // only as an area keeps its '≈' (the place is a guess, and a number
+        // in it would read as a door), so its place in the order rides here.
+        if (d.n && (d.pinned || approx || d.done)) {
           L.marker([d.at.lat, d.at.lon], {
             interactive: false, keyboard: false,
             icon: L.divIcon({ className: 'mv-plan-n', html: String(d.n),
-                              iconSize: [16, 16], iconAnchor: [-6, 22] })
+                              iconSize: [20, 20], iconAnchor: [10, 30] })
           }).addTo(mapLayer);
         }
       });

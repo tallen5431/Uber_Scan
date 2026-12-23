@@ -1123,8 +1123,31 @@ def to_number(token):
 WHITESPACE = re.compile(r'[\s\ufeff]+')
 
 
+# A RUN OF APOSTROPHES INSIDE A WORD IS ONE (the owner's DoorDash card of
+# 22 Dec). The store read "<Name>’'s Tavern" on some frames - the curly mark
+# and a straight one after it, the reader seeing the glyph twice - and
+# "<Name>’s" on the others. normalize() turned the pair into '' and kept the
+# two; find_stores takes the name off the RAW line and kept ’' as read; and
+# the panel showed the name with a double quote in it. Three spellings of one
+# store across one card's frames, so the frames disagreed on the pickup.
+#
+# Every mark the reader gives for an apostrophe - the curly pair, the curly
+# quotes, the acute accent, the backtick, the straight one - and any run of
+# them, between two letters, is one ASCII apostrophe. Only between letters:
+# a mark at a word's edge is a quote or the reader's noise ("’ . '" on a card
+# of the corpus), and is left as it was. The JavaScript port (oneApostrophe)
+# reads the same set the same way.
+APOSTROPHES = re.compile(r"(?<=[A-Za-z])['‘’“”´`]+(?=[A-Za-z])")
+
+
+def one_apostrophe(text):
+    """`text` with each run of apostrophe marks between two letters one
+    ASCII apostrophe. See APOSTROPHES."""
+    return APOSTROPHES.sub("'", text or '')
+
+
 def normalize(text):
-    text = str(text or '')
+    text = one_apostrophe(str(text or ''))
     text = re.sub(r'[‘’“”]', "'", text)
     text = re.sub(r'[–—−]', '-', text)
     text = text.replace(' ', ' ')
@@ -6150,7 +6173,8 @@ def find_stores(raw_text, doors=None):
             continue
         if STORE_STREET.search(flat):
             if pending:
-                out.append(' '.join(pending)[:MAX_PLACE])
+                # Raw, so the apostrophes are made one here: see APOSTROPHES.
+                out.append(one_apostrophe(' '.join(pending))[:MAX_PLACE])
                 door_of.append(store_door(line) if under_name else None)
             pending = []
             under_name = False

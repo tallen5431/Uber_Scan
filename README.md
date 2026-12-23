@@ -688,6 +688,7 @@ with a map of which file decides what and which suite checks each page.
 | `tools/install-sync.sh` | Puts the rig's journal on a timer to the machine at home; see the rig's README |
 | `tools/places_report.js`, `tools/places_nightly.sh` | The NucBox's offline report of where good offers start, and its nightly rebuild; see *Where the good offers start*. The page is laid out by `tools/report/render.js` and run by `tools/report/page.js`; the NucBox serves it at `/places/` as the **Places report (NucBox)**, and the rig answers 404 there |
 | `tools/report_check.js` | The reports checked against the real journal on the NucBox, aggregates only; see *Checking the reports against the real journal* |
+| `tools/measure_dd_miles.js` | Whether DoorDash's printed miles start at the car or at the store, measured on the NucBox against its router and search, ids and figures only; see *Where DoorDash's printed miles start* |
 | `tools/autoupdate.sh`, `tools/install-autoupdate.sh` | The update of the rig (hourly, when quiet, once a driver day) and the NucBox (nightly) — fetch the gated branch, fast-forward, restart, check, roll back — and the timer that runs it; see *Updating itself* |
 | `tools/strategy.js` | What $/hr to expect and what holding out for a line paid, off the record: one computation for the report's Strategy tab and `tools/shift_report.py --strategy`; see *The Strategy tab* |
 | [`lite/`](lite/README.md) | The lite edition: the camera, the reader and one big card on a display with nothing to touch, on at boot — the full rig with its experimental half switched off by one flag (`LITE=1`), not a copy of it. Its page, its server switch, its installer and kiosk, and its parts list; see [lite/README.md](lite/README.md). Its two pages: `lite/lite.html`, the card itself (where `/` goes on a lite rig), and `lite/waiting.html`, what the kiosk shows from the checkout as a file while the server is still starting |
@@ -1380,6 +1381,26 @@ re-read, suspect, unread or re-offered (and which half of the re-offered rule
 marked them, and whether its same-trip pairs agree on miles and minutes), how
 many days old the newest offer is, and how long the main computations took. Nothing
 is written; nothing on the rig runs it.
+
+### Where DoorDash's printed miles start
+
+Every DoorDash card ("2 stops (5.9 mi) · 28 min", "7.8 mi + 24 min") is one
+leg with no printed total, so Map view states no detour figure and refuses no
+pin by it: whether the figure counts the drive to the store has never been
+measured. `tools/measure_dd_miles.js` measures it on the copy at home and
+prints a verdict — A (from the car), B (from the store) or C (not shown) — by
+rules fixed in AUDITS.md, Open, before it was first run:
+
+```sh
+# on the NucBox, from the checkout
+node tools/measure_dd_miles.js http://localhost:8082 --router http://localhost:5000 \
+     --nominatim http://localhost:8088 --gps ~/gpslog        # or --since 2026-09-01, --json
+```
+
+It prints counts, medians and p10/p90 by card shape, and the ids of any card
+whose store lies farther from the car than its whole miles (confirmed by a
+printed town or the order's own pickup pin, else "to look at"); never a
+coordinate, a door or a store's name. Nothing is written, no cache either.
 
 ## Updating itself: the rig hourly, the NucBox at night
 

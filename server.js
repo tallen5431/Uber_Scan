@@ -7754,6 +7754,15 @@ function withStack(read, now) {
       read.stack.along = { pickMi: al.pickMi, dropLo: al.dropLo, dropHi: al.dropHi,
                            along: al.along };
     }
+    // ...and what accepting adds to the run in the car by road, miles and
+    // the router's minutes (addedHint, the owner's decisions of 22 Dec
+    // 2026): put on after stackMany has weighed the pair, so nothing above
+    // reads it, and said beside the pair line only.
+    var ad = addedHint(scanner.offer, now);
+    if (ad) {
+      read.stack.added = { addMi: ad.addMi, addSec: ad.addSec, incl: ad.incl,
+                           order: ad.order };
+    }
   }
   if (carryingTwo(now)) {
     read.orders = ordersForPanel(now);
@@ -8790,6 +8799,207 @@ function alongHint(offer, now) {
   on = { hint: undefined, waiters: [] };
   onTimeKeep(onTimes, key, on);
   alongWork(inp, function (hint, down) {
+    on.hint = hint;
+    on.down = !!down;
+  });
+  return on.hint;
+}
+
+/* ---------- what accepting adds: the owner's request of 22 Dec 2026 --------
+ *
+ * "Calculate the distance and time that accepting the extra order would add
+ * to the route I am already working on, which would give me a better idea of
+ * what that order is worth." His snaps that day: an order in the car, a
+ * DoorDash card up, and the pair line saying the range and nothing about the
+ * road, the way line refusing ("card may not count the drive") while this
+ * server had "+0.5 road mi" and the along range on the stack all along.
+ *
+ * His decisions of the same day, which narrow two Settled entries (AUDITS.md,
+ * "The router's drive times" and "Do not widen the detour"):
+ *   (D1) the router's drive time for the extra stops may be SHOWN, "+9 min by
+ *        road (no traffic)", display only — never into the verdict, the
+ *        state, the rate, the range, the pair row or speech that decides;
+ *   (D2) the added miles include the new order's drop where the rig has a
+ *        real pin for it (an Uber card's searched door; a DoorDash card's
+ *        only once a door is found, never its ≈ map label), the stops in the
+ *        shortest order; otherwise to its pickup only.
+ *
+ * So, for one or two orders in the car whose remaining run can be measured
+ * (each one's end pinned at door level, at most one pickup still ahead and
+ * that one pinned, as onTimeInputs asks of one), and the offer's store
+ * searched at door level (offerPin):
+ *
+ *   without  car -> the held stops left, pickups before their own drops, in
+ *            the order of least router time;
+ *   with     the same with the new pickup, and its drop where it is a pin,
+ *            in any legal order. With no drop pin the new pickup is put in
+ *            before the run's last stop, never after it: after the held end
+ *            it is the next trip, not the detour, and "to its pickup" is
+ *            what the driver is told it measures.
+ *
+ * THREE router questions at most, whatever the number of orders: one table
+ * (the drive seconds between every two of the points, the relay's own
+ * /table/v1 question, as the planner's fastest order asks it) to choose both
+ * orders — two held orders with a pickup each and the new pickup and drop is
+ * six stops, 90 legal orders, which asked one route each would be 90
+ * questions — then one route question for each chosen order (roadLegs, the
+ * on-time hint's own, cached in nbxCache with its point-snapped-too-far
+ * refusal), whose metres and seconds the figures are the difference of.
+ * Chosen by time, not miles: the driver's question is what the extra stops
+ * cost him, and a route the router would not drive is no measure of it.
+ *
+ * Returns { addMi, addSec, incl: 'drop'|'pickup', order } — `order` the
+ * stops of the chosen run, 'P1' 'D1' 'P2' 'D2' for the held orders and 'PN'
+ * 'DN' for the new one — or null where anything cannot be had: a NucBox down,
+ * a road it would not give, a figure below zero past the detour's own bound
+ * (the router choosing different roads). Never under lite, whose NucBox
+ * bases are empty. Said beside the pair line and nowhere else: the stack
+ * carries it and the panel draws it; withStack puts it on after stackMany
+ * has decided, and the pair row (writePairing) has its own stack and never
+ * sees it. rpi/test_server.py holds the verdict, the state and the range
+ * byte-identical with the router and without. */
+var ADDED_TABLE_MAX = 7;   // the car and six stops: two held orders and the new one
+
+function addedInputs(offer, now) {
+  var orders = heldOrders(now);
+  if (!orders.length || orders.length > 2 || !offer || typeof offer.id !== 'string') {
+    return { none: true };
+  }
+  if (orders.some(function (h) { return h.id === offer.id; })) return { none: true };
+  var car = MV.cardFix(offer).at;
+  if (!car) return { none: true };
+  var pt = function (p) { return { lat: p.lat, lon: p.lon }; };
+  var held = [];
+  for (var i = 0; i < orders.length; i++) {
+    var h = orders[i];
+    var end = heldEndPin(h);
+    if (!end) return { none: true };
+    // The held pickups as onTimeInputs reads them: one still ahead, pinned,
+    // or none; anything else is not a run to measure.
+    var listed = Array.isArray(h.pickups) ? h.pickups : [];
+    var visited = listed.filter(function (e) { return e.visited; }).map(function (e) { return e.q; });
+    var ahead = listed.filter(function (e) { return !e.visited; }).map(function (e) { return e.q; });
+    var pins = (Array.isArray(h.pickupPins) ? h.pickupPins : []).filter(function (p) {
+      return p.q && visited.indexOf(p.q) === -1;
+    });
+    if (pins.length > 1 || ahead.some(function (q) {
+      return !pins.some(function (p) { return p.q === q; });
+    })) return { none: true };
+    held.push({ pick: pins.length ? pt(pins[0]) : null, drop: pt(end) });
+  }
+  var bPick = offerPin(offer, 'pickup');
+  // (D2) the new drop only where the card printed a door to search and the
+  // search found it: a DoorDash "Customer dropoff" prints none, and its map
+  // label is never asked here.
+  var bDrop = offer.dropoff ? offerPin(offer, 'dropoff') : null;
+  if (bPick === undefined || bDrop === undefined) return { pending: true };
+  if (!bPick) return { none: true };
+  return { car: pt(car), held: held, bPick: pt(bPick), bDrop: bDrop ? pt(bDrop) : null };
+}
+
+/* The drive seconds between every two of `pts`, the router's table, or null
+ * for any answer that is not a square of seconds. Cached as the relay's. */
+function roadTable(pts, done) {
+  var target = NBX.route + '/table/v1/driving/' + pts.map(function (p) {
+    return p.lon.toFixed(6) + ',' + p.lat.toFixed(6);
+  }).join(';') + '?annotations=duration';
+  if (nbxCache.has(target)) return done(nbxCache.get(target));
+  nbxAsk(target, function (err, body) {
+    var rows = !err && body && body.code === 'Ok' && Array.isArray(body.durations)
+      ? body.durations : null;
+    var out = rows && rows.length === pts.length && rows.every(function (r) {
+      return Array.isArray(r) && r.length === pts.length && r.every(function (x) {
+        return x === null || (typeof x === 'number' && isFinite(x) && x >= 0);
+      });
+    }) ? rows : null;
+    if (out) nbxRemember(target, out);
+    done(out, !!err);
+  });
+}
+
+/* The legal order of `stops` (indices into the table, the car at 0) with the
+ * least time, or null where every order meets a cell the router could not
+ * reach. A stop's `after` is the index of the stop it must follow (its own
+ * pickup); `notLast` a stop that may not end the run. */
+function quickestOrder(secs, stops) {
+  var best = null;
+  var walk = function (at, left, seq, t) {
+    if (best && t >= best.t) return;
+    if (!left.length) {
+      if (seq.length && seq[seq.length - 1].notLast) return;
+      best = { t: t, seq: seq };
+      return;
+    }
+    left.forEach(function (s, k) {
+      if (s.after !== undefined && seq.every(function (q) { return q.ix !== s.after; })) return;
+      var leg = secs[at][s.ix];
+      if (leg === null) return;
+      walk(s.ix, left.slice(0, k).concat(left.slice(k + 1)), seq.concat([s]), t + leg);
+    });
+  };
+  walk(0, stops, [], 0);
+  return best ? best.seq : null;
+}
+
+function addedWork(inp, done) {
+  var down = false;
+  var pts = [inp.car];
+  var stops = [];
+  var put = function (at, label, after) {
+    pts.push(at);
+    var s = { ix: pts.length - 1, label: label };
+    if (after !== undefined) s.after = after;
+    stops.push(s);
+    return s.ix;
+  };
+  inp.held.forEach(function (h, k) {
+    var p = h.pick ? put(h.pick, 'P' + (k + 1)) : undefined;
+    put(h.drop, 'D' + (k + 1), p);
+  });
+  var without = stops.slice();
+  var np = put(inp.bPick, 'PN');
+  if (inp.bDrop) put(inp.bDrop, 'DN', np);
+  else stops[stops.length - 1].notLast = true;
+  if (pts.length > ADDED_TABLE_MAX) return done(null, false);
+  roadTable(pts, function (secs, failed) {
+    if (failed) down = true;
+    if (!secs) return done(null, down);
+    var w = quickestOrder(secs, stops), wo = quickestOrder(secs, without);
+    if (!w || !wo) return done(null, down);
+    var got = [], left = 2;
+    [w, wo].forEach(function (seq, i) {
+      roadLegs([inp.car].concat(seq.map(function (s) { return pts[s.ix]; })), function (r, f) {
+        if (f) down = true;
+        got[i] = r;
+        if (--left) return;
+        if (!got[0] || !got[1]) return done(null, down);
+        var mi = (sumOf(got[0].metres) - sumOf(got[1].metres)) / 1609.344;
+        if (mi < -ONTIME_NEG_MI) return done(null, down);
+        var sec = got[0].seconds && got[1].seconds
+          ? sumOf(got[0].seconds) - sumOf(got[1].seconds) : null;
+        done({ addMi: Math.round(Math.max(0, mi) * 10) / 10,
+               addSec: sec === null ? null : Math.round(Math.max(0, sec)),
+               incl: inp.bDrop ? 'drop' : 'pickup',
+               order: w.map(function (s) { return s.label; }) }, down);
+      });
+    });
+  });
+}
+
+/* The added miles and minutes for this offer now, null for none, undefined
+ * while asked. Kept beside the on-time hint's answers (onTimes), so a NucBox
+ * that comes back asks them again (nbxReaskOffer). */
+function addedHint(offer, now) {
+  if (!NBX.route || !NBX.search || LITE) return null;
+  var inp = addedInputs(offer, now);
+  if (inp.none) return null;
+  if (inp.pending) return undefined;
+  var key = offer.id + '\nadded\n' + JSON.stringify(inp);
+  var on = onTimes[key];
+  if (on) return on.hint;
+  on = { hint: undefined, waiters: [] };
+  onTimeKeep(onTimes, key, on);
+  addedWork(inp, function (hint, down) {
     on.hint = hint;
     on.down = !!down;
   });

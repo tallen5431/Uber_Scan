@@ -156,14 +156,135 @@
      last. Returns { pickup, stops } — the new pickup's number and each of
      the run's stops' in the run's order — or null for a gap that is not one
      of the run's: nothing is numbered where the order is not known. The
-     new job's own end is not a stop of the run (Settled: never a route
-     through where the new job ends) and is never numbered. */
-  function stopOrder(count, gap) {
+     new job's own end is not a stop of the run the FIGURE is measured
+     through (Settled: never a route through where the new job ends); the
+     owner's D2 of 22 Dec 2026 lets the DRAWN run and its numbers go through
+     it, below. */
+  /* ...and with `dropGap` (the owner's decision of 22 Dec 2026, D2: the
+     added route goes on through the new order's own drop where the rig has
+     a real pin for it), that drop numbered too, at dropThrough's place:
+     `dropGap` from `gap` (straight after the pickup, before the stop the
+     pickup came before) to `count` (after the last stop). Returns
+     { pickup, stops, drop } then, or null for a place the run does not
+     have. Without it, the answer above, unchanged. A ≈ drop (DoorDash's
+     map label) is never handed here: it is drawing only (CLAUDE.md,
+     Settled), never a numbered stop. */
+  function stopOrder(count, gap, dropGap) {
     if (!(count >= 1) || typeof gap !== 'number' || gap % 1 !== 0
         || gap < 0 || gap >= count) return null;
-    var stops = [];
-    for (var k = 1; k <= count; k++) stops.push(k <= gap ? k : k + 1);
-    return { pickup: gap + 1, stops: stops };
+    var stops = [], k;
+    if (dropGap === undefined || dropGap === null) {
+      for (k = 1; k <= count; k++) stops.push(k <= gap ? k : k + 1);
+      return { pickup: gap + 1, stops: stops };
+    }
+    if (typeof dropGap !== 'number' || dropGap % 1 !== 0 || dropGap < gap
+        || dropGap > count) return null;
+    var out = { pickup: 0, stops: stops, drop: 0 }, n = 0;
+    for (k = 0; k <= count; k++) {
+      if (k === gap) out.pickup = ++n;
+      if (k === dropGap) out.drop = ++n;
+      if (k < count) stops.push(++n);
+    }
+    return out;
+  }
+
+  /* --- the order the map DRAWS: the shortest, in straight lines -----------
+   *
+   * The owner, 22 Dec 2026: "The routing should try to make the most
+   * efficient path to pickup and drop off the orders." What the figure is
+   * measured through is detourThrough's and nobody else's; this is the
+   * order the LINES and the pin numbers follow, and it decides nothing.
+   *
+   * `runs` is one run (an order known) or several (two orders both ways
+   * round, heldRuns), each [stop, ..., end] as points; a point missing is
+   * left out, as the straight run always left it. The new pickup goes in
+   * the run's cheapest gap (detourThrough, or `force.gap` — the road's own
+   * answer where the router gave the figure, so the numbers are the
+   * figure's), and `drop`, the new order's own end where it is a real pin,
+   * at its cheapest place after the pickup (dropThrough). With several
+   * runs the cheapest WHOLE drive wins — car, every stop, the pickup and
+   * the drop — not the least detour, which is the figure's question and
+   * can sit on the longer run (`force.run` pins one).
+   *
+   * { run, miles, stops, gap: { gap, from, to, miles }, drop: { gap, from,
+   * to, miles } | null } — `to` null where the drop comes last — or null
+   * with no car, no pickup or no run. */
+  function runMiles(pts) {
+    var m = 0;
+    for (var i = 0; i + 1 < pts.length; i++) m += crowMiles(pts[i], pts[i + 1]);
+    return m;
+  }
+
+  function pointOk(p) { return !!p && isFinite(p.lat) && isFinite(p.lon); }
+
+  // Where the drop goes in run [from, stop, ..., end] with `via` in gap
+  // `gap`: right after the pickup, or after any stop past it — the least
+  // added, by detour(), or the leg on from the last stop where it comes last.
+  function dropThrough(run, gap, via, drop) {
+    var n = run.length - 1, best = null;
+    for (var h = gap; h <= n; h++) {
+      var prev = h === gap ? via : run[h];
+      var next = h < n ? run[h + 1] : null;
+      var d = next ? detour(prev, drop, next) : crowMiles(prev, drop);
+      if (best === null || d < best.miles) best = { miles: d, gap: h, from: prev, to: next };
+    }
+    return best;
+  }
+
+  function drawnRoute(from, via, runs, drop, force) {
+    if (!pointOk(from) || !pointOk(via) || !Array.isArray(runs)) return null;
+    var f = force || {};
+    var end = pointOk(drop) ? drop : null;
+    var best = null;
+    for (var i = 0; i < runs.length; i++) {
+      if (typeof f.run === 'number' && f.run !== i) continue;
+      var stops = (runs[i] || []).filter(pointOk);
+      if (!stops.length) continue;
+      var run = [from].concat(stops);
+      var g = typeof f.gap === 'number' && f.gap % 1 === 0 && f.gap >= 0 && f.gap < stops.length
+        ? { miles: detour(run[f.gap], via, run[f.gap + 1]), gap: f.gap,
+            from: run[f.gap], to: run[f.gap + 1] }
+        : detourThrough(from, via, stops.slice(0, -1), stops[stops.length - 1]);
+      var dr = end ? dropThrough(run, g.gap, via, end) : null;
+      var miles = runMiles(run) + g.miles + (dr ? dr.miles : 0);
+      if (best === null || miles < best.miles - 1e-9) {
+        best = { run: i, miles: miles, stops: stops, gap: g, drop: dr };
+      }
+    }
+    return best;
+  }
+
+  /* Which of several runs to DRAW (heldRunsDrawn): the cheapest whole drive
+     in straight lines, with the new pickup and drop in it where there are
+     (drawnRoute), else the run alone from the car (or from its first stop
+     with no car). 0 with one run or nothing to tell them apart, so a tie
+     draws the first, as heldRuns lists them. */
+  function cheaperRun(from, runs, via, drop) {
+    if (!Array.isArray(runs) || runs.length < 2) return 0;
+    var dr = drawnRoute(from, via, runs, drop);
+    if (dr) return dr.run;
+    var best = 0, least = null;
+    runs.forEach(function (r, i) {
+      var pts = (pointOk(from) ? [from] : []).concat((r || []).filter(pointOk));
+      var m = runMiles(pts);
+      if (least === null || m < least - 1e-9) { least = m; best = i; }
+    });
+    return best;
+  }
+
+  /* The router's road along prev -> pickup -> next, cut at the pickup: the
+     leg up to it, for a drop that comes straight after the pickup (dropThrough
+     gap === the pickup's), where the road on to `next` is a leg the drawn
+     route no longer drives. Up to the line's point nearest `at`; null for
+     no line. */
+  function splitAt(line, at) {
+    if (!Array.isArray(line) || line.length < 2 || !pointOk(at)) return null;
+    var k = 0, least = null;
+    line.forEach(function (p, i) {
+      var d = crowMiles({ lat: p[0], lon: p[1] }, at);
+      if (least === null || d < least) { least = d; k = i; }
+    });
+    return k >= 1 ? line.slice(0, k + 1) : null;
   }
 
   /* Where the car was when a card came up, off the row itself.
@@ -299,6 +420,21 @@
     return Math.floor(s / 3600) + ' h';
   }
 
+  /* Whether the live dot and the card's "where you were" ring are one place
+     to draw (the owner's snaps of 22 Dec 2026: two blue marks for one car,
+     zero apart at "0 s old"): a bright live dot (hereDot's, not grey) within
+     CAR_SAME_M of the card's fix. Live.html then draws the dot alone and
+     shows the ring again the moment the car moves off it. DRAWING ONLY:
+     every figure is still measured from the card's fix. 60 m is chosen, not
+     measured: about the two marks' radii together at the zoom a card frames,
+     the distance at which they already overlap on the glass. */
+  var CAR_SAME_M = 60;
+  function oneCarMark(live, fix) {
+    if (!live || live.grey || !pointOk(live) || !pointOk(fix)) return false;
+    return crowMiles(live, fix) * 1609.344 <= CAR_SAME_M;
+  }
+
+  var BRIEF_AGE_S = 5;
   function hereDot(fix, sinceMs) {
     if (!fix || typeof fix.lat !== 'number' || typeof fix.lon !== 'number'
         || !isFinite(fix.lat) || !isFinite(fix.lon)) return null;
@@ -317,11 +453,17 @@
     // No `freshFor` is no time left: a fix that does not say how long it stays
     // inside the rule is grey from the moment it lands, never bright by default.
     var fresh = typeof fix.freshFor === 'number' ? fix.freshFor : 0;
+    var grey = fix.gpsOk !== true || since > fresh;
+    var label = '±' + Math.round(err) + ' m · '
+      + (age === null ? 'age unknown' : spellSeconds(age) + ' old');
+    /* `brief`, the rig map's corner (live.html's #hereNote; the owner's
+       snaps of 22 Dec 2026): "±5 m · 0 s old" was four words for a fix that
+       had just landed. The error alone while the fix is under BRIEF_AGE_S
+       old and bright; the age comes back as it grows, and always on a grey
+       dot, which is where the age is the news. map.html keeps `label`. */
     return {
-      lat: fix.lat, lon: fix.lon, err: err,
-      grey: fix.gpsOk !== true || since > fresh,
-      label: '±' + Math.round(err) + ' m · '
-        + (age === null ? 'age unknown' : spellSeconds(age) + ' old')
+      lat: fix.lat, lon: fix.lon, err: err, grey: grey, label: label,
+      brief: !grey && age !== null && age < BRIEF_AGE_S ? '±' + Math.round(err) + ' m' : label
     };
   }
 
@@ -3649,8 +3791,12 @@
    * With no such planner — two apps, or a planner that does not list both
    * ends — the run is the pickups as their planner lists them and then the
    * two ends BOTH WAYS ROUND, and the figure is stated only where the two
-   * orderings give one answer (ordersAgree). Nothing here guesses an order:
-   * not first-taken first, not the end nearer the car.
+   * orderings give one answer (ordersAgree). Nothing guesses an order for
+   * the FIGURE: not first-taken first, not the end nearer the car. The map
+   * DRAWS one all the same (the owner, 22 Dec 2026: "make the most
+   * efficient path"): the cheaper of the two in straight lines (cheaperRun,
+   * heldRunsDrawn), one run with its letters and no numbers — a drawing of
+   * the shortest way round, never a claim about the app's plan.
    *
    * `stops` are the planner's stops as the panel holds them, `orders` the two
    * as [{ n, holdId, end, planAt }] (`end` the place searched for its end),
@@ -3658,9 +3804,10 @@
    *   { known, runs, own }
    * `runs` one list (known) or two (both orderings), each [{ q, n }] — `q`
    * the place, `n` the order's number on an end and absent on a pickup — and
-   * `own` each order's own run, its pickups (by `of`) then its end, which is
-   * what Map view draws when the order is not known. Null when either end is
-   * not a place: a run with an end nobody named is not a run. */
+   * `own` each order's own run, its pickups (by `of`) then its end, which
+   * Map view drew when the order was not known, before cheaperRun. Null
+   * when either end is not a place: a run with an end nobody named is not
+   * a run. */
   function heldRuns(stops, orders, visited) {
     var two = (orders || []).filter(Boolean);
     if (two.length !== 2 || !two[0].end || !two[1].end) return null;
@@ -3710,9 +3857,15 @@
   /* The figure through two orders when the order of their ends is not
    * known: detourThrough over each ordering heldRuns gave, as points
    * (`runs`, each [point, ...] ending in the last end), and one answer only
-   * where the orderings agree by oneAnswer. { lo, hi, stated, gap } — `gap`
-   * detourThrough's for the first ordering, for Map view to draw — or null
-   * when any point is missing. With one run (the order known) lo is hi. */
+   * where the orderings agree by oneAnswer. { lo, hi, stated, gap, run } —
+   * `gap` detourThrough's for the ordering that gave `lo` and `run` that
+   * ordering's index, for Map view to draw — or null when any point is
+   * missing. With one run (the order known) lo is hi.
+   *
+   * The least's gap, not the first's (22 Dec 2026): `gap: figs[0]` drew the
+   * first ordering's leg under a figure that was the other's, so with two
+   * agreeing answers the violet leg could be the dearer one's, a gap the
+   * stated "+0.1 mi" never went through. */
   function detourOrders(from, via, runs) {
     if (!runs || !runs.length) return null;
     var figs = [];
@@ -3724,7 +3877,8 @@
     }
     var miles = figs.map(function (f) { return f.miles; });
     var lo = Math.min.apply(null, miles), hi = Math.max.apply(null, miles);
-    return { lo: lo, hi: hi, stated: oneAnswer(lo, hi), gap: figs[0] };
+    var least = miles.indexOf(lo);
+    return { lo: lo, hi: hi, stated: oneAnswer(lo, hi), gap: figs[least], run: least };
   }
 
   /* The run through two orders AS DRAWN, approximate ends allowed (the
@@ -3734,18 +3888,34 @@
    * run through both orders doesn't use an area"). `runs` is heldRuns'
    * answer, `at` every place's point to draw by its key: a pin, or what the
    * single-order ladder would route to (an area, `approx: true`; a corner's
-   * meeting or one of its streets). The lines heldRuns' own drawing takes —
-   * the one run when the planner gave the order, else each order's own — as
-   * points, each place with no point left out, and `skip` the words for the
-   * ends left out (dropsSkipped's). Null with no runs.
+   * meeting or one of its streets). The line drawn — the one run when the
+   * planner gave the order, else the cheaper ordering (cheaperRun, from
+   * `from` with the new pickup `via` and drop `drop` where they are given)
+   * — as points, each place with no point left out, `skip` the words for
+   * the ends left out (dropsSkipped's) and `run` the ordering's index.
+   * Null with no runs.
+   *
+   * ONE run, not each order's own (the owner, 22 Dec 2026, and AUDITS.md
+   * Open's "route two Tooks under the trip as a whole"): two lines from the
+   * car, each to one order's end, drew no route the car can drive, and with
+   * one ordering 0.6 mi and the other 2.6 mi the map showed neither. The
+   * cheaper is drawn with its letters (D1, D2), never numbers: which end
+   * comes first is still not known, and the figure still is stated only
+   * where both orderings agree (detourOrders).
    *
    * DRAWING ONLY. The figure is detourOrders' over `found` alone, so an
    * approximate end never reaches it, never a pin, never the GPS drop. */
-  function heldRunsDrawn(runs, at) {
+  function heldRunsDrawn(runs, at, from, via, drop) {
     if (!runs || !Array.isArray(runs.runs)) return null;
     var pts = at || {};
-    function ok(p) { return !!p && isFinite(p.lat) && isFinite(p.lon); }
-    var draws = runs.known ? [runs.runs[0] || []] : (runs.own || []);
+    var ok = pointOk;
+    var run = 0;
+    if (!runs.known) {
+      run = cheaperRun(from, runs.runs.map(function (r) {
+        return (r || []).map(function (e) { return e && ok(pts[e.q]) ? pts[e.q] : null; });
+      }), via, drop);
+    }
+    var draws = [runs.runs[run] || []];
     var missed = 0;
     var lines = draws.map(function (r) {
       return (r || []).map(function (e) {
@@ -3754,7 +3924,7 @@
         return p;
       }).filter(Boolean);
     });
-    return { lines: lines, skip: missed ? dropsSkipped(missed) : null };
+    return { lines: lines, skip: missed ? dropsSkipped(missed) : null, run: run };
   }
 
   /* --- how each place was found, to draw ------------------------------------
@@ -5552,8 +5722,9 @@
      question is still detour()'s — two or three points through the relay,
      the legs the runs share asked once and answered from the cache. Road
      miles and nothing else. Resolves { miles, hi, line, gap } — `miles` the
-     least, `hi` the most, `line` the first run's chosen gap to draw and
-     `gap` which gap of that run it is — or
+     least, `hi` the most, `line` the least's run's chosen gap to draw,
+     `gap` which gap of that run it is and `run` which run (not the first
+     run's, which drew a leg the figure never went through: detourOrders) — or
      { why }: any run's refusal, which refuses the whole as any gap's does
      in detour(), or 'order' where the runs give two answers, the order of
      the stops deciding which and nobody knowing the order. */
@@ -5578,7 +5749,9 @@
       var miles = got.map(function (d) { return d.miles; });
       var lo = Math.min.apply(null, miles), hi = Math.max.apply(null, miles);
       if (!oneAnswer(lo, hi)) return { why: 'order' };
-      return { miles: lo, hi: hi, line: got[0].line || null, gap: got[0].gap };
+      var least = miles.indexOf(lo);
+      return { miles: lo, hi: hi, line: got[least].line || null, gap: got[least].gap,
+               run: least };
     });
   };
 
@@ -6043,12 +6216,52 @@
     return null;
   }
 
+  /* Whether a caption's refusal is one of the yardstick's that still lets
+     the map number the stops (the owner, 22 Dec 2026): an Early look card,
+     a kind of card that may not count the drive, an add-on — for this card
+     or the order in the car. Every pin is in and none is refused by then
+     (live.html's mapRefusal asks the yardstick last), so the order the car
+     would call at them is known; what is missing is only a card to hold a
+     pin against, which is why no FIGURE is stated. Never a wrong pin, a
+     NO PIN or a stray: there the pin itself is in doubt, and a number on
+     it would say the run goes there. Nor 'none' or 'untrusted', a card
+     whose distance is missing or not trusted: the owner's word named the
+     three, and those two stay unnumbered, as they were. */
+  var YARD_NUMBERED = ['shape', 'early', 'addon'];
+  function yardRefusal(said) {
+    if (typeof said !== 'string') return false;
+    for (var whose in YARD_WORDS) {
+      for (var i = 0; i < YARD_NUMBERED.length; i++) {
+        if (said === YARD_WORDS[whose][YARD_NUMBERED[i]]) return true;
+      }
+    }
+    return false;
+  }
+
+  /* The chip with a card up (the owner's snaps of 22 Dec 2026): a LEADING
+     yardstick chip of this card's — "UNCHECKED · card may not count the
+     drive" — goes, because the card on the glass prints that same chip
+     under its figures at that same moment, and with it the caption wrapped
+     to two rows over the map. What follows it (the run's words: "trip: ≈
+     from DoorDash's map") stays. Kept whole with no card up (the map alone
+     says it, nothing else does), and where nothing follows it: an empty
+     caption would read as no refusal at all. */
+  function chipWithCard(chip, cardUp) {
+    if (!cardUp || typeof chip !== 'string') return chip;
+    for (var k in YARD_CHIPS['new']) {
+      var lead = YARD_CHIPS['new'][k] + ' · ';
+      if (chip.indexOf(lead) === 0 && chip.length > lead.length) return chip.slice(lead.length);
+    }
+    return chip;
+  }
+
   /* The caption drawn: its chip, or — `open`, or no chip — the sentence. The
      sentence is the element's title either way, for a mouse resting on it.
      Returns the chip, or null. live.html's mapSay is the one caller on the
-     panel; rpi/test_layout.py draws every form through it. */
-  function sayCaption(el, text, open) {
-    var chip = captionChip(text);
+     panel; rpi/test_layout.py draws every form through it. `cardUp`: a card
+     is on the glass (chipWithCard). */
+  function sayCaption(el, text, open, cardUp) {
+    var chip = chipWithCard(captionChip(text), cardUp);
     el.textContent = '';
     if (chip && !open) {
       var c = el.ownerDocument.createElement('span');
@@ -6189,7 +6402,8 @@
   }
 
   return { median: median, middleOf: middleOf, crowMiles: crowMiles,
-           captionChip: captionChip, sayCaption: sayCaption,
+           captionChip: captionChip, sayCaption: sayCaption, chipWithCard: chipWithCard,
+           yardRefusal: yardRefusal, oneCarMark: oneCarMark, CAR_SAME_M: CAR_SAME_M,
            wayLine: wayLine, sayWay: sayWay,
            civilTwilight: civilTwilight, nightFor: nightFor,
            detour: detour, detourThrough: detourThrough, stopOrder: stopOrder,
@@ -6255,7 +6469,8 @@
            clipToDisc: clipToDisc, stretchInDisc: stretchInDisc, nearestOn: nearestOn,
            stretchSpan: stretchSpan, spanRefusal: spanRefusal, ON_WAY_MI: ON_WAY_MI,
            heldRuns: heldRuns, oneAnswer: oneAnswer, detourOrders: detourOrders,
-           heldRunsDrawn: heldRunsDrawn,
+           heldRunsDrawn: heldRunsDrawn, drawnRoute: drawnRoute, cheaperRun: cheaperRun,
+           splitAt: splitAt,
            SPAN_STEP_MI: SPAN_STEP_MI,
            NbxSearch: NbxSearch, nbxSettings: nbxSettings,
            AGREE_MI: AGREE_MI, STREET_AGREE_MI: STREET_AGREE_MI, AREA_MI: AREA_MI,

@@ -61,9 +61,20 @@
     return isFinite(n) ? n : null;
   }
 
+  // A run of apostrophe marks between two letters is one ASCII apostrophe:
+  // "<Name>’'s Tavern", the reader seeing the glyph twice on the owner's
+  // DoorDash card of 22 Dec, beside "<Name>’s" on the other frames. See
+  // APOSTROPHES in offer_parser.py. A capture rather than a lookbehind, which
+  // older browsers refuse.
+  var APOSTROPHES = /([A-Za-z])['‘’“”´`]+(?=[A-Za-z])/g;
+
+  function oneApostrophe(text) {
+    return String(text || '').replace(APOSTROPHES, "$1'");
+  }
+
   // Flatten whatever the OCR engine produced into one forgiving line.
   function normalize(text) {
-    return String(text || '')
+    return oneApostrophe(text)
       .replace(/[‘’“”]/g, "'")
       .replace(/[–—−]/g, '-')
       .replace(/ /g, ' ')
@@ -3332,7 +3343,8 @@
       if (STORE_CHIP.test(flat)) { underName = false; continue; }
       if (STORE_STREET.test(flat)) {
         if (pending.length) {
-          out.push(pending.join(' ').slice(0, MAX_PLACE));
+          // Raw, so the apostrophes are made one here: see oneApostrophe.
+          out.push(oneApostrophe(pending.join(' ')).slice(0, MAX_PLACE));
           doorOf.push(underName ? storeDoor(line) : null);
         }
         pending = [];

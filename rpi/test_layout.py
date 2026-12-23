@@ -439,10 +439,14 @@ for name in SHEETS:
         conditions |= set(re.findall(r'@media \(orientation: landscape\)([^{]*)\{', css))
 # The third is live.html's type step for the rig's own 1024x600 and larger,
 # which changes sizes and nothing about where anything goes: a squeeze the
-# other way, inside the wide layout as the 380px one is.
+# other way, inside the wide layout as the 380px one is. The fourth is the
+# big map's (live.html body.bigmap): the card over the map on every wide
+# panel but the 3.5" hat, the 380px line's other side, and nothing unless
+# that mode is on.
 eq('every file switches to the across-the-screen layout at the same point',
    sorted(c.strip() for c in conditions),
-   ['', 'and (max-height: 380px)', 'and (min-width: 1000px) and (min-height: 560px)'])
+   ['', 'and (max-height: 380px)', 'and (min-height: 381px)',
+    'and (min-width: 1000px) and (min-height: 560px)'])
 # ...and the narrow-panel rules are an extra squeeze inside the wide layout,
 # not a third design. A file that only had the 380px block would be applying
 # them without the layout they adjust.
@@ -1597,7 +1601,17 @@ HELD = {
                         # ...and the on-time hint at its widest (server.js
                         # onTimeHint): the order in the car late by two
                         # figures of minutes.
-                        'onTime': 'late1', 'lateMin': 12}},
+                        'onTime': 'late1', 'lateMin': 12,
+                        # ...and what accepting adds at its widest (server.js
+                        # addedHint, the owner's decisions of 22 Dec 2026):
+                        # to the pickup only, two figures of miles and of the
+                        # router's minutes, and the customer's range beside
+                        # it (alongHint) at two figures each end.
+                        'leftMinutes': 55,
+                        'along': {'pickMi': 12.4, 'dropLo': 10.5, 'dropHi': 25.0,
+                                  'along': False},
+                        'added': {'addMi': 12.4, 'addSec': 1680, 'incl': 'pickup',
+                                  'order': ['PN', 'P1', 'D1']}}},
     # The Took button's widest label once its card has gone: the widest pay a
     # card prints and an age of two figures. See tookAge.
     'took': {'id': 'o-layout-took', 'pay': 112.45, 'minutes': 55, 'perHour': 99.9},
@@ -2527,13 +2541,13 @@ const SNAP_MEASURE = (fixture) => {
                               > document.documentElement.clientWidth + 1
                               || document.documentElement.scrollHeight
                               > document.documentElement.clientHeight + 1 };
-          document.body.classList.remove('between');
+          document.body.classList.remove('between', 'bigmap');
           out.offerMapW = Math.round(r('#liveMap').width);
           return out;
         });
         // ...and the map beside a card, measured while the class is off.
         shown.mapSide = await page.evaluate(
-          "document.body.classList.remove('between'), " + SIDE_SRC);
+          "document.body.classList.remove('between', 'bigmap'), " + SIDE_SRC);
         // Every sentence the caption under the map can say, measured in the
         // row it is said in.
         //
@@ -2551,7 +2565,7 @@ const SNAP_MEASURE = (fixture) => {
         // measured the same way as `chipShot`) and the sentence again where
         // it is not.
         shown.caption = await page.evaluate((lines) => {
-          document.body.classList.remove('between');
+          document.body.classList.remove('between', 'bigmap');
           const note = document.getElementById('viewNote');
           const liveMap = document.getElementById('liveMap');
           // What the page drew, put back whole afterwards: its words, its
@@ -2633,7 +2647,7 @@ const SNAP_MEASURE = (fixture) => {
         // puts the bar 10px in with a 2px border, so the column of two ends
         // 10 + 2 + w + 2 across and 10 + 2 + 2h + 2 down.
         shown.zoom = await page.evaluate(() => {
-          document.body.classList.remove('between');
+          document.body.classList.remove('between', 'bigmap');
           const z = document.createElement('div');
           z.className = 'leaflet-control-zoom leaflet-bar leaflet-control';
           z.innerHTML = '<a class="leaflet-control-zoom-in" href="#">+</a>'
@@ -2649,7 +2663,7 @@ const SNAP_MEASURE = (fixture) => {
         // measured above), in no more than two rows, and nothing spilling out
         // of its own box.
         shown.here = await page.evaluate(([lines, zoomRight]) => {
-          document.body.classList.remove('between');
+          document.body.classList.remove('between', 'bigmap');
           const note = document.getElementById('hereNote');
           const map = document.getElementById('liveMap').getBoundingClientRect();
           const out = {};
@@ -2693,7 +2707,7 @@ const SNAP_MEASURE = (fixture) => {
         // ...and, `lines`, with the order in the car's own marks in it too:
         // its run, the extra and the numbered stops (drawMap, showKey).
         const KEY_MEASURE = ([failed, hpick, zoomBottom, lines]) => {
-          document.body.classList.remove('between');
+          document.body.classList.remove('between', 'bigmap');
           const key = document.getElementById('mapKey');
           const map = document.getElementById('liveMap').getBoundingClientRect();
           key.hidden = false;
@@ -2747,7 +2761,7 @@ const SNAP_MEASURE = (fixture) => {
         // It replaced a Leaflet tooltip beside the mark, which the map clipped
         // by up to 92px on the hat (see #mapTip's rule).
         shown.tip = await page.evaluate((text) => {
-          document.body.classList.remove('between');
+          document.body.classList.remove('between', 'bigmap');
           const tip = document.getElementById('mapTip');
           const map = document.getElementById('liveMap').getBoundingClientRect();
           tip.textContent = text;
@@ -2784,7 +2798,7 @@ const SNAP_MEASURE = (fixture) => {
         }, "no pin for McDonald's… — 2 fit the card and disagree · within 9.4 mi of you"
            + " · this one 10.6 mi from the card's fix, outside the 9.9 mi searched");
         shown.captionStyle = await page.evaluate(() => {
-          document.body.classList.remove('between');
+          document.body.classList.remove('between', 'bigmap');
           const cs = getComputedStyle(document.getElementById('viewNote'));
           return { overflow: cs.overflow,
                    clamp: cs.getPropertyValue('-webkit-line-clamp') };
@@ -4225,7 +4239,33 @@ const SNAP_MEASURE = (fixture) => {
                  wait: shown(wt) ? text(wt) : null, waitCut: shown(wt) ? cutOf(wt) : null,
                  placesUp: shown(document.getElementById('places')),
                  // ...and the on-time hint (live.html onTimeSaid), the same.
-                 ontime: shown(ot) ? text(ot) : null, ontimeCut: shown(ot) ? cutOf(ot) : null };
+                 ontime: shown(ot) ? text(ot) : null, ontimeCut: shown(ot) ? cutOf(ot) : null,
+                 // ...and the words that give way whole (`.more`), with what
+                 // of them is cut: the pair's minutes in them must outlast
+                 // what accepting adds, which is drawn last (addsSaid).
+                 more: shown(st.querySelector('.more')) ? text(st.querySelector('.more')) : null,
+                 moreCut: shown(st.querySelector('.more')) ? cutOf(st.querySelector('.more'))
+                   : null,
+                 // ...and the same words with what accepting adds taken out
+                 // for the measure and put back: what of the rest is seen
+                 // without it, which it must not shorten.
+                 moreBare: (() => {
+                   const mo = st.querySelector('.more'), ad = mo && mo.querySelector('.adds');
+                   if (!shown(mo) || !ad) return null;
+                   const at = ad.nextSibling;
+                   mo.removeChild(ad);
+                   const bare = [text(mo), cutOf(mo)];
+                   mo.insertBefore(ad, at);
+                   return bare;
+                 })(),
+                 // ...and what accepting adds after the way line on the
+                 // short form (addsSaid, `#way .adds`), the same.
+                 adds: shown(document.querySelector('#way .adds'))
+                   ? text(document.querySelector('#way .adds')) : null,
+                 addsCut: shown(document.querySelector('#way .adds'))
+                   ? outside(document.querySelector('#way .adds'),
+                             [box(document.querySelector('#way .adds')),
+                              box(document.getElementById('way')), card, glass]) : null };
       })(),
       over: d.scrollWidth > d.clientWidth + 1 || d.scrollHeight > d.clientHeight + 1,
     };
@@ -4707,6 +4747,212 @@ const SNAP_MEASURE = (fixture) => {
     out['caption tap'] = tapped;
     await page.close();
     await ctx.close();
+  }
+  // The big map (live.html body.bigmap): the card over the map, measured in
+  // Map view over the forms that ask the most of a card — the pair at its
+  // widest with the answer on the card, the owner's long pickup under it
+  // with the notices, and the four notices alone. Leaflet is not here, so
+  // the switch is a stand-in with the page's own classes (as the zoom is,
+  // above) and the "you are here" label is set by hand, both in the map's
+  // top-right corner where the page puts them; the key with every item, the
+  // widest caption and the tip are set as the page sets them. The class is
+  // put on inside each evaluate, as `between` is taken off: the page's own
+  // tick would otherwise have its say between two measurements. `pinned`
+  // stands in for drawMap's `ends-pinned` (every end the card names a pin),
+  // which is what lets the card put its plain addresses away.
+  const BIG_MEASURE = ([captionLines, pinned]) => {
+    document.body.classList.add('bigmap');
+    const map = document.getElementById('liveMap');
+    map.classList.add('hasbig');
+    map.classList.toggle('ends-pinned', !!pinned);
+    if (!map.querySelector('.big-btn')) {
+      const w = document.createElement('div');
+      w.className = 'leaflet-bar big-btn-wrap';
+      w.style.cssText = 'position:absolute;top:10px;right:10px;z-index:1000';
+      w.innerHTML = '<a class="big-btn" href="#" role="button"></a>';
+      map.appendChild(w);
+    }
+    const here = document.getElementById('hereNote');
+    here.hidden = false;
+    here.textContent = '±12 m · 2 s old';
+    const key = document.getElementById('mapKey');
+    key.hidden = false;
+    key.querySelectorAll('.k-item').forEach((k) => { k.hidden = false; });
+    const r = (el) => el.getBoundingClientRect();
+    const shown = (el) => !!el && !el.hidden && getComputedStyle(el).display !== 'none'
+      && r(el).width > 0 && r(el).height > 0;
+    const live = document.querySelector('.live');
+    const lr = r(live), mr = r(map), vw = r(document.getElementById('viewWrap'));
+    const vr = r(document.getElementById('verdict'));
+    const card = { left: vr.left + 2, right: vr.right - 2, top: vr.top + 2, bottom: vr.bottom - 2 };
+    const meet = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5
+      && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+    // Every glyph of a part inside the card and on the glass.
+    const cut = (sel) => {
+      const el = document.querySelector(sel);
+      if (!shown(el)) return null;
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const rg = document.createRange();
+      let n, out = '';
+      while ((n = walk.nextNode())) {
+        if (!shown(n.parentElement)) continue;
+        for (let i = 0; i < n.length; i++) {
+          rg.setStart(n, i); rg.setEnd(n, i + 1);
+          const c = rg.getBoundingClientRect();
+          if (!c.width && !c.height) continue;
+          if (c.left < card.left - 0.5 || c.right > card.right + 0.5 || c.top < card.top - 0.5
+              || c.bottom > card.bottom + 0.5 || c.right > window.innerWidth + 0.5) out += n.data[i];
+        }
+      }
+      return out;
+    };
+    // The caption's words, the widest sentence it says, none under the card.
+    const note = document.getElementById('viewNote');
+    const was = { html: note.innerHTML, cls: note.className, title: note.title };
+    let longest = captionLines[0][1];
+    captionLines.forEach((p) => { if (p[1].length > longest.length) longest = p[1]; });
+    window.MapView.sayCaption(note, longest, true);
+    const nr = r(note), tops = {};
+    let under = '';
+    {
+      const walk = document.createTreeWalker(note, NodeFilter.SHOW_TEXT);
+      const rg = document.createRange();
+      let n;
+      while ((n = walk.nextNode())) {
+        for (let i = 0; i < n.length; i++) {
+          rg.setStart(n, i); rg.setEnd(n, i + 1);
+          const c = rg.getBoundingClientRect();
+          if (!c.width && !c.height) continue;
+          if (c.bottom > nr.bottom + 1) continue;
+          tops[Math.round(c.top)] = 1;
+          if (meet(c, lr)) under += n.data[i];
+        }
+      }
+    }
+    const noteClipped = note.scrollHeight > note.clientHeight + 1;
+    note.innerHTML = was.html; note.className = was.cls; note.title = was.title;
+    // ...and the line along the map's foot and the tip, at their widest.
+    const food = document.getElementById('foodNext');
+    const tip = document.getElementById('mapTip');
+    const keep = [food.hidden, food.innerHTML, tip.hidden, tip.textContent];
+    food.hidden = false;
+    food.innerHTML = '<b>↗ 7 min</b> Velvet Ovenworks and 14 more · 1985 Vosk Pkwy NW, Tellmoor';
+    tip.hidden = false;
+    tip.textContent = captionLines.map((p) => p[1]).join(' ');
+    const fr = r(food), tr = r(tip), kr = r(key);
+    food.hidden = keep[0]; food.innerHTML = keep[1]; tip.hidden = keep[2]; tip.textContent = keep[3];
+    const btn = map.querySelector('.big-btn');
+    const br = r(btn), hr = r(here);
+    // Leaflet's zoom pair (62x110 from the map's corner) and 🍴 under it.
+    const zoom = { left: mr.left, top: mr.top, right: mr.left + 62, bottom: mr.top + 168 };
+    const d = document.documentElement;
+    return {
+      big: document.body.classList.contains('bigmap'),
+      liveShown: shown(live),
+      mapW: Math.round(mr.width), barW: Math.round(r(document.querySelector('.bottombar')).width),
+      mapH: Math.round(mr.height), cardW: Math.round(lr.width), cardH: Math.round(lr.height),
+      over: d.scrollWidth > d.clientWidth + 1 || d.scrollHeight > d.clientHeight + 1,
+      inWrap: lr.left >= vw.left - 0.5 && lr.right <= vw.right + 0.5
+              && lr.top >= vw.top - 0.5 && lr.bottom <= vw.bottom + 0.5,
+      overMap: lr.left >= mr.left - 0.5 && lr.right <= mr.right + 0.5 && lr.top >= mr.top - 0.5
+               && lr.top < mr.bottom,
+      beside: lr.left >= mr.right - 0.5,
+      onTop: document.elementFromPoint(Math.round((lr.left + lr.right) / 2),
+                                       Math.round((lr.top + lr.bottom) / 2)) !== null
+             && live.contains(document.elementFromPoint(Math.round((lr.left + lr.right) / 2),
+                                                        Math.round((lr.top + lr.bottom) / 2))),
+      clear: { zoom: !meet(lr, zoom), btn: !meet(lr, br), here: !meet(lr, hr),
+               key: !meet(lr, kr), food: !meet(lr, fr), tip: !meet(lr, tr),
+               hereBtn: !meet(hr, br) },
+      btn: shown(btn) ? [Math.round(br.width), Math.round(br.height)] : null,
+      hereInMap: hr.left >= mr.left - 0.5 && hr.right <= mr.right + 0.5,
+      parts: { label: cut('#verdictLabel'), rate: cut('#perHour'), raw: cut('#vRawHr'),
+               perMile: cut('#vPerMile'), pay: cut('#vPay'), min: cut('#vMin'),
+               // The pair line as the other checks hold it: the range and
+               // its chip whole; the words after them are the long form's,
+               // ellipsised below the rig's panel in either layout.
+               mile: cut('#vMile'), range: cut('#stack .range'), ends: cut('#stack .ends'),
+               way: cut('#way .call'),
+               chip: cut('#warn .chip'), why: cut('#phoneWhy'),
+               // The same-store note where it is drawn: the address
+               // line's head, or (the map's pins up) the pair line's row.
+               same: cut('#places .same') !== null ? cut('#places .same')
+                 : cut('#stack .sum .same'),
+               wait: cut('#places .wait'),
+               // The next stop as the order-in-the-car checks hold it (the
+               // HELD block): its time whole, the name begun inside the
+               // card. The name is clamped at two rows on every card by
+               // design, and the clamped rest still has boxes under the
+               // border: counting them read a long name as a cut stop at
+               // 1024x600 (measured, 'NW, STE 100)').
+               next: cut('#heldNext .when'),
+               nextFirst: (() => {
+                 const w = document.querySelector('#heldNext .where');
+                 const n = w && shown(w) && w.firstChild;
+                 if (!n || !n.length) return null;
+                 const end = n.data.indexOf(' ') === -1 ? n.length : n.data.indexOf(' ');
+                 const rg = document.createRange();
+                 rg.setStart(n, 0); rg.setEnd(n, end);
+                 const c = rg.getBoundingClientRect();
+                 return c.left >= card.left - 0.5 && c.right <= card.right + 0.5
+                   && c.top >= card.top - 0.5 && c.bottom <= card.bottom + 0.5;
+               })(),
+               nextBox: (() => {
+                 const w = document.querySelector('#heldNext .where');
+                 if (!shown(w)) return null;
+                 const c = r(w);
+                 return c.top >= card.top - 0.5 && c.bottom <= card.bottom + 0.5;
+               })() },
+      put: ['#working', '#heldLine', '#heldLine2', '#whose', '#stops']
+        .filter((s) => shown(document.querySelector(s))),
+      // The address line's plain ends, drawn or not (the pickup's name
+      // after the note rides inside `.withsame`, and is not one of these).
+      ends: [...document.querySelectorAll('#places > .end, #places > .withsame > .end')]
+        .filter(shown).length,
+      plainEnds: [...document.querySelectorAll('#places > .end')].filter(shown).length,
+      placesShown: shown(document.getElementById('places')),
+      driving: live.classList.contains('driving'),
+      heldNextShown: shown(document.getElementById('heldNext')),
+      rate: parseFloat(getComputedStyle(document.getElementById('perHour')).fontSize),
+      noteRows: Object.keys(tops).length, noteClipped: noteClipped, noteUnder: under,
+    };
+  };
+  // ...and, past the three, the forms the review of 22 Dec found unmeasured:
+  // the pair with the store's usual wait beside the same-store note (the
+  // facts the address line carries that no pin says), the same pair with
+  // the map holding no pins (the card names its ends), the order in the
+  // car between offers, and that order while driving.
+  const WAIT_AT = { storeWait: { n: 10, usualMin: 12 } };
+  const BIG_FORMS = {
+    'pair': [DRIVE.forms['pair'], true, false],
+    'long pickup pair': [DRIVE.forms['long pickup pair'], true, false],
+    'offer': [DRIVE.forms['offer'], true, false],
+    'pair wait': [Object.assign({}, DRIVE.forms['pair'], { msgs: DRIVE.forms['pair'].msgs.map(
+      (m) => (m.ready ? Object.assign({}, m, WAIT_AT) : m)) }), true, false],
+    'long pickup pair wait': [Object.assign({}, DRIVE.forms['long pickup pair'], {
+      msgs: DRIVE.forms['long pickup pair'].msgs.map(
+        (m) => (m.ready ? Object.assign({}, m, WAIT_AT) : m)) }), true, false],
+    'pair no pins': [DRIVE.forms['pair'], false, false],
+    'between': [DRIVE.forms['between'], true, false],
+    'between driving': [DRIVE.forms['between'], true, true],
+  };
+  for (const panel of [['1024x600', 1024, 600], ['800x480', 800, 480], ['480x320', 480, 320]]) {
+    for (const form of Object.keys(BIG_FORMS)) {
+      if (panel[2] < 381 && !['pair', 'long pickup pair', 'offer'].includes(form)) continue;
+      const [f, pinned, driving] = BIG_FORMS[form];
+      const { ctx, page, push } = await carryPage(panel, 'scene');
+      await page.click('#viewMode', { timeout: 5000 }).catch(() => {});
+      await page.clock.runFor(300);
+      await push(Object.assign({ alive: true, at: 1 }, f.beat || {}, driving ? {
+        gps: { state: 'ok', ageSeconds: 0.4, fix: Object.assign({}, DRIVE_FIX,
+          { speed: 13.4, driving: true, drivingFor: 9.6 }) } } : {}));
+      for (const m of f.msgs) await push(m);
+      await page.clock.runFor(1100);
+      out[panel[0] + ' bigmap ' + form] = await page.evaluate(BIG_MEASURE,
+                                                              [CAPTION_LINES, pinned]);
+      await page.close();
+      await ctx.close();
+    }
   }
   await browser.close();
   console.log(JSON.stringify(out));
@@ -5483,17 +5729,48 @@ try:
             # On the rig's own panel and larger the pair line is its short
             # form (live.html stackCompact): the hint is on the line's title
             # and a tap away, with the rest of the words, not drawn.
+            #
+            # ...and what accepting adds (live.html addsSaid), which gives way
+            # before the call and the minutes do: on the short form after the
+            # way line, on its row (a row of its own ran the card 22px past
+            # its border here), cut at its end and never into its miles; in
+            # the long form LAST in the words that give way, after the pair's
+            # minutes, so the ellipsis takes it first: drawn first, inside the
+            # hint, it took the room of the minutes behind it at 800x480 (the
+            # review of 23 Dec), and this check had been loosened to let it.
+            # Held by measuring the words with it and without it: what is
+            # seen of the rest must not shrink.
             _otc = _pr.get('ontimeCut') or ''
+            _ADDS = '\u00b7 ADDS pickup +12.4 mi'
             if w >= 1000 and h >= 560:
                 ok_('...and the on-time hint "\u2460 late ~12 min" on the short line\'s title, '
                     'a tap away, at %s (%r)' % (where, _pr.get('title')),
                     _pr.get('ontime') is None
                     and '\u2460 late ~12 min' in (_pr.get('title') or ''))
+                _adt, _adc = _pr.get('adds') or '', _pr.get('addsCut') or ''
+                ok_('...and "%s" after the way line at %s, cut only after that (%r)'
+                    % (_ADDS, where, (_adt, _adc)),
+                    _adt.startswith(_ADDS) and len(_adt) - len(_adc) >= len(_ADDS))
             else:
                 ok_('...and the on-time hint "\u2460 late ~12 min" at %s, cut by at most its last '
                     'letter and dot (%r)' % (where, (_pr.get('ontime'), _otc)),
                     _pr.get('ontime') == '\u2460 late ~12 min \u00b7'
                     and (_otc == '' or (h <= 380 and view == 'scene' and _otc == 'n \u00b7')))
+                _mo, _moc = _pr.get('more') or '', _pr.get('moreCut') or ''
+                _bt, _bc = _pr.get('moreBare') or ('', '')
+                _mm = re.search(r'over \d+\u2013\d+ min', _mo)
+                ok_('...and what accepting adds last in the words, after the pair\'s minutes, '
+                    'taking nothing of what is seen before it, at %s (%r)'
+                    % (where, (_mo, _moc, _bt, _bc)),
+                    (h <= 380 and view == 'scene' and not _mo)
+                    or (_mo.endswith('\u00b7 adds pickup +12.4 mi \u00b7 +28 min road, no '
+                                     'traffic \u00b7 drop +10.5\u201325.0 mi \u2248')
+                        and bool(_mm) and _mm.end() <= _mo.index('\u00b7 adds ')
+                        and _mo.startswith(_bt) and _mo.endswith(_moc)
+                        # What is seen with it is what was seen without it:
+                        # two letters' slack, the ellipsis glyph covering the
+                        # letters it replaces inside the box.
+                        and len(_mo) - len(_moc) >= len(_bt) - len(_bc) - 2))
             # ...and with carrying two off and two read back, "vs ① only"
             # beside the chip, whole, as before.
             _vs = (cm.get('offerFirst') or {}).get('vs') or {}
@@ -5556,6 +5833,110 @@ try:
        [(_ct.get(k) or {}).get('chip') for k in ('reopened', 'newLine')]
        + [(_ct.get('newLine') or {}).get('title')],
        [None, CAPTION_CHIPS['a card naming nowhere'], _nowhere])
+
+    # The big map (live.html body.bigmap, the owner's 22 Dec 2026): on the
+    # two panels the map the whole width with nothing scrolling, the card
+    # over its bottom-right corner, on top of it, clear of the zoom, 🍴, the
+    # switch and the "you are here" label, and of the key, the line along the
+    # foot and the tip; every figure and hedge on it whole inside it; what
+    # the map draws not said twice; the caption's words left of the card and
+    # still inside its two rows; the switch 48px. On the 3.5" hat the mode
+    # does not apply: the card stays in its column and the switch is not
+    # drawn.
+    for form in ('pair', 'long pickup pair', 'offer'):
+        for panel in ('1024x600', '800x480'):
+            bm = got.get('%s bigmap %s' % (panel, form)) or {}
+            where = '%s, %s' % (panel, form)
+            ok_('[big map] %s: the map the whole width, nothing scrolling (%r of %r)'
+                % (where, bm.get('mapW'), bm.get('barW')),
+                bm.get('big') and bm.get('mapW', 0) >= bm.get('barW', 9999) - 2
+                and bm.get('over') is False)
+            ok_('[big map] %s: the card over the map\'s corner, on top of it (%r x %r)'
+                % (where, bm.get('cardW'), bm.get('cardH')),
+                bm.get('liveShown') and bm.get('inWrap') and bm.get('overMap')
+                and bm.get('onTop') and bm.get('cardW', 999) <= 430)
+            eq('[big map] %s: the card clear of the zoom, 🍴, the switch, the label, '
+               'the key, the foot\'s line and the tip' % where, bm.get('clear'),
+               {k: True for k in ('zoom', 'btn', 'here', 'key', 'food', 'tip', 'hereBtn')})
+            ok_('[big map] %s: the "you are here" label inside the map (%r)' % (where, bm.get('hereInMap')),
+                bm.get('hereInMap'))
+            _parts = bm.get('parts') or {}
+            _need = ['label', 'rate', 'raw', 'perMile', 'pay', 'min', 'mile']
+            _need += ['range', 'ends', 'way'] if 'pair' in form else []
+            _need += ['chip'] if form != 'pair' else []
+            eq('[big map] %s: every figure and hedge drawn, whole, inside the card' % where,
+               {k: _parts.get(k) for k in _need}, {k: '' for k in _need})
+            eq('[big map] %s: what the map draws is not said twice on the card' % where,
+               bm.get('put'), [])
+            ok_('[big map] %s: the headline still the largest thing on it (%rpx)'
+                % (where, bm.get('rate')), (bm.get('rate') or 0) >= 40)
+            ok_('[big map] %s: the caption\'s widest sentence left of the card, in two rows, '
+                'whole (%r rows, %r under it)' % (where, bm.get('noteRows'), bm.get('noteUnder')),
+                bm.get('noteUnder') == '' and 1 <= bm.get('noteRows', 0) <= 2
+                and not bm.get('noteClipped'))
+            ok_('[big map] %s: the switch 48px (%r)' % (where, bm.get('btn')),
+                (bm.get('btn') or [0, 0])[0] >= 44 and (bm.get('btn') or [0, 0])[1] >= 44)
+            ok_('[big map] %s: with every end pinned, the plain addresses put away (%r)'
+                % (where, bm.get('plainEnds')), bm.get('plainEnds') == 0)
+        hat = got.get('480x320 bigmap %s' % form) or {}
+        ok_('[big map] 480x320, %s: not on the hat, the card in its column, no switch (%r)'
+            % (form, {k: hat.get(k) for k in ('beside', 'btn', 'mapW')}),
+            hat.get('liveShown') and hat.get('beside') and hat.get('btn') is None
+            and hat.get('over') is False)
+
+    # ...and the forms the review of 22 Dec found unmeasured. The address
+    # line carries two facts no pin says, the same-store note and the
+    # store's usual wait: with the map's pins up the plain ends go, the note
+    # rides the pair line's row (as on the hat) and the wait keeps the line,
+    # both whole inside the card; on the 340px card under the notices the
+    # wait gives way to the first notice, as on the hat. With no pins (a
+    # NucBox or geocoder that answered nothing) the card names its ends as
+    # it always did. And the order in the car between offers, parked and
+    # driving, is a card over the map too: its next stop's time whole and
+    # its name begun inside its two rows (the clamp every card has), and
+    # the card no more than 60% of the map's height, so the map is still
+    # what the driver reads.
+    for panel in ('1024x600', '800x480'):
+        for form in ('pair wait', 'long pickup pair wait'):
+            bm = got.get('%s bigmap %s' % (panel, form)) or {}
+            where = '%s, %s' % (panel, form)
+            _parts = bm.get('parts') or {}
+            _yields = panel == '800x480' and 'long' in form
+            _need = ['label', 'rate', 'pay', 'min', 'mile', 'range', 'same', 'wait']
+            _need += ['chip'] if 'long' in form else []
+            eq('[big map] %s: the same-store note and the usual wait whole inside the card, '
+               'with every figure and hedge%s' % (where, ' (the wait giving way to the '
+                                                  'first notice)' if _yields else ''),
+               {k: _parts.get(k) for k in _need},
+               dict({k: '' for k in _need}, **({'wait': None} if _yields else {})))
+            ok_('[big map] %s: only the plain addresses put away (%r plain, %r, line %r)'
+                % (where, bm.get('plainEnds'), bm.get('put'), bm.get('placesShown')),
+                bm.get('placesShown') is (not _yields) and bm.get('plainEnds') == 0
+                and bm.get('put') == []
+                and bm.get('clear', {}).get('key') and bm.get('over') is False)
+        bm = got.get('%s bigmap pair no pins' % panel) or {}
+        ok_('[big map] %s, pair, no pins on the map: the card names both its ends (%r)'
+            % (panel, bm.get('ends')), bm.get('placesShown') and bm.get('ends') == 2
+            and (bm.get('parts') or {}).get('same') == '' and bm.get('over') is False)
+        for form, drv in (('between', False), ('between driving', True)):
+            bm = got.get('%s bigmap %s' % (panel, form)) or {}
+            where = '%s, %s' % (panel, form)
+            ok_('[big map] %s: the order in the car over the map, its next stop\'s time whole, its name begun, the '
+                'card %r of the map\'s %rpx (no more than 60%%) (%r)'
+                % (where, bm.get('cardH'), bm.get('mapH'),
+                   {k: bm.get(k) for k in ('big', 'liveShown', 'overMap', 'driving',
+                                           'heldNextShown', 'over')}
+                   | {k: (bm.get('parts') or {}).get(k) for k in ('next', 'nextFirst', 'nextBox')}),
+                bm.get('big') and bm.get('liveShown') and bm.get('overMap')
+                and bm.get('driving') is drv and bm.get('heldNextShown')
+                and (bm.get('parts') or {}).get('next') == ''
+                and (bm.get('parts') or {}).get('nextFirst') is True
+                and (bm.get('parts') or {}).get('nextBox') is True
+                and 0 < bm.get('cardH', 9999) <= 0.6 * bm.get('mapH', 0)
+                and bm.get('over') is False)
+            eq('[big map] %s: clear of the zoom, the switch, the label, the key, the foot\'s '
+               'line and the tip' % where, bm.get('clear'),
+               {k: True for k in ('zoom', 'btn', 'here', 'key', 'food', 'tip', 'hereBtn')})
 
     # The order in the car, on the card, at the most each line is asked to
     # hold (HELD), on the three panels and in both pictures.

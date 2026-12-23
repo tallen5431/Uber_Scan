@@ -2233,6 +2233,47 @@
    }
   },
   {
+   "name": "A store name read with its apostrophe twice is one apostrophe, both ports",
+   "_why": "The owner's DoorDash card of 22 Dec: the store read `<Name>’'s Tavern` on some frames, the curly mark and a straight one after it, and `<Name>’s` on the others. find_stores takes the name off the raw line, so the pickup kept ’' as read while normalize() made the pair '' - and the panel showed the name with a double quote in it. A run of apostrophe marks between two letters is now one ASCII apostrophe (APOSTROPHES / oneApostrophe). Store, street and figures made up, in the shape of the stops card above.",
+   "text": "Decline\n$9.25\n2 stops (5.9 mi) « 28 min\n@ Quillon’'s Tavern\n41 Fenwick Road, Harrowen...\n& Customer dropoff\nAccept 0:20",
+   "expect": {
+    "pay": 9.25,
+    "miles": 5.9,
+    "minutes": 28.0,
+    "complete": true,
+    "stops": 2,
+    "pickup": "Quillon's Tavern",
+    "dropoff": null
+   }
+  },
+  {
+   "name": "...the same card's other frames, one curly mark or a backtick, name the same store",
+   "text": "Decline\n$9.25\n2 stops (5.9 mi) « 28 min\n@ Quillon’s Tavern\n41 Fenwick Road, Harrowen...\n& Customer dropoff\nAccept 0:20",
+   "expect": {
+    "pickup": "Quillon's Tavern"
+   }
+  },
+  {
+   "name": "...and a backtick between the letters is the same apostrophe",
+   "text": "Decline\n$9.25\n2 stops (5.9 mi) « 28 min\n@ Quillon`s Tavern\n41 Fenwick Road, Harrowen...\n& Customer dropoff\nAccept 0:20",
+   "expect": {
+    "pickup": "Quillon's Tavern"
+   }
+  },
+  {
+   "name": "...and on an Uber card, whose store is read off the normalized text, the doubled mark is one too",
+   "_why": "The stops card's store comes off the raw line (find_stores); every Uber card's and every other DoorDash card's comes off the text normalize() made (find_places), where the curly mark used to become a straight one beside a straight one: ''. This pins that half, in both ports. Card made up, in the shape of the bracketed-store card above.",
+   "text": "Exclusive x\n$9.12\nGuaranteed (incl. tip)\n26 min (7.1 mi) total\nQuillon’'s Tavern (Harrowen)\nBirch Ct & Kestrel Way, Harrowen",
+   "expect": {
+    "pay": 9.12,
+    "minutes": 26.0,
+    "miles": 7.1,
+    "complete": true,
+    "pickup": "Quillon's Tavern (Harrowen)",
+    "dropoff": "Birch Ct & Kestrel Way, Harrowen"
+   }
+  },
+  {
    "name": "DoorDash's hour-long stops card, the zero of `1 hr 0 min` read as an O, is sixty minutes",
    "_why": "16 Oct, kept as unread: `3 stops (11.8 mi) - 1hrO min`. The minutes token had no real digit, so the leg was refused, the bracket was a distance no leg claimed and the card a payout with no journey; it was the one real offer of the 100 unread pictures that no other frame read, and it never reached the journal. Behind an hour with a real digit the O is DC's one lookalike inside a number the hour has confirmed. Stores, street and figures made up; the reader's noise lines kept in their shape.",
    "text": ">»\n$12.40 incl. tips\n3 stops (10.6 mi) - 1hrO min\n&@ Lark Owl Grill\n12 Fable Highway, Smallt...\nSe eee\n& Multiple dropoffs (2 stops)",

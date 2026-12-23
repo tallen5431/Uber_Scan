@@ -9672,6 +9672,14 @@ node tests/trends.test.js       # 125 on the offers page's Trends tab: an offer
                                 #     timeline across Monday 4am and 1 Nov,
                                 #     B against A with no difference unshaded,
                                 #     /api/trends uncapped and refused in lite
+node tests/ddmiles.test.js      #  89 on tools/measure_dd_miles.js, where
+                                #     DoorDash's miles start: the rules fixed
+                                #     before the run (two confirmed violations
+                                #     B, one C, an unconfirmed one no vote, a
+                                #     card read held in neither set, too few
+                                #     telling rows C, A only with
+                                #     the odometer agreeing, shapes that
+                                #     disagree C), and no place in its output
 node tests/reportcheck.test.js  #  14 on tools/report_check.js, the reports
                                 #     checked against the real journal on the
                                 #     NucBox: aggregates only — every invented

@@ -12180,6 +12180,104 @@ _alcust = _along('along-customer', '120 Marrowby Lane, Harrowen', 2.0,
 eq('[along] a card that prints its customer is the on-time hint\'s, not this',
    _alcust['along'], None)
 
+# --- what accepting adds: the owner's request and decisions of 22 Dec 2026 ----
+#
+# "Calculate the distance and time that accepting the extra order would add to
+# the route I am already working on." server.js addedHint: the run left in the
+# car by road in its quickest order, with the new order's stops and without,
+# the difference in road miles and the router's seconds (D1: shown, never
+# weighed), through the new drop where it is a searched door (D2) and to the
+# new pickup where it is not. The fake's roads are a quarter longer than the
+# line at 13.4 m/s: with the held order's food in the car (its end at 1106
+# Brindlewood Way), Example Grill's door and 1106 Pelarons Lane are best after
+# the held end, 0.84 + 2.20 road mi and 365 s added.
+
+
+def _addhold(two=False):
+    hold = _othold(None)
+    if two:
+        a = hold['orders'][0]
+        end = '120 Marrowby Lane, Harrowen, GA 90660'
+        hold['orders'].append(dict(a, id='ot-c', acceptedAt=a['acceptedAt'] + 1000,
+                                   dropoff=end,
+                                   endPin={'dropoff': end, 'lat': 33.9588, 'lon': -44.54495,
+                                           'doorLevel': True, 'pinnedAt': a['acceptedAt'],
+                                           'by': 'server'}))
+    return hold
+
+
+def _added(name, card, two=False, router=True):
+    nf = subprocess.Popen(['node', os.path.join(ROOT, 'tests', 'fake-nucbox.js')],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    nb = 'http://127.0.0.1:%d' % json.loads(nf.stdout.readline())['port']
+    env = {'NUCBOX_SEARCH': nb, 'NUCBOX_ROUTER': nb if router else 'http://127.0.0.1:9'}
+    if two:
+        env['CARRY_TWO'] = '1'
+    sp, sb, sj, _sh = _cserver(name, hold=_addhold(two), **env)
+    try:
+        read = _ssread(card['offer']['pay'], card['offer']['miles'])
+        _say(read)
+        _say(card)
+        _say(read)
+        last = {}
+        for _ in range(30 if router else 6):
+            time.sleep(0.2)
+            _say(read)
+            last = get(sb, '/api/status').get('last') or {}
+            if (last.get('stack') or {}).get('added'):
+                break
+        rows = [r for r in _rows(sj, 'pair') if r.get('id') == card['offer']['id']]
+        return {'stack': last.get('stack') or {}, 'state': last.get('state'),
+                'row': rows[0] if rows else {}}
+    finally:
+        stop(sp)
+        nf.kill()
+
+
+_ADDUBER = _card('ad-b', 12.05, minutes=30.0, pickup='Example Grill (250 Example Road)',
+                 dropoff='1106 Pelarons Lane, Harrowen, GA 90664', **_OTFIX)
+_adu = _added('added-uber', _ADDUBER)
+eq('[added] an Uber card, its drop searched to a door: the road miles and the router\'s '
+   'seconds the new stops add, through its drop, in the quickest order (after the held end)',
+   _adu['stack'].get('added'),
+   {'addMi': 3.0, 'addSec': 365, 'incl': 'drop', 'order': ['D1', 'PN', 'DN']})
+eq('[added] ...and the pair row never carries it (its own stack, written without it)',
+   ('added' in _adu['row'], 'added' in (_adu['row'].get('stack') or {})), (False, False))
+_add2 = _added('added-two', _ADDUBER, two=True)
+eq('[added] two orders in the car: the run left through both ends, ② on the way to ①, '
+   'the new stops after them',
+   _add2['stack'].get('added'),
+   {'addMi': 3.0, 'addSec': 365, 'incl': 'drop', 'order': ['D2', 'D1', 'PN', 'DN']})
+_addd = _added('added-dd', _card('ad-d', 7.10, minutes=20.0, app='doordash', screen='dd.offer',
+                                 pickup='Example Curry',
+                                 pickupLine='77 Thistledown Road, Harrowen', dropoff=None,
+                                 stops=2, whole=True, hasTotal=False,
+                                 **dict(_OTFIX, miles=6.0)))
+eq('[added] a DoorDash card with no customer printed: to its pickup only, put in before the '
+   'held end, and the along range beside it as it was (the ≈ label is never a stop)',
+   (_addd['stack'].get('added'), _addd['stack'].get('along')),
+   ({'addMi': 6.9, 'addSec': 826, 'incl': 'pickup', 'order': ['PN', 'D1']},
+    {'pickMi': 6.9, 'dropLo': 0.0, 'dropHi': 6.9, 'along': False}))
+# D1: display only. The same card with the router not answering: no figure,
+# and the reading's verdict, the stack's state and its money are what they
+# were — the clock moves the figures between the two servers by a few
+# seconds of the held order's minutes, so those are held to a cent and a
+# tenth of a minute of each other, and every other key to the byte.
+_addx = _added('added-norouter', _ADDUBER, router=False)
+_shown = ('added', 'offWayMi', 'along', 'onTime', 'lateMin')
+_moving = ('leftMinutes', 'minMinutes', 'maxMinutes', 'pay', 'worst', 'best', 'alone')
+_adk = {k: v for k, v in _adu['stack'].items() if k not in _shown}
+_axk = {k: v for k, v in _addx['stack'].items() if k not in _shown}
+eq('[added] the router\'s answer moves nothing that decides: with it and without, the '
+   'reading\'s verdict, the stack\'s state, sure, ends and keys the same',
+   ('added' in _addx['stack'], _adu['state'], sorted(_adk),
+    {k: v for k, v in _adk.items() if k not in _moving}),
+   (False, _addx['state'], sorted(_axk), {k: v for k, v in _axk.items() if k not in _moving}))
+ok_('[added] ...and its money and minutes within the clock\'s few seconds (got %r, %r)'
+    % (_adk, _axk),
+    all(abs((_adk.get(k) or 0) - (_axk.get(k) or 0)) <= (0.5 if 'Min' in k else 0.3)
+        for k in _moving))
+
 # --- put down by the delivery app's own screen --------------------------------
 #
 # The owner, 22 Oct: make it more hands-free. The app's screen from AFTER a

@@ -4768,6 +4768,11 @@ const framed = (page) => page.waitForFunction(
           cls: ((l.opts || {}).icon || {}).className,
           deaf: (l.opts || {}).interactive === false })),
         casings: (window.__casings || []).length,
+        // The violet legs' casings at the back, so they never band the run.
+        underBack: (window.__casings || []).filter(
+          (c) => /mv-casing-under/.test((c.opts || {}).className || '')).map((c) => !!c.atBack),
+        violet: (window.__lines || []).filter(
+          (l) => /\bmv-detour\b/.test(String((l.opts || {}).className || ''))).length,
         weights: (window.__lines || []).map((l) => (l.opts || {}).weight),
         discs: (window.__how || []).filter((h) => /mv-disc/.test((h.opts || {}).className))
           .map((h) => ({ weight: h.opts.weight, opacity: h.opts.opacity,
@@ -6402,19 +6407,10 @@ const framed = (page) => page.waitForFunction(
                            (k) => String(k.popup || '').indexOf('pick up the order in your car') >= 0)
                            .length) };
         await page.evaluate(() => { window.MapView.detourThrough = window.__thru; });
-        // [on time] With the NucBox search set the card's way line says the
-        // road miles the new pickup adds, so the pair line's fallback does
-        // not say them twice (live.html onTimeSaid, waySearch).
-        await push({ id: 'n-offway', stack: { pay: 40.0, worst: 18.2, best: 31.0,
-          minMinutes: 40, maxMinutes: 65, leftMinutes: 40, state: 'warn', sure: false,
-          uncosted: false, ends: null, offWayMi: 1.24 } });
-        await page.waitForTimeout(300);
-        r.offWay = await page.evaluate(() => {
-          const ot = document.querySelector('#stack .ontime');
-          const more = document.querySelector('#stack .more');
-          return { ontime: ot ? ot.textContent.trim() : null,
-                   more: more ? more.textContent.replace(/\s+/g, ' ').trim() : null };
-        });
+        // [on time] The pair line's road miles beside the card's way line
+        // are checked where that line's form is forced, figure and refusal
+        // both (the answer on the card, offWayFig/offWayCant): read here it
+        // was whichever form this card's line happened to settle in.
       }
       if (which === 'noSearch') {
         // The public map, which the stub answers for these three: nothing,
@@ -6550,8 +6546,9 @@ const framed = (page) => page.waitForFunction(
           ready: true, locked: true, whole: true, state: 'no', perHour: 18.0,
           grossPerHour: 22.0, pay: x.pay || 14.25, minutes: 20.0, miles: c.miles, cost: 1.4,
           target: 25, band: 15,
-          stack: { pay: 23.25, minMinutes: 20, maxMinutes: 38, worst: 18.2, best: 26.4,
-                   state: 'warn', sure: true, uncosted: false, ends: x.ends || null },
+          stack: Object.assign({ pay: 23.25, minMinutes: 20, maxMinutes: 38, worst: 18.2,
+                                 best: 26.4, state: 'warn', sure: true, uncosted: false,
+                                 ends: x.ends || null }, x.stack || {}),
           holding: { pay: 9.0, minutes: 18.0, holdId: 'w-hold-' + x.id,
                      dropoff: x.held, card: Object.assign({}, x.SQ, { miles: 9.4 }) },
           offer: x.noOffer ? undefined
@@ -6631,6 +6628,30 @@ const framed = (page) => page.waitForFunction(
       await page.evaluate(() => document.documentElement.classList.add('night'));
       r.outNight = await way();
       await page.evaluate(() => document.documentElement.classList.remove('night'));
+      /* [on time] The pair line's road miles to the pickup (onTimeSaid's
+         fallback, server.js offWayMi) beside each form of this line, both
+         forced: left to it while it states its figure (OUT OF THE WAY ·
+         +x road mi), and said by the pair line while it refuses (CAN'T
+         TELL · NO PIN), where they had been left to a line saying none (the
+         owner's snaps of 22 Dec). Read past the one-second tick, so the
+         pair line has seen the line's answer (wayFigured). */
+      const pairWords = () => page.evaluate(() => {
+        const ot = document.querySelector('#stack .ontime');
+        const w = document.getElementById('way');
+        return { ontime: ot ? ot.textContent.trim() : null, way: w.textContent,
+                 more: (document.querySelector('#stack .more') || {}).textContent || null };
+      });
+      await card({ id: 'w-out', held: 'Gloamwood Pkwy SE, Solvane', ends: 'elsewhere',
+                   stack: { offWayMi: 1.24 } });
+      await settled();
+      await page.waitForTimeout(1200);
+      r.offWayFig = await pairWords();
+      await card({ id: 'w-cant', held: 'Gloamwood Pkwy SE, Solvane', pickup: "McDonald's",
+                   card: { lat: 33.9700, lon: -44.5650, miles: 0.6 },
+                   stack: { offWayMi: 1.24 } });
+      await settled();
+      await page.waitForTimeout(1200);
+      r.offWayCant = await pairWords();
       // The verdict's own colours, as the stylesheet defines them, day and
       // night, to hold the line's colours against.
       r.verdictColours = await page.evaluate(() => {
@@ -6725,15 +6746,15 @@ const framed = (page) => page.waitForFunction(
         alive: true, gps: { state: 'ok', ageSeconds: 0.5, fix: f } }),
         { lat: 33.9526 + (dLat || 0), lon: -44.5499, gpsAge: 0.5, gpsErr: 12.0, gpsMode: 3,
           gpsOk: true, gpsWhy: null, freshFor: 19.6 });
-      const card = (id, pay) => page.evaluate((x) => window.__es.push({
+      const card = (id, pay, extra) => page.evaluate((x) => window.__es.push({
         ready: true, locked: true, whole: true, state: 'no', perHour: 18.0, grossPerHour: 22.0,
         pay: x.pay, minutes: 20.0, miles: 3.0, cost: 1.4, target: 25, band: 15,
         holding: { pay: 9.0, minutes: 18.0, holdId: 'h-diff', dropoff: 'Gloamwood Pkwy SE, Solvane',
                    card: Object.assign({}, x.SQ, { miles: 9.4 }) },
         offer: Object.assign({ id: x.id, pay: x.pay, minutes: 20.0, billedMinutes: 20.0, cost: 1.4,
                                pickup: "McDonald's (Harrowen Sq)",
-                               dropoff: 'Church St, Harrowen' }, x.SQ) }),
-        { SQ: SQ, id: id, pay: pay });
+                               dropoff: 'Church St, Harrowen' }, x.SQ, x.extra || {}) }),
+        { SQ: SQ, id: id, pay: pay, extra: extra || null });
       const look = () => page.evaluate(() => {
         const by = (s) => ((window.__marks || []).filter(
           (m) => String(m.popup || '').indexOf(s) >= 0)[0] || {}).ll || null;
@@ -6789,6 +6810,24 @@ const framed = (page) => page.waitForFunction(
       await card('d-2', 15.5);
       await page.waitForTimeout(1200);
       r.later = await look();
+      // ...and the same card as an Early look card (the owner's snaps of 22
+      // Dec 2026): no yardstick, so no figure — but every pin is in and none
+      // refused, so the stops are numbered all the same, and the added leg
+      // is drawn by road, one question (drawnPlan, askAddRoad).
+      // (Its door printed: under an Early look card the disc is the 60 mi
+      // box, where the fake's McDonald's are four that disagree; and not
+      // 1985 Vosk Parkway, which the fake's router has no road to.)
+      await card('d-3', 15.5, { earlyLook: true,
+                                pickup: 'Example Noodles (120 Marrowby Lane)' });
+      await page.waitForFunction(() => {
+        const n = document.getElementById('viewNote');
+        const t = n.classList.contains('chipped') ? n.title : n.textContent;
+        return /Early look/.test(t) && !/measuring|placing/.test(t)
+          && (window.__letters || []).some((l) => /^\d+$/.test(
+            String(((l.opts || {}).icon || {}).html || '')));
+      }, null, { timeout: 6000 }).catch(() => {});
+      await page.waitForTimeout(600);
+      r.early = await look();
       out.mapDiff = r;
       await page.close();
     }
@@ -7068,6 +7107,197 @@ const framed = (page) => page.waitForFunction(
     out.mapFinally.stillOnMap = await page.evaluate(
       () => getComputedStyle(document.getElementById('liveMap')).display !== 'none');
     await page.close();
+  }
+
+  /* --- the big map: the card over the map (live.html bigButton) ----------
+   *
+   * The owner, 22 Dec 2026: a full-screen map with the offer card over it.
+   * A switch on the map, not on the bar; remembered per browser; the map
+   * told its new size and the pins framed again in what the card leaves,
+   * so no pin is framed under the card; the tiles' attribution moved off
+   * the corner the card covers; and none of it on a lite rig. Leaflet is
+   * the stub above with the three things a control needs, an attribution
+   * that says where it is, and a fit that honours its padding on the
+   * stub's own projection, so where each pin lands is a measurement. */
+  const BIGSTUB = `
+      (function () {
+        var L0 = window.L, map0 = L0.map;
+        L0.DomUtil = { create: function (tag, cls, parent) {
+          var e = document.createElement(tag); if (cls) e.className = cls;
+          if (parent) parent.appendChild(e); return e; } };
+        L0.DomEvent = { disableClickPropagation: function () {},
+          on: function (el, ev, fn) { el.addEventListener(ev, fn); },
+          preventDefault: function (ev) { ev.preventDefault(); } };
+        L0.Control = { extend: function (proto) {
+          var C = function () { this.options = proto.options || {}; };
+          C.prototype.onAdd = proto.onAdd;
+          C.prototype.addTo = function (m) {
+            var el = this.onAdd(m); el.dataset.pos = this.options.position;
+            el.style.position = 'absolute'; el.style.top = '10px'; el.style.right = '10px';
+            el.style.zIndex = 1000;
+            document.getElementById(m.node).appendChild(el); return this; };
+          return C; } };
+        L0.map = function (node) {
+          var m = map0(node);
+          m.attributionControl = { pos: 'bottomright',
+            setPosition: function (p) { this.pos = p; return this; } };
+          m.fitBounds = function (b, o) {
+            o = o || {};
+            var tl = o.paddingTopLeft || o.padding || [0, 0];
+            var br = o.paddingBottomRight || o.padding || [0, 0];
+            var W = node.clientWidth, H = node.clientHeight;
+            var la = b.map(function (p) { return p[0]; }), lo = b.map(function (p) { return p[1]; });
+            var dLa = Math.max(1e-6, Math.max.apply(null, la) - Math.min.apply(null, la));
+            var dLo = Math.max(1e-6, Math.max.apply(null, lo) - Math.min.apply(null, lo));
+            var left = tl[0], right = W - br[0], top = tl[1], bottom = H - br[1];
+            var k = Math.min((right - left) / dLo, (bottom - top) / dLa);
+            this.zoom = Math.log(k * 360 / 256) / Math.LN2;
+            var midLa = (Math.max.apply(null, la) + Math.min.apply(null, la)) / 2;
+            var midLo = (Math.max.apply(null, lo) + Math.min.apply(null, lo)) / 2;
+            this.centre = [midLa + ((top + bottom) / 2 - H / 2) / k,
+                           midLo - ((left + right) / 2 - W / 2) / k];
+            window.__fit = b; window.__fitOpts = o;
+            window.__fits = (window.__fits || []).concat([b]);
+            this.later(['zoomstart', 'moveend']);
+            return this; };
+          return m; };
+      })();
+  `;
+  {
+    stage = 'the big map: the switch, the card over the map, the fit';
+    const ctx = await browser.newContext({ viewport: { width: 1024, height: 600 } });
+    const PLACES = { "Chipotle (Tallett Pkwy)": [34.020, -44.580],
+                     "Belvan Rd, Harrowen": [33.980, -44.500],
+                     // The order in the car ends south-east of both, under
+                     // where the card goes: framed at the old padding, the
+                     // card would sit on it.
+                     "Ostry Mill Rd": [33.930, -44.500] };
+    const geo = async (route) => {
+      const q = decodeURIComponent(new URL(route.request().url()).searchParams.get('q') || '');
+      const hit = PLACES[q];
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify(hit ? [{ lat: String(hit[0]), lon: String(hit[1]),
+                                      display_name: q }] : []) });
+    };
+    const offer = () => window.__es.push({
+      ready: true, state: 'go', perHour: 30.0, grossPerHour: 36.0, pay: 14.25,
+      minutes: 20.0, miles: 4.0, cost: 1.4, target: 25, band: 15,
+      holding: { pay: 9.0, minutes: 18.0, dropoff: 'Ostry Mill Rd', card: window.__HELD },
+      offer: { id: 'o-big', pay: 14.25, minutes: 20.0, billedMinutes: 20.0, miles: 4.0,
+               cost: 1.4, pickup: 'Chipotle (Tallett Pkwy)', dropoff: 'Belvan Rd, Harrowen',
+               ...window.__CARD } });
+    const look = () => page.evaluate(() => {
+      const btn = document.querySelector('#liveMap .big-btn');
+      const card = document.querySelector('.live');
+      const map = document.getElementById('liveMap');
+      const cr = card.getBoundingClientRect(), mr = map.getBoundingClientRect();
+      // Every framed point where the stub's projection puts it, against the
+      // card's box in the map's own pixels.
+      const under = (window.__fit || []).filter((ll) => {
+        const p = window.__lmap.latLngToContainerPoint(ll);
+        const x = mr.left + p.x, y = mr.top + p.y;
+        return x >= cr.left && x <= cr.right && y >= cr.top && y <= cr.bottom;
+      }).length;
+      // ...and where they would have been under the fit's old padding, 34px
+      // all round, which is what the check below is for: a fixture whose
+      // pins fall clear of the card anyway would prove nothing.
+      let naive = 0;
+      if ((window.__fit || []).length > 1) {
+        const b = window.__fit, W = map.clientWidth, H = map.clientHeight;
+        const la = b.map((p) => p[0]), lo = b.map((p) => p[1]);
+        const k = Math.min((W - 68) / Math.max(1e-6, Math.max(...lo) - Math.min(...lo)),
+                           (H - 68) / Math.max(1e-6, Math.max(...la) - Math.min(...la)));
+        const cLa = (Math.max(...la) + Math.min(...la)) / 2;
+        const cLo = (Math.max(...lo) + Math.min(...lo)) / 2;
+        naive = b.filter((ll) => {
+          const x = mr.left + W / 2 + (ll[1] - cLo) * k, y = mr.top + H / 2 - (ll[0] - cLa) * k;
+          return x >= cr.left && x <= cr.right && y >= cr.top && y <= cr.bottom;
+        }).length;
+      }
+      return {
+        naive: naive, cardFoot: Math.round(mr.bottom - cr.top),
+        btn: !!btn, pressed: btn ? btn.getAttribute('aria-pressed') : null,
+        pos: btn ? btn.parentNode.dataset.pos : null,
+        size: btn ? [btn.offsetWidth, btn.offsetHeight] : null,
+        glyph: btn ? !!btn.querySelector('svg') && !/[^\x00-\x7f]/.test(btn.textContent) : null,
+        big: document.body.classList.contains('bigmap'),
+        hasbig: map.classList.contains('hasbig'),
+        stored: localStorage.getItem('uberscan.bigMap'),
+        mapW: Math.round(mr.width), cardW: Math.round(cr.width),
+        cardOnMap: cr.left >= mr.left && cr.right <= mr.right + 0.5 && cr.top >= mr.top,
+        sized: window.__sized || 0, fits: (window.__fits || []).length,
+        // The map made and on the glass: a lite page that never opened Map
+        // view would draw no switch for that reason alone.
+        made: !!window.__lmap, mapShown: !map.hidden && mr.width > 0,
+        pad: window.__fitOpts || null, framed: (window.__fit || []).length, under: under,
+        attribution: window.__lmap && window.__lmap.attributionControl
+          ? window.__lmap.attributionControl.pos : null };
+    });
+    let page = await ctx.newPage();
+    await page.addInitScript(STUB.replace('REPLAY_BODY', 'null'));
+    await page.addInitScript(MAPSTUB);
+    await page.addInitScript(BIGSTUB);
+    await page.route('**/nominatim.openstreetmap.org/**', geo);
+    await page.goto(base + '/live.html', { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await page.waitForFunction('window.__es !== undefined', null, { timeout: 10000 }).catch(() => {});
+    await page.evaluate(offer);
+    await page.waitForTimeout(300);
+    await page.click('#viewMode');
+    await page.waitForTimeout(200);
+    await page.click('#viewMode');
+    await page.waitForTimeout(4500);
+    out.bigMap = { before: await look() };
+    await page.click('#liveMap .big-btn', { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    out.bigMap.on = await look();
+    // ...remembered: the same browser, the page loaded again, Map view as
+    // it was left.
+    await page.close();
+    page = await ctx.newPage();
+    await page.addInitScript(STUB.replace('REPLAY_BODY', 'null'));
+    await page.addInitScript(MAPSTUB);
+    await page.addInitScript(BIGSTUB);
+    await page.route('**/nominatim.openstreetmap.org/**', geo);
+    await page.goto(base + '/live.html', { waitUntil: 'domcontentloaded' }).catch(() => {});
+    await page.waitForFunction('window.__es !== undefined', null, { timeout: 10000 }).catch(() => {});
+    await page.evaluate(offer);
+    await page.waitForTimeout(2500);
+    out.bigMap.again = await look();
+    await page.click('#liveMap .big-btn', { timeout: 5000 }).catch(() => {});
+    await page.waitForTimeout(600);
+    out.bigMap.off = await look();
+    await page.close();
+    await ctx.close();
+    // ...and a lite rig: no switch and no class, whatever this browser kept.
+    // Run twice over the same page, kept view and kept switch, with only
+    // /api/lite's answer changed (the review of 22 Dec: a lite page whose
+    // map never came up drew no switch for that reason alone, and passed):
+    // a full rig draws the switch and the big map, a lite one neither.
+    for (const lite of [false, true]) {
+      stage = 'the big map: ' + (lite ? 'not on a lite rig' : 'the same page on a full rig');
+      const lctx = await browser.newContext({ viewport: { width: 1024, height: 600 } });
+      page = await lctx.newPage();
+      await page.addInitScript(STUB.replace('REPLAY_BODY', 'null'));
+      await page.addInitScript(MAPSTUB);
+      await page.addInitScript(BIGSTUB);
+      await page.addInitScript(() => {
+        try {
+          localStorage.setItem('uberscan.liveView', 'map');
+          localStorage.setItem('uberscan.bigMap', '1');
+        } catch (e) { /* private */ }
+      });
+      await page.route('**/api/lite', (route) => route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ lite: lite, shut: [] }) }));
+      await page.route('**/nominatim.openstreetmap.org/**', geo);
+      await page.goto(base + '/live.html', { waitUntil: 'domcontentloaded' }).catch(() => {});
+      await page.waitForFunction('window.__es !== undefined', null, { timeout: 10000 }).catch(() => {});
+      await page.evaluate(offer);
+      await page.waitForTimeout(2500);
+      out.bigMap[lite ? 'lite' : 'full'] = await look();
+      await page.close();
+      await lctx.close();
+    }
   }
 
   // --- 📷 Snap: the control, what it says, and a press nothing answers -----
@@ -7998,6 +8228,9 @@ const framed = (page) => page.waitForFunction(
         // ...and the on-time hint beside the pair line (live.html onTimeSaid).
         ontime: shown(document.querySelector('#stack .ontime'))
           ? text(document.querySelector('#stack .ontime')) : null,
+        // ...and what accepting adds, last in those words (live.html addsSaid).
+        adds: shown(document.querySelector('#stack .adds'))
+          ? text(document.querySelector('#stack .adds')) : null,
         verdict: [document.getElementById('verdict').className,
                   text(document.getElementById('verdictLabel')),
                   text(document.getElementById('perHour'))].join(' | '),
@@ -8169,6 +8402,21 @@ const framed = (page) => page.waitForFunction(
                               ['alongMiles', { offWayMi: 1.24,
                                                along: { pickMi: 1.2, dropLo: 0.5, dropHi: 4.1,
                                                         along: false } }],
+                              // ...and what accepting adds by road (server.js
+                              // addedHint; the owner's decisions of 22 Dec):
+                              // through the new drop, to the pickup with the
+                              // along range beside it, and after the on-time
+                              // hint where there is one.
+                              ['added', { offWayMi: 1.24,
+                                          added: { addMi: 3.0, addSec: 365, incl: 'drop',
+                                                   order: ['D1', 'PN', 'DN'] } }],
+                              ['addedPick', { along: { pickMi: 6.9, dropLo: 0, dropHi: 6.9,
+                                                       along: false },
+                                              added: { addMi: 6.9, addSec: 826, incl: 'pickup',
+                                                       order: ['PN', 'D1'] } }],
+                              ['addedLate', { onTime: 'late2', lateMin: 7,
+                                              added: { addMi: 3.0, addSec: 365, incl: 'drop',
+                                                       order: ['D1', 'PN', 'DN'] } }],
                               ['none', {}]]) {
       await push(Object.assign({}, READINGS.deducted, { holding: A, orders: [A], unowned: 0,
         stack: Object.assign({}, oneStack, extra) }));
@@ -8813,14 +9061,14 @@ const framed = (page) => page.waitForFunction(
         heldEnd: { endPinned: false, arrived: false, endWhy: null, visited: [] } });
       await until(34.010, 2);
       r.grey = await runs();
-      // ...and two orders in the car, a good fix again: each order's own
-      // straight run starts at the live fix too.
+      // ...and two orders in the car, a good fix again: the cheaper
+      // ordering's straight run starts at the live fix too.
       const B = { n: 2, pay: 7.0, minutes: 20.0, dropoff: 'Belvan Rd, Harrowen',
                   holdId: 'rr-b@2', card: heldCard, endPinned: false, arrived: false,
                   endWhy: null, visited: [] };
       await push(beat(33.9526, []));
       await push({ holding: Object.assign({ n: 1 }, A), orders: [Object.assign({ n: 1 }, A), B] });
-      await until(33.9526, 3);
+      await until(33.9526, 4);
       await wait();
       r.two = await runs();
       out['roadRun_' + which] = r; await page.close(); continue;
@@ -9302,8 +9550,8 @@ const framed = (page) => page.waitForFunction(
     // places both ends here — it lists ②'s pickup and ①'s end — so the ends
     // go both ways round: Mill St, Gorrel Springs, Belvan Rd puts Chipotle
     // 2.62 mi out of the way, Mill St, Belvan Rd, Gorrel Springs 0.57 mi
-    // (MV.detourOrders on these pins). Two answers: no figure, each order's
-    // own run drawn, and no detour line.
+    // (MV.detourOrders on these pins). Two answers: no figure — and the
+    // cheaper drawn as one run, its added leg in its gap (22 Dec 2026).
     const runsNow = () => page.evaluate(() => ({
       note: ((n) => (n.classList.contains('chipped') ? n.title : n.textContent))(document.getElementById('viewNote')).trim(),
       runs: (window.__lines || []).filter((l) => /mv-held-run/.test(String((l.opts || {}).className || '')))
@@ -9833,6 +10081,25 @@ try:
             'pickup adds 0.0 mi · drop adds 1.2 mi (≈) ·',
             'along your route (≈) ·',
             'pickup adds 1.2 mi · drop adds 0.5–4.1 mi (≈) ·'])
+        eq('[added] what accepting adds by road, in the long form\'s words: the miles and the '
+           'router\'s minutes as road time with no traffic; to the pickup with the customer\'s '
+           'range "≈" beside it in place of the along words; the on-time hint first, as before',
+           [((_ot.get(k) or {}).get('ontime'), (_ot.get(k) or {}).get('adds'))
+            for k in ('added', 'addedPick', 'addedLate')],
+           [(None, '· adds +3.0 mi · +6 min road, no traffic'),
+            (None, '· adds pickup +6.9 mi · +14 min road, no traffic · drop +0–6.9 mi ≈'),
+            ('② late ~7 min ·', '· adds +3.0 mi · +6 min road, no traffic')])
+        eq('[added] ...LAST in the words, after the pair\'s minutes, so the ellipsis at the '
+           'right end takes it before them (the review of 23 Dec: drawn first, it pushed the '
+           'minutes off the 800x480 card)',
+           [(_ot.get(k) or {}).get('more') for k in ('added', 'addedLate')],
+           ['with the one you have, over 40–65 min · adds +3.0 mi · +6 min road, no traffic',
+            '② late ~7 min · with the one you have, over 40–65 min · adds +3.0 mi · +6 min '
+            'road, no traffic'])
+        eq('[added] ...and nothing that decides moves: the verdict, the ends, the range\'s words',
+           [((_ot.get(k) or {}).get(f) == (_ot.get('none') or {}).get(f), k, f)
+            for k in ('added', 'addedPick') for f in ('verdict', 'ends')],
+           [(True, k, f) for k in ('added', 'addedPick') for f in ('verdict', 'ends')])
         eq('[along] ...and nothing else on the card moves',
            [((_ot.get('along') or {}).get(f) == (_ot.get('none') or {}).get(f), f)
             for f in ('verdict', 'ends')], [(True, 'verdict'), (True, 'ends')])
@@ -10091,11 +10358,15 @@ try:
     eq('[road run] ...and a fix gone grey starts no run: pickup -> dropoff with no car',
        [(l['cls'], l['pts']) for l in _held(_rn.get('grey'))],
        [('mv-held-run', [list(_mill), list(_psr)])])
-    eq('[road run] ...and with two orders in the car each one\'s straight run starts at the '
-       'live fix',
+    # (ONE run, the cheaper of the two orderings, since the owner's word of
+    # 22 Dec 2026 — each order's own from the car drew no route anyone can
+    # drive: Mill St, then Belvan Rd (②), then Gorrel Springs (①) is the
+    # shorter way round from the Square, MV.cheaperRun.)
+    eq('[road run] ...and with two orders in the car the cheaper ordering, one straight '
+       'run, starts at the live fix',
        [(l['cls'], l['pts']) for l in _held(_rn.get('two'))],
-       [('mv-held-run mv-order-1', [[33.9526, -44.5499], list(_psr)]),
-        ('mv-held-run mv-order-2', [[33.9526, -44.5499], [33.980, -44.500]])])
+       [('mv-held-run mv-cheaper', [[33.9526, -44.5499], list(_mill), [33.980, -44.500],
+                                    list(_psr)])])
     _job = [l for l in _rr.get('offer') or [] if 'mv-job' in l.get('cls', '')]
     _hr = _held(_rr.get('offer'))
     ok_('[road run] a screened card\'s own trip is drawn pickup -> dropoff along the road in '
@@ -10141,11 +10412,14 @@ try:
     eq('[carry two] Map view pins the two orders\' ends D1 and D2, and a pickup one '
        'order\'s card names P2', got.get('mapTwo'), ['D1', 'D2', 'P', 'P2'])
     _tu, _tk = got.get('mapTwoUnknown') or {}, got.get('mapTwoKnown') or {}
+    # (The owner, 22 Dec 2026: the cheaper ordering drawn as ONE run, Mill St,
+    # Belvan Rd, Gorrel Springs Rd — 0.57 mi against 2.62 — with the added
+    # leg in its gap, Mill St -> Chipotle -> Belvan Rd; letters, no numbers,
+    # and still no figure: drawing only, MV.drawnRoute.)
     eq('[carry two] Map view with no planner placing both ends: "order of stops unknown", '
-       'one run per order, no detour drawn',
+       'the cheaper ordering drawn as one run with its added leg',
        (_tu.get('note'), sorted(map(tuple, _tu.get('runs') or [])), _tu.get('detour')),
-       ('order of stops unknown — no figure',
-        [('mv-held-run mv-order-1', 2), ('mv-held-run mv-order-2', 3)], 0))
+       ('order of stops unknown — no figure', [('mv-held-run mv-cheaper', 4)], 2))
     eq('[carry two] Map view with one planner listing both orders: one run in its order '
        'and the figure through both',
        (_tk.get('note'), _tk.get('runs'), _tk.get('detour')),
@@ -11022,7 +11296,7 @@ try:
        _ad.get('kept'), {'lat': 33.75, 'lon': -44.39})
     _af = _n.get('afternoon') or {}
     eq('in the afternoon at the same fix, the day palette and the day\'s tiles',
-       (_af.get('night'), _af.get('bg'), 'brightness(0.78)' in (_af.get('filter') or '')),
+       (_af.get('night'), _af.get('bg'), 'brightness(0.6)' in (_af.get('filter') or '')),
        (False, 'rgb(11, 15, 20)', True))
     _cr = _n.get('crossing') or {}
     eq('dusk arriving with no message arriving still dims the panel (22:35, then 22:45 UTC)',
@@ -12641,8 +12915,14 @@ try:
        'where four tiles met', (rd.get('tileBorder'), rd.get('tileRadius')), ('0px', '0px'))
     ok_('...and the tiles are muted, the tile pane alone desaturated and dimmed '
         '(%r)' % rd.get('paneFilter'),
-        'saturate(0.3)' in (rd.get('paneFilter') or '')
-        and 'brightness(0.78)' in (rd.get('paneFilter') or ''))
+        'saturate(0.2)' in (rd.get('paneFilter') or '')
+        and 'brightness(0.6)' in (rd.get('paneFilter') or ''))
+    # Darker since the owner's snaps of 22 Dec 2026 (.78 left the tiles'
+    # road labels competing with the run); night stays darker again.
+    ok_('...and the night tiles still darker than the day\'s (%r, %r)'
+        % (_ad.get('filter'), rd.get('paneFilter')),
+        'brightness(0.45)' in (_ad.get('filter') or '')
+        and 'brightness(0.6)' in (rd.get('paneFilter') or ''))
     _lt = sorted((l.get('html'), tuple(l.get('ll') or ())) for l in rd.get('letters') or [])
     # With the order in the car and the figure stated, the pickup and the
     # order's end carry the order the car would call at them — the pickup
@@ -12662,6 +12942,11 @@ try:
        ['mv-letter', 'mv-letter', 'mv-letter mv-letter-ring'])
     eq('every run is 5px over a dark casing of its own',
        (rd.get('weights'), rd.get('casings')), ([5, 5, 5, 5], 4))
+    # Drawn after the run so the dots ride on it, a violet leg's own casing
+    # would band the amber wherever they share road: it goes to the back.
+    eq('...the added legs\' casings, one for each violet leg, all sent to the back',
+       (len(rd.get('underBack') or []), all(rd.get('underBack') or [False])),
+       (rd.get('violet'), True))
     eq('the cards\' discs are a 1.25px edge at .6 and a .03 tint, so they never read '
        'as roads', sorted((d.get('weight'), d.get('opacity'), d.get('fill'))
                           for d in rd.get('discs') or []),
@@ -12884,8 +13169,13 @@ try:
        'an Early look card may not measure from your car — no yardstick yet')
     ok_('...its door pinned all the same, at 1985 Vosk Parkway (%r)' % both.get('earlyPick'),
         both.get('earlyPick') and abs(both['earlyPick'][0] - 34.001) < 0.001)
-    eq('...and the router not asked for a figure the card refuses',
-       both.get('routesAfter'), both.get('routesBefore'))
+    # (Since the owner's snaps of 22 Dec 2026 the added leg under a yardstick
+    # refusal is drawn by road: one route question, for the drawing (askAddRoad).
+    # The figure is still refused, above; more than that one is a figure asked.)
+    ok_('...and the router asked once at most, for the drawn leg, not for a figure the '
+        'card refuses (%r, %r)' % (both.get('routesBefore'), both.get('routesAfter')),
+        both.get('routesBefore') is not None
+        and 0 <= both.get('routesAfter', -1) - both.get('routesBefore') <= 1)
     # " · 1 not found" is the dropoff: the two Church Streets both sit inside
     # this 9.4 mi card's disc, and with the card's town no longer breaking
     # the tie they are refused as two that disagree.
@@ -13035,9 +13325,6 @@ try:
        'as Map view\'s door',
        (both.get('serverBefore4'), both.get('serverHeld4'), both.get('serverPosts')),
        (None, [33.9701, -44.5302], []))
-    eq('[on time] with the NucBox search set the pair line leaves the road miles to the '
-       'card\'s way line',
-       both.get('offWay'), {'ontime': None, 'more': 'with the one you have, over 40–65 min'})
     ok_('a question this rig\'s server refuses is said as a bug, never as the '
         'NucBox down (%r)' % both.get('bug'),
         re.match(r'^no pin for Q+… — a bug: the rig refused the question$',
@@ -13597,6 +13884,46 @@ try:
     ok_('...and the map is still what is on the glass',
         fin.get('stillOnMap') is True)
 
+    # The big map (live.html bigButton, the owner's 22 Dec 2026): a switch on
+    # the map and never on the bar, off until pressed, remembered per
+    # browser; the card over the map with no pin framed under it; the tiles'
+    # attribution off the corner the card covers; and none of it on lite.
+    big = got.get('bigMap') or {}
+    b0, b1 = big.get('before') or {}, big.get('on') or {}
+    b2, b3, bl = big.get('again') or {}, big.get('off') or {}, big.get('lite') or {}
+    ok_('the big map has a switch on the map, top right, off until pressed (%r)' % (b0,),
+        b0.get('btn') and b0.get('pos') == 'topright' and b0.get('pressed') == 'false'
+        and not b0.get('big') and b0.get('hasbig'))
+    ok_('...48px, drawn rather than an emoji the kiosk has no font for (%r)'
+        % (b0.get('size'),), (b0.get('size') or [0, 0])[0] >= 44
+        and (b0.get('size') or [0, 0])[1] >= 44 and b0.get('glyph'))
+    ok_('...pressed, the card goes over a map the width of the panel (%r)' % (b1,),
+        b1.get('big') and b1.get('pressed') == 'true' and b1.get('mapW', 0) >= 1000
+        and b1.get('cardOnMap') and b1.get('cardW', 999) <= 440)
+    ok_('...remembered in this browser (%r)' % (b1.get('stored'),), b1.get('stored') == '1')
+    ok_('...the map told its new size and the pins framed again (%r)' % (b1,),
+        b1.get('sized', 0) > b0.get('sized', 0) and b1.get('fits', 0) > b0.get('fits', 0))
+    _pbr = (b1.get('pad') or {}).get('paddingBottomRight') or [0, 0]
+    ok_('...and no pin framed under the card (%r of %r, padding %r; %r under it at '
+        'the old 34px)' % (b1.get('under'), b1.get('framed'), b1.get('pad'), b1.get('naive')),
+        b1.get('framed', 0) >= 2 and b1.get('under') == 0 and b1.get('naive', 0) >= 1
+        and (_pbr[0] >= b1.get('cardW', 999) or _pbr[1] >= b1.get('cardFoot', 999)))
+    eq('...the attribution moved off the corner the card covers', b1.get('attribution'),
+       'bottomleft')
+    ok_('...and a page loaded again comes back with it on (%r)' % (b2,),
+        b2.get('big') and b2.get('pressed') == 'true')
+    ok_('...pressed again, off, remembered off, the attribution back (%r)' % (b3,),
+        not b3.get('big') and b3.get('stored') == '0' and b3.get('pressed') == 'false'
+        and b3.get('attribution') == 'bottomright')
+    bf = big.get('full') or {}
+    ok_('...the same page on a full rig, the view and the switch kept: the map up, the '
+        'switch drawn and the big map on (%r)' % (bf,),
+        bf.get('made') and bf.get('mapShown') and bf.get('btn') and bf.get('big'))
+    ok_('a lite rig draws no big-map switch and no big map, whatever was kept, with its '
+        'map up all the same (%r)' % (bl,),
+        bl.get('made') and bl.get('mapShown') and bl.get('mapW', 0) >= 400
+        and not bl.get('btn') and not bl.get('big'))
+
     # Three kinds of missing pin, and only one of them is about the rig's
     # reading. Folding them into one sentence is the fault the offers page and
     # the map page were both split for; this line is the third place that has
@@ -13749,6 +14076,14 @@ try:
             (wc.get('cantOpen') or {}).get('text'), (wc.get('cantClosed') or {}).get('text')),
            ("CAN'T TELL · NO PIN · McDonald's, none fit the card", True,
             wc.get('cantCaption'), "CAN'T TELL · NO PIN · McDonald's, none fit the card"))
+        _owf, _owc = wc.get('offWayFig') or {}, wc.get('offWayCant') or {}
+        eq('[on time] the pair line leaves the road miles to the pickup to the card\'s way '
+           'line while it states its figure, and says them itself while it refuses (it left '
+           'them to a refusing line: the owner\'s snaps of 22 Dec)',
+           (bool(re.match(r'^OUT OF THE WAY · \+\d+\.\d road mi', _owf.get('way') or '')),
+            _owf.get('ontime'),
+            (_owc.get('way') or '').startswith("CAN'T TELL · NO PIN"), _owc.get('ontime')),
+           (True, None, True, '+1.2 mi out of the way ·'))
         _relay = wc.get('onRelay') or []
         eq('the card line is there without Map view ever opened: said while it was '
            'shut, off the NucBox alone, the public map never asked',
@@ -13821,6 +14156,25 @@ try:
             (_tl.get(tuple(_tw.get('A') or ())), _tl.get(tuple(_tw.get('M') or ())),
              _tl.get(tuple(_tw.get('K') or ())), _tl.get(tuple(_tw.get('W') or ())))),
            (_want, None if _tg is None else (str(_tg + 1),) + tuple(str(n) for n in _tso)))
+        # ...and under a refusal for want of a yardstick (an Early look card):
+        # the same numbers, and the added leg by road along the same gap.
+        _e = md.get('early') or {}
+        _eat, _egap = _e.get('at') or {}, _e.get('gap')
+        _elt = {tuple(ll): h for h, ll in _e.get('letters') or [] if ll}
+        _eext = [l for l in _e.get('lines') or [] if 'mv-detour' in l['cls']]
+        _eends = {0: [_eat.get('C'), _eat.get('G')], 1: [_eat.get('G'), _eat.get('S')]}.get(_egap)
+        eq('an Early look card states no figure but numbers the stops in visiting order all '
+           'the same (%r, gap %r)' % (_e.get('note'), _egap),
+           ('Early look' in (_e.get('note') or ''),
+            (_elt.get(tuple(_eat.get('A') or ())), _elt.get(tuple(_eat.get('G') or ())),
+             _elt.get(tuple(_eat.get('S') or ())))),
+           # (The card's own drop is left out: in the Early look card's 60 mi
+           # box the fake's two Church Streets disagree, so it has no pin.)
+           (True, None if _egap is None else (str(_egap + 1), '1' if _egap >= 1 else '2', '3')))
+        ok_('...and its added leg is drawn along the road of that gap (%r)'
+            % [(l['cls'], len(l['pts'])) for l in _eext],
+            len(_eext) == 1 and _eext[0]['cls'] == 'mv-detour mv-road' and _eends
+            and _eext[0]['pts'][0] == _eends[0] and _eext[0]['pts'][-1] == _eends[1])
         _tu = got.get('mapTwoUnknown') or {}
         eq('...and none where the order of the stops is unknown: two orders both ways '
            'round keep their letters',
@@ -13856,8 +14210,10 @@ try:
        _ho.get('dots'), [[33.9526, -44.5499]])
     eq('...inside a circle the size of the GPS\'s own error',
        [c.get('radius') for c in (_ho.get('circles') or [])], [27.8])
+    # (The age only once the fix is BRIEF_AGE_S old: "±28 m" alone before,
+    # the owner's snaps of 22 Dec 2026, MV.hereDot's `brief`.)
     ok_('...labelled with that error and its age (%r)' % _ho.get('note'),
-        re.match(r'^±28 m · \d+ s old$', _ho.get('note') or ''))
+        re.match(r'^±28 m(?: · \d+ s old)?$', _ho.get('note') or ''))
     eq('...not greyed while fresh', _ho.get('grey'), False)
     _fit = _ho.get('fit') or []
     ok_('entering Map view fits the view to include the dot (%r)' % (_fit,),
@@ -13934,7 +14290,7 @@ try:
     eq('a drag on the map stops it following: a dot out of the middle moves '
        'nothing', (_hd.get('pans'), _hd.get('fit'), _hd.get('view')), ([], None, None))
     ok_('...and the corner says it is not following (%r)' % _hd.get('note'),
-        re.match(r'^±28 m · \d+ s old · not following$', _hd.get('note') or ''))
+        re.match(r'^±28 m(?: · \d+ s old)? · not following$', _hd.get('note') or ''))
     _hz = got.get('hereZoomed') or {}
     eq('a zoom by hand stops it following too',
        (_hz.get('pans'), _hz.get('fit'), _hz.get('view')), ([], None, None))
@@ -13945,7 +14301,7 @@ try:
     ok_('...having fitted the view first, as the press always has (%r)'
         % (_hu.get('refit'),), bool(_hu.get('refit')))
     ok_('...and the corner stops saying it is not (%r)' % _hu.get('note'),
-        re.match(r'^±28 m · \d+ s old$', _hu.get('note') or ''))
+        re.match(r'^±28 m(?: · \d+ s old)?$', _hu.get('note') or ''))
 
     # --- 📷 Snap ----------------------------------------------------------
     #
@@ -14230,6 +14586,55 @@ try:
     eq('live.html\'s money prints no minus on a zero',
        _m.stdout.strip() or _m.stderr.strip()[-300:],
        json.dumps(['$0.00', '$0', '-$1.25', '$14.00', '--'], separators=(',', ':')))
+    # The planner's doors (drawMap's planRun), lifted out and run: a door no
+    # other mark stands for carries its place in the fastest order inside its
+    # ring — but a door found only as an area keeps its '≈' there, and when
+    # the badge was gated on a pinned door alone that door's number was
+    # drawn nowhere (the review of 23 Dec 2026). Pinned: the badge; a ring
+    # door: the number in it; an area: '≈' in it and the badge over it.
+    _pd = subprocess.run(
+        ['node', '-e',
+         'const s=require("fs").readFileSync(process.argv[1],"utf8");'
+         'const blk=s.match(/      planRun\\.doors\\.forEach\\(function \\(d\\) \\{[\\s\\S]*?\\n      \\}\\);/)[0];'
+         'const rings=[],badges=[];'
+         'const put=(at,c,say,tip,ring,label)=>rings.push(label);'
+         'const L={marker:(ll,o)=>({addTo(){badges.push(o.icon.html);return this;}}),divIcon:(o)=>o};'
+         'const planRun={doors:['
+         '{at:{lat:33.91,lon:-44.51},pinned:true,n:1,kind:"pickup"},'
+         '{at:{lat:33.92,lon:-44.52},n:2,kind:"dropoff",label:"D2"},'
+         '{at:{lat:33.93,lon:-44.53,approx:true},n:3,kind:"dropoff",label:"D3"}]};'
+         'new Function("planRun","put","L","mapLayer",blk)(planRun,put,L,{});'
+         'console.log(JSON.stringify({rings,badges}));',
+         os.path.join(ROOT, 'live.html')], capture_output=True, text=True)
+    eq('every planner door in the fastest order shows its number: a pinned door '
+       'by the badge, a ring door inside its ring, an area-only door by the badge '
+       'over its \u2248',
+       _pd.stdout.strip() or _pd.stderr.strip()[-300:],
+       json.dumps({'rings': ['2', '\u2248'], 'badges': ['1', '3']},
+                  separators=(',', ':'), ensure_ascii=False))
+    # The owner's snaps of 22 Dec 2026: the restaurant switch on the map was
+    # an empty box. It wrote "🍴" into its control, and the rig's Chromium
+    # paints with DejaVu, which has nothing past the Basic Multilingual Plane
+    # (the 📷 control's story, above). It is drawn now (an inline SVG in the
+    # text's colour); and nothing the page writes into a map control
+    # (innerHTML, textContent in a Leaflet control's onAdd) or a divIcon's
+    # html — the pins' letters, the numbers, the counts — carries a character
+    # past U+FFFF, read off the source so a new one fails here before a
+    # drive.
+    _iconish = []
+    for _m2 in re.finditer(r'L\.divIcon\(\{[\s\S]*?\}\)', _live):
+        _iconish.append(_m2.group(0))
+    for _m2 in re.finditer(r'onAdd: function[\s\S]*?\n      \}', _live):
+        _iconish.append(_m2.group(0))
+    for _m2 in re.finditer(r'[^\n]*\.innerHTML = [^\n]*', _live):
+        _iconish.append(_m2.group(0))
+    _wide = sorted(set(c for t in _iconish for c in t if ord(c) > 0xFFFF))
+    eq('no map control or divIcon is written a character past U+FFFF, which DejaVu '
+       'cannot paint (%d places read; past it: %r)' % (len(_iconish), _wide),
+       (_wide, len(_iconish) > 5), ([], True))
+    ok_('...and the restaurant switch is drawn, in the text\'s colour',
+        bool(re.search(r"a\.innerHTML = FOOD_GLYPH", _live))
+        and bool(re.search(r"var FOOD_GLYPH = '<svg[^;]*fill=\"currentColor\"", _live)))
     # The owner's snaps of 31 Oct: an Uber and a DoorDash order at once, the
     # DoorDash one with no end read. The caption names the app and what is
     # drawn for it, and ②'s map label is drawing only: searched for the walk,

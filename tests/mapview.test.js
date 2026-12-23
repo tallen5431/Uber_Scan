@@ -159,6 +159,23 @@ eq('a fix with no time left on it is grey from the start',
                  gpsOk: true }, 10) || {}).grey, true);
 eq('minutes past the first sixty seconds',
    (MV.hereDot(BEAT, 185000) || {}).label, '±28 m · 3 min old');
+// The rig map's corner (the owner's snaps of 22 Dec 2026: "±5 m · 0 s old"):
+// the error alone while the fix is fresh and under five seconds old, the age
+// once it grows, and always on a grey dot.
+eq('the corner says the error alone while the fix is under five seconds old',
+   JSON.stringify([dot.brief, (MV.hereDot(BEAT, 5000) || {}).brief, silent.brief,
+                   stale.brief]),
+   JSON.stringify(['±28 m', '±28 m · 6 s old', '±28 m · 26 s old', '±12 m · 46 s old']));
+// One car mark: the live dot on the card's fix draws the dot alone.
+var FIX_HERE = { lat: 33.9526, lon: -44.5499 };
+eq('the live dot within 60 m of the card\'s fix, bright, is one car mark; moved off, '
+   + 'grey, or missing it is two',
+   JSON.stringify([MV.oneCarMark(dot, FIX_HERE),
+                   MV.oneCarMark(dot, { lat: 33.9526 + 0.0004, lon: -44.5499 }),
+                   MV.oneCarMark(dot, { lat: 33.9526 + 0.0007, lon: -44.5499 }),
+                   MV.oneCarMark(silent, FIX_HERE), MV.oneCarMark(null, FIX_HERE),
+                   MV.oneCarMark(dot, null)]),
+   JSON.stringify([true, true, false, false, false, false]));
 
 /* ---- straight-line miles ------------------------------------------------ */
 // A degree of latitude is about 69 miles, everywhere.
@@ -313,10 +330,27 @@ eq('[two drawn] the planner\'s order through both ends, ①\'s area in its place
 var atNo1 = Object.assign({}, atAll);
 delete atNo1[ORD2[0].end];
 var drawnOwn = MV.heldRunsDrawn(cross, atNo1);
-eq('[two drawn] ...the order not known: each order\'s own run; an end with no point left '
-   + 'out and said',
-   JSON.stringify([drawnOwn.lines, drawnOwn.skip]),
-   JSON.stringify([[[WREN], [MILL, CORNER2]], 'route skips 1 dropoff, not found']));
+eq('[two drawn] ...the order not known: ONE run, the cheaper ordering (the owner, 22 Dec '
+   + '2026), not each order\'s own; an end with no point left out and said',
+   JSON.stringify([drawnOwn.lines, drawnOwn.skip, drawnOwn.run]),
+   JSON.stringify([[[MILL, WREN, CORNER2]], 'route skips 1 dropoff, not found', 0]));
+// Both ends found: the ordering whose whole drive is shorter from the car is
+// the one drawn — here ②'s corner (east) first is far the longer way round
+// from a car in Tellmoor north of ①'s area, so ① first.
+var atBoth = Object.assign({}, atAll);
+var CAR_N = { lat: 34.06, lon: -44.53 };
+var dBoth = MV.heldRunsDrawn(cross, atBoth, CAR_N);
+var lenOf = function (pts) {
+  var m = 0;
+  for (var q = 0; q + 1 < pts.length; q++) m += MV.crowMiles(pts[q], pts[q + 1]);
+  return m;
+};
+eq('[two drawn] ...both ends found: the ordering with the shorter whole drive from the car',
+   JSON.stringify([dBoth.run, dBoth.lines.length]),
+   JSON.stringify([lenOf([CAR_N, MILL, WREN, AREA1, CORNER2])
+                   < lenOf([CAR_N, MILL, WREN, CORNER2, AREA1]) ? 0 : 1, 1]));
+eq('[two drawn] ...and the planner\'s order is drawn whatever is shorter',
+   MV.heldRunsDrawn(hr, atAll, CAR_N).run, 0);
 eq('[two drawn] ...and no runs, nothing', MV.heldRunsDrawn(null, atAll), null);
 /* ...and a held DoorDash order with no end read yet (the owner's snaps of 31
    Oct, an Uber and a DoorDash order at once): its hold carries its card's map
@@ -349,6 +383,62 @@ eq('...and orderings that agree, here both on the way, give one',
 eq('...the order known is one run, its figure detourThrough\'s through both ends',
    MV.detourOrders(SQ2, P2, [[N2, E2]]).lo, MV.detourThrough(SQ2, P2, [N2], E2).miles);
 eq('...and a point missing is no figure', MV.detourOrders(SQ2, P2, [[N2, null]]), null);
+// The least's gap, not the first's (22 Dec 2026): east first listed first,
+// the figure's 0.09 is north first's, and so is the leg drawn.
+var dearFirst = MV.detourOrders(SQ2, P2, [[E2, N2], [N2, E2]]);
+eq('...the gap and run drawn are the least\'s, not the first ordering\'s',
+   JSON.stringify([dearFirst.run, dearFirst.gap.gap, dearFirst.gap.miles.toFixed(2)]),
+   JSON.stringify([1, MV.detourThrough(SQ2, P2, [N2], E2).gap,
+                   MV.detourThrough(SQ2, P2, [N2], E2).miles.toFixed(2)]));
+
+/* ---- the route as DRAWN (the owner, 22 Dec 2026) --------------------------
+ *
+ * "The routing should try to make the most efficient path to pickup and drop
+ * off the orders." Drawing only: the figure is still detourThrough's. Car at
+ * Harrowen Square, the held order ending 7 mi north at N2, the new pickup a
+ * few blocks off that road (P2). Invented places. */
+var DR_NEAR_END = { lat: 34.03, lon: -44.551 };  // on the way, short of N2
+var DR_PAST_END = { lat: 34.09, lon: -44.55 };   // beyond N2, further north
+var dNear = MV.drawnRoute(SQ2, P2, [[N2]], DR_NEAR_END);
+eq('[drawn route] a drop on the way to the held end comes straight after its pickup',
+   JSON.stringify([dNear.gap.gap, dNear.drop.gap, dNear.drop.to === N2]),
+   JSON.stringify([0, 0, true]));
+var dPast = MV.drawnRoute(SQ2, P2, [[N2]], DR_PAST_END);
+eq('[drawn route] ...one past it comes last, after the held end, with no leg on',
+   JSON.stringify([dPast.gap.gap, dPast.drop.gap, dPast.drop.from === N2, dPast.drop.to]),
+   JSON.stringify([0, 1, true, null]));
+eq('[drawn route] ...no drop is the pickup alone, the gap detourThrough\'s',
+   JSON.stringify([MV.drawnRoute(SQ2, P2, [[N2]], null).drop,
+                   MV.drawnRoute(SQ2, P2, [[N2]], null).gap.gap]),
+   JSON.stringify([null, MV.detourThrough(SQ2, P2, [], N2).gap]));
+eq('[drawn route] ...the router\'s gap is kept where it gave the figure (force.gap)',
+   JSON.stringify([MV.drawnRoute(SQ2, P2, [[E2, N2]], null, { gap: 1 }).gap.gap,
+                   MV.drawnRoute(SQ2, P2, [[E2, N2]], null, { gap: 5 }).gap.gap]),
+   JSON.stringify([1, MV.detourThrough(SQ2, P2, [E2], N2).gap]));
+eq('[drawn route] ...with two orderings, the cheaper WHOLE drive; one pinned by force.run',
+   JSON.stringify([MV.drawnRoute(SQ2, P2, [[E2, N2], [N2, E2]], null).run,
+                   MV.drawnRoute(SQ2, P2, [[E2, N2], [N2, E2]], null, { run: 0 }).run]),
+   JSON.stringify([lenOf([SQ2, N2, E2]) < lenOf([SQ2, E2, N2]) ? 1 : 0, 0]));
+eq('[drawn route] ...no car, no pickup or no run is no route',
+   [MV.drawnRoute(null, P2, [[N2]]), MV.drawnRoute(SQ2, null, [[N2]]),
+    MV.drawnRoute(SQ2, P2, [[]])].join(','), ',,');
+eq('[drawn route] cheaperRun: 0 for one run; the shorter from the car for two',
+   JSON.stringify([MV.cheaperRun(SQ2, [[N2]]), MV.cheaperRun(SQ2, [[E2, N2], [N2, E2]])]),
+   JSON.stringify([0, lenOf([SQ2, N2, E2]) < lenOf([SQ2, E2, N2]) ? 1 : 0]));
+eq('[drawn route] the stops numbered with the drop: straight after the pickup, last, '
+   + 'between two later stops',
+   JSON.stringify([MV.stopOrder(1, 0, 0), MV.stopOrder(1, 0, 1), MV.stopOrder(3, 1, 2)]),
+   JSON.stringify([{ pickup: 1, stops: [3], drop: 2 }, { pickup: 1, stops: [2], drop: 3 },
+                   { pickup: 2, stops: [1, 3, 5], drop: 4 }]));
+eq('[drawn route] ...and nothing for a drop before its pickup or past the last stop',
+   JSON.stringify([MV.stopOrder(2, 1, 0), MV.stopOrder(2, 0, 3), MV.stopOrder(2, 0, 0.5)]),
+   JSON.stringify([null, null, null]));
+eq('[drawn route] the road to a drop straight after the pickup is cut at the pickup',
+   JSON.stringify(MV.splitAt([[33.95, -44.55], [33.97, -44.555], [34.0, -44.56],
+                              [34.02, -44.555], [34.05, -44.55]], P2)),
+   JSON.stringify([[33.95, -44.55], [33.97, -44.555], [34.0, -44.56]]));
+eq('[drawn route] ...and no line, or one nearest the pickup at its start, is nothing to draw',
+   [MV.splitAt(null, P2), MV.splitAt([[34.0, -44.56], [34.05, -44.55]], P2)].join(','), ',');
 
 /* ---- the card's own disc --------------------------------------------------
  *
@@ -2680,7 +2770,16 @@ async function nucbox() {
      + 'gives one, and every question to the relay is three points at most',
      JSON.stringify([twoWays, (oneWay.miles || 0).toFixed(2), Object.keys(oneWay).join(','),
                      Math.max.apply(null, sizes)]),
-     JSON.stringify([{ why: 'order' }, '0.09', 'miles,hi,line,gap', 3]));
+     JSON.stringify([{ why: 'order' }, '0.09', 'miles,hi,line,gap,run', 3]));
+  // ...and where the orderings agree, the least's leg and run, not the
+  // first's (22 Dec 2026), the same as the straight-line figure's.
+  var nearCar = { lat: 33.9505, lon: -44.5505 };
+  var agreeRoad = await crowRouter([]).detourOrders(SQ2r, nearCar, [[E2r, N2r], [N2r, E2r]]);
+  var agreeCrow = MV.detourOrders(SQ2r, nearCar, [[E2r, N2r], [N2r, E2r]]);
+  eq('two orderings that agree by road: the run and gap drawn are the least\'s ('
+     + agreeCrow.run + ')',
+     JSON.stringify([agreeRoad.run, agreeRoad.gap]),
+     JSON.stringify([agreeCrow.run, agreeCrow.gap.gap]));
 
   /* Which gap the road figure put the new pickup in (`gap`), for Map view
      to number the stops by: detourThrough's own answer over the same
@@ -2759,6 +2858,40 @@ async function nucbox() {
      JSON.stringify(MV.wayLine({ said: 'whole sentence',
                                  chip: 'NUCBOX DOWN · ⛶ Map looks it up' }).parts),
      JSON.stringify(['NUCBOX DOWN', '⛶ Map looks it up']));
+  /* The refusals that still number the stops (the owner, 22 Dec 2026): a
+     yardstick's Early look, kind of card and add-on, this card's or the held
+     order's, and nothing else — not a wrong pin, a NO PIN, a card with no
+     distance. */
+  eq('the stops are numbered under the yardstick\'s Early look, kind of card and add-on '
+     + 'refusals only, this card\'s or the held order\'s',
+     JSON.stringify([
+       MV.yardRefusal('this kind of card may not count the drive to the pickup — no yardstick yet'),
+       MV.yardRefusal('an Early look card may not measure from your car — no yardstick yet'),
+       MV.yardRefusal('an add-on card prints only what it adds — no yardstick yet'),
+       MV.yardRefusal('the order in your car is a kind of card with no yardstick yet for its end'),
+       MV.yardRefusal('this card states no distance to check the pickup pin against'),
+       MV.yardRefusal('wrong pin for Velvet Ovenworks — 9.1 mi from you, past the card\'s 2.0 mi'),
+       MV.yardRefusal('no pin for Velvet Ovenworks — none fit the card'),
+       MV.yardRefusal(null)]),
+     JSON.stringify([true, true, true, true, false, false, false, false]));
+  /* The caption with a card up (the owner's snaps of 22 Dec 2026): a leading
+     yardstick chip of this card's goes, the card printing it at that moment;
+     what follows it stays; kept whole with no card up or nothing after it. */
+  var yardCap = MV.captionChip('this kind of card may not count the drive to the pickup — '
+                               + 'no yardstick yet · trip: ≈ from DoorDash\'s map');
+  eq('a card up drops the caption\'s leading yardstick chip and keeps the run\'s words',
+     JSON.stringify([yardCap, MV.chipWithCard(yardCap, true), MV.chipWithCard(yardCap, false)]),
+     JSON.stringify(['UNCHECKED · card may not count the drive · trip: ≈ from DoorDash\'s map',
+                     'trip: ≈ from DoorDash\'s map',
+                     'UNCHECKED · card may not count the drive · trip: ≈ from DoorDash\'s map']));
+  eq('...and keeps it with nothing after it, the held order\'s, or another chip',
+     JSON.stringify([MV.chipWithCard('UNCHECKED · card may not count the drive', true),
+                     MV.chipWithCard('UNCHECKED · your order\'s kind of card · trip: x', true),
+                     MV.chipWithCard('NO PIN · Velvet Ovenworks, none fit the card', true),
+                     MV.chipWithCard(null, true)]),
+     JSON.stringify(['UNCHECKED · card may not count the drive',
+                     'UNCHECKED · your order\'s kind of card · trip: x',
+                     'NO PIN · Velvet Ovenworks, none fit the card', null]));
   /* The stops in the order the car calls at them (MV.stopOrder), the new
      pickup in the gap the figure chose: what Map view writes on the pins. */
   eq('stops are numbered in visiting order with the new pickup in its slot: before '
