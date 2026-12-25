@@ -92,14 +92,27 @@ def gt(v, n):
 
 
 def js_round(x):
-    """Math.round: halves go up, toward +infinity, not to the even."""
-    return int(math.floor(x + 0.5))
+    """Math.round: halves go up, toward +infinity, not to the even. An int
+    while it is one, a float past 2**53 so js_str prints it as the page
+    does: "$1e+25" for a rate of 1e25, where str() of the int printed every
+    digit (the review of the panel, Dec 2026)."""
+    if not math.isfinite(x):
+        return x                    # Math.round(Infinity) is Infinity; floor() raised
+    r = math.floor(x + 0.5)
+    return int(r) if abs(r) < 2 ** 53 else float(r)
 
 
 def to_fixed(x, d):
     """Number.prototype.toFixed: the exact decimal value of the double,
     rounded half away from zero (the spec's "the larger n"), so 22.5 is "23"
-    and 0.125 is "0.13", where Python's "%.*f" rounds both to the even."""
+    and 0.125 is "0.13", where Python's "%.*f" rounds both to the even.
+    From 1e21 up, and for NaN and the infinities, toFixed hands back the
+    number's own string, as here: quantize past its 28 digits raised
+    InvalidOperation on money(1e27, 2), which the page prints, and the
+    painter went black on every replay of that reading (the review of the
+    panel, Dec 2026)."""
+    if not math.isfinite(x) or abs(x) >= 1e21:
+        return js_str(x)
     q = decimal.Decimal(1).scaleb(-d)
     v = decimal.Decimal(x).quantize(q, rounding=decimal.ROUND_HALF_UP)
     return '{:f}'.format(v)
@@ -227,9 +240,9 @@ def rate_text(n):
     of the tenth it prints as."""
     if not num(n):
         return '--'
-    r = math.floor(n * 10 + 0.5) / 10.0
+    r = js_round(n * 10) / 10.0     # 1.7e308 * 10 is Infinity, which floor() raised on
     a = abs(r)
-    return ('-$' if r < 0 else '$') + (str(js_round(a)) if a >= 100 else to_fixed(a, 1))
+    return ('-$' if r < 0 else '$') + (js_str(js_round(a)) if a >= 100 else to_fixed(a, 1))
 
 
 def age(ms):
@@ -323,7 +336,7 @@ def status_line(state, now):
         return 'phone too dim \u2014 turn it up', 'warn'
     if beat['heatGuard']:
         c = beat['cpuC']
-        return 'HOT' + ((' %d\u00b0C' % js_round(c)) if is_number(c) else ''), 'warn'
+        return 'HOT' + ((' ' + js_str(js_round(c)) + '\u00b0C') if is_number(c) else ''), 'warn'
     fresh = r is not None and now - state['readAt'] <= READ_STALE_MS
     if r is not None and truthy(r.get('ready')) and fresh:
         return 'camera ok', 'ok'
@@ -389,7 +402,7 @@ def card_view(state, now):
              target=t, boost=boost_said(r),
              lPay='pay ?' if r.get('cropFrom') == 'found' else 'pay',
              pay=money(r.get('pay'), 2),
-             min=str(js_round(shown)) if num(shown) else '--',
+             min=js_str(js_round(shown)) if num(shown) else '--',
              lMin='min left' if truthy(r.get('fromDeadline')) else 'minutes',
              mi=to_fixed(r['miles'], 1) if num(r.get('miles')) else '--',
              rawhr=rate_text(raw_per_hour(r)),

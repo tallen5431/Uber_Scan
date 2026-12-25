@@ -9783,7 +9783,7 @@ python3 rpi/test_autopilot.py   #  47 on the one command that takes the rig
                                 #     branch that used to brick it
 python3 rpi/test_keypad.py      # 111 on the fallback input path, driven
                                 #     through a real browser one key at a time
-python3 rpi/test_lint.py        # 359 on the faults that only surface when a
+python3 rpi/test_lint.py        # 522 on the faults that only surface when a
                                 #     cold branch runs, and on nothing the rig
                                 #     writes being committable (flake8 optional)
 python3 rpi/test_handoff.py     #   76 on the three files the browser and the
@@ -9799,14 +9799,14 @@ python3 rpi/test_lite.py        # 1346 on the lite edition (lite/README.md): eve
                                 #     fitting 800x480, 1024x600, 480x320 and a
                                 #     phone in both themes (skipped without
                                 #     Playwright)
-python3 rpi/test_card_words.py  # 480 on lite's card words in both copies:
+python3 rpi/test_card_words.py  # 490 on lite's card words in both copies:
                                 #     card-words.js with lite.html's own script
                                 #     under node and rpi/card_words.py, over one
                                 #     corpus (tests/fixtures/card-words.json),
                                 #     each held to its answers and the two to
                                 #     each other, with planted drifts caught
                                 #     (the page's half skipped without node)
-python3 rpi/test_lite_screen.py # 359 on lite's card with no browser: the
+python3 rpi/test_lite_screen.py # 372 on lite's card with no browser: the
                                 #     stream and its replay's age, every corpus
                                 #     card drawn and measured at 480x320 and
                                 #     320x240, the framebuffer's bytes at 16, 24

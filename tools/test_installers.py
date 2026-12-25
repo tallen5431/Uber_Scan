@@ -207,6 +207,11 @@ try:
        'rootwait consoleblank=0 vt.global_cursor_default=0\n')
     eq('[lite lcd] no PANEL: the choices, and no overlay line guessed',
        ('PANEL=st7796' in got.stdout, 'dtoverlay=' in got.stdout), (True, False))
+    # --now, read off the script (the stand-in systemctl keeps no record):
+    # the login stopped at once, not drawing over the card until a reboot.
+    _lcd = open(lscript).read().split('elif [ "$KIOSK" = "lcd" ]; then', 1)[-1].split('\nfi\n', 1)[0]
+    ok_('[lite lcd] the tty1 login is disabled --now, not left running till a reboot',
+        'systemctl disable --now getty@tty1.service' in _lcd)
     got = install('lcd', PANEL='st7796')
     ok_('[lite lcd] PANEL=st7796: the mipi-dbi-spi lines at 480x320',
         'dtoverlay=mipi-dbi-spi,spi0-0' in got.stdout

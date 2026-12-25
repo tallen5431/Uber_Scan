@@ -28,8 +28,10 @@ WHAT IT WRITES TO. The panel's framebuffer, found by name in
 /sys/class/graphics/fb*/name (the number is probe order, and an HDMI head or a
 Pi 5 moves it), with its bits per pixel and stride read from the same place and
 the channel layout from the driver when it answers FBIOGET_VSCREENINFO:
-RGB565 for an ST7796 or ILI9341 through the kernel's panel-mipi-dbi, 24 bits
-for an ILI9488 there, 32 for an HDMI or DSI head through vc4. One os.pwrite per
+RGB565 for an ST7796 or ILI9341 through the kernel's panel-mipi-dbi or fbtft,
+32 for an HDMI or DSI head through vc4; 24 is packed too, though no panel here
+was measured giving it (an ILI9488's 18-bit wire is the kernel's to convert,
+and what it hands up is unmeasured). One os.pwrite per
 change. No DRM master, no compositor, no thread: one select() loop with a
 one-second tick for the clocks that move with nothing arriving.
 
@@ -49,6 +51,7 @@ import argparse
 import fcntl
 import functools
 import glob
+import http.client
 import json
 import os
 import select
@@ -426,7 +429,8 @@ class Panel:
     """Somewhere to put a frame: the framebuffer, a plain file standing in for
     one (--fake-fb), or a PNG (--png)."""
 
-    def __init__(self, dev=None, size=None, bpp=16, stride=None, png=None, fake=False):
+    def __init__(self, dev=None, size=None, bpp=16, stride=None, png=None, fake=False,
+                 sys_dir=None):
         self.png, self.fd, self.layout = png, None, None
         if png:
             self.w, self.h = size or DEFAULT_SIZE
@@ -438,7 +442,13 @@ class Panel:
             self.fd = os.open(dev, os.O_RDWR | os.O_CREAT, 0o644)
             self.layout = LAYOUTS[bpp]
         else:
-            w, h, self.bpp, self.stride = panel_info(dev)
+            w, h, self.bpp, self.stride = panel_info(dev, sys_dir or FB_SYS)
+            # --size only within the panel: wider rows than its stride
+            # came out sheared, and more rows than it has ran past its
+            # memory (the review of the panel, Dec 2026).
+            if size and (size[0] * self.bpp // 8 > self.stride or size[1] > h):
+                raise ValueError('--size %dx%d is larger than the panel (%dx%d)'
+                                 % (size[0], size[1], w, h))
             self.w, self.h = size or (w, h)
             self.fd = os.open(dev, os.O_RDWR)
             self.layout = channel_layout(self.fd, self.bpp)
@@ -602,7 +612,11 @@ class Screen:
         try:
             self.state['scanner'] = fetch_status(self.host, self.port)
             self.seed_due, self.seed_tries = None, 0
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            # HTTPException too: a server killed mid-reply (a restart, an
+            # update) is IncompleteRead or BadStatusLine, not an OSError, and
+            # stopped the painter, a black panel for the unit's ten seconds
+            # where NOT CONNECTED belonged (the review of the panel, Dec 2026).
             if self.seed_tries < len(self.SEED_RETRY_S):
                 self.seed_due = time.monotonic() + self.SEED_RETRY_S[self.seed_tries]
                 self.seed_tries += 1
@@ -645,8 +659,19 @@ class Screen:
         if self.stream is None and time.monotonic() >= self.next_try:
             try:
                 self.stream = Stream(self.host, self.port)
+                arrived = now_ms()
                 self.state['socketUp'] = True
+                # The replay came in with the headers. Its age is counted
+                # from now, not from after the seed: the seed may wait up to
+                # its 4 s timeout, and each of those seconds made the replayed
+                # verdict look that much fresher than the page would (the
+                # review of the panel, Dec 2026). Taken after the seed still,
+                # so the replay's scanner word wins over the status's, as it
+                # did.
+                replay, self.stream.pending = self.stream.pending, []
                 self.seed()
+                for payload in replay:
+                    self.take(payload, arrived)
                 self.said_down = False
                 log('following http://%s:%d/api/events' % (self.host, self.port))
             except OSError as e:

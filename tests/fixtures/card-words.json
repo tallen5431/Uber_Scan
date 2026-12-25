@@ -2180,6 +2180,70 @@
     "word": "CHECK THE PHONE",
     "target": "pay, no time — box may cut it off"
    }
+  },
+  {
+   "name": "huge-figures",
+   "why": "figures past toFixed's 1e21, where it prints the number's own string: the Python copy raised on money(1e27, 2) and the painter went black on every replay of it",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 1e+25,
+      "pay": 1e+27,
+      "minutes": 60,
+      "miles": 1e+22,
+      "perMile": 5.0,
+      "costPerMile": 1e+22,
+      "target": 25
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "ACCEPT",
+    "pay": "$1e+27"
+   }
+  },
+  {
+   "name": "rate-overflows",
+   "why": "a rate whose tenths overflow to Infinity, which the page prints and the Python copy's floor() raised on; a cpuC past 2**53 printed in the page's exponent form",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 1.7e+308,
+      "pay": 20.0,
+      "minutes": 30,
+      "miles": 5.0,
+      "target": 25
+     }
+    },
+    {
+     "at": 10,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": true,
+      "cpuC": 1e+25
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "rate": "$Infinity",
+    "status": "HOT 1e+25°C"
+   }
   }
  ]
 }

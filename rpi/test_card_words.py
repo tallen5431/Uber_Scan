@@ -25,6 +25,7 @@ label tables) are read out of it and held to the Python's.
 
 import copy
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -249,7 +250,8 @@ def parted_with(patch):
 _unsettled = parted_with({'UNSETTLED': ' ?'})
 ok_('[self-check] an unsettled mark planted as " ?" parts the copies (%r)' % _unsettled[:3],
     'close' in _unsettled and 'half-whole' in _unsettled)
-_rounding = parted_with({'js_round': lambda x: int(round(x))})
+# Infinity passed through as the real one does, so only the halves differ.
+_rounding = parted_with({'js_round': lambda x: round(x) if math.isfinite(x) else x})
 ok_('[self-check] Python\'s even halves in place of Math.round\'s part the copies (%r)'
     % _rounding[:3], 'rounding' in _rounding)
 _fixed = parted_with({'to_fixed': lambda x, d: '%.*f' % (d, x)})

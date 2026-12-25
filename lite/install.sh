@@ -224,7 +224,9 @@ elif [ "$KIOSK" = "lcd" ]; then
   # ...and the console kept off the glass: no login prompt or cursor drawn
   # over the card if the panel is the console's framebuffer, and no blanking
   # it black after ten idle minutes, which looks exactly like a dead rig.
-  systemctl disable getty@tty1.service || true
+  # --now: the login stopped at once, not left drawing over the card until
+  # the reboot.
+  systemctl disable --now getty@tty1.service || true
   usermod -aG video "$RUN_USER" 2>/dev/null || true
   CMDLINE="${CMDLINE:-}"
   if [ -z "$CMDLINE" ]; then
