@@ -1897,6 +1897,22 @@ def sensor_mapper():
     return mapper
 
 
+def copy_window(mapper, request, window, sensor_wh):
+    """The read's window (PL.read_window: x0, y0, x1, y1) of `request`'s
+    sensor frame, as a copy of its own: copied INSIDE the mapping, because the
+    buffer goes back to the camera on the request's release and a view kept
+    past it reads whatever the camera writes there next (the suites' fake
+    wipes it to black). A sensor frame that is not `sensor_wh` — the size the
+    quad's corners are measured in — raises, and the caller copies the whole
+    frame as before."""
+    x0, y0, x1, y1 = window
+    with mapper(request, 'main') as view:
+        if tuple(view.shape[:2]) != (int(sensor_wh[1]), int(sensor_wh[0])):
+            raise ValueError('the sensor frame is %dx%d, the corners are in %dx%d'
+                             % (view.shape[1], view.shape[0], sensor_wh[0], sensor_wh[1]))
+        return view[y0:y1, x0:x1].copy()
+
+
 _read_error = None
 
 
@@ -5353,6 +5369,13 @@ def map_band(frame, geom, height=MAP_LABEL_HEIGHT):
     q = np.asarray(geom.quad, dtype=np.float32).reshape(4, 2)
     if not np.all(np.isfinite(q)):
         return None
+    # Moved by the window's corner when the frame is a window of the sensor
+    # (PL.Geometry.origin), as the read's own warp is (PL.framed_quad). Only
+    # lite cuts one today, and lite asks for no label and keeps no band, so
+    # this is for the day the full rig cuts one too.
+    origin = getattr(geom, 'origin', None)
+    if origin is not None:
+        q = q - np.asarray(origin[:2], dtype=np.float32)
     screen = PL.warp(frame, q, height=height)
     if screen.ndim == 2:
         screen = cv2.cvtColor(screen, cv2.COLOR_GRAY2BGR)
@@ -5582,7 +5605,9 @@ def label_geometry(geom):
     hand-over). None without corners."""
     if geom is None or getattr(geom, 'quad', None) is None:
         return None
-    return PL.Geometry(quad=geom.quad, roi=getattr(geom, 'roi', None), whole=False)
+    return PL.Geometry(quad=geom.quad, roi=getattr(geom, 'roi', None), whole=False,
+                       origin=getattr(geom, 'origin', None),
+                       sensor_shape=getattr(geom, 'sensor_shape', None))
 
 
 def label_stores(parsed):
@@ -9370,12 +9395,16 @@ def main():
     # None, and then every phone-view frame is a copy as it always was.
     map_sensor = sensor_mapper()
 
-    def hand_over(frame, now, backstop):
+    def hand_over(frame, now, backstop, quad, window):
         """A read due on this frame handed to the reader: the partner frame
         captured, the read's clocks, which box it reads (the whole screen
         under ⌖ or for `screen_auto`, else the card box), and the panel told a
-        read has begun."""
-        nonlocal frames, screen_auto, last_card_read, looked
+        read has begun. `quad` is the corners this pass read off the Scanner
+        and `window` the part of the sensor cut by them (PL.read_window; None
+        for the whole frame): the partner is cut by that same window and the
+        read's Geometry freezes that same quad, so the frame, its partner and
+        the corners they are warped against are one measurement."""
+        nonlocal frames, screen_auto, last_card_read, looked, map_sensor
         # A verdict needs two reads that agree, so when one is due, take
         # the frame after it as well and read both at once. The sensor is
         # already producing them 33ms apart, and two reads together cost
@@ -9391,7 +9420,25 @@ def main():
         if pair_reads and not backstop:
             partner_request = cam.capture_request()
             try:
-                partner = partner_request.make_array('main')
+                # Cut by this read's own window, copied before the release
+                # below hands the buffer back (copy_window); a mapping that
+                # fails is said once and the partner is make_array's copy
+                # cut to the same window, so the pair still matches its
+                # Geometry.
+                if window is not None and map_sensor is not None:
+                    try:
+                        partner = copy_window(map_sensor, partner_request, window,
+                                              capture_size)
+                    except Exception as e:
+                        map_sensor = None
+                        log('read crop: the partner frame\'s buffer could not be '
+                            'mapped (%s: %s); copying whole frames as before'
+                            % (type(e).__name__, e))
+                if partner is None:
+                    partner = partner_request.make_array('main')
+                    if window is not None:
+                        x0, y0, x1, y1 = window
+                        partner = partner[y0:y1, x0:x1].copy()
             finally:
                 partner_request.release()
         # What the read cost before the reader saw it (ReadTimes): the
@@ -9448,7 +9495,11 @@ def main():
         reader.submit([frame] if partner is None else [frame, partner],
                       time.time(),
                       scanner.geometry(whole=whole_read,
-                                       skip_dark=not (pressed_read and whole_read)),
+                                       skip_dark=not (pressed_read and whole_read),
+                                       quad=quad,
+                                       origin=None if window is None else window[:2],
+                                       sensor_shape=(None if window is None else
+                                                     (capture_size[1], capture_size[0]))),
                       meta=read_meta)
         # Not a backstop read: the camera's word is the rig asking itself
         # whether it can see, and a read sent every IDLE_READ_S whatever
@@ -9836,6 +9887,39 @@ def main():
                 # frame, the newest copy there is. A mapping that fails falls
                 # back to the copy, said once.
                 composed = False
+                # LITE'S READ CROP. The corners this pass's read is cut by, read
+                # off the Scanner once: the window below is cut from them and
+                # hand_over freezes these same ones into the read's Geometry,
+                # so the frame and the corners it is warped against cannot come
+                # from two moments (the tracker eases them every 0.4 s). Under
+                # lite a read copies only that window of the sensor frame
+                # (PL.read_window: the screen's bounding box, a margin and an
+                # aligned edge), not all of it: about 4 MB for a phone 700 px
+                # across instead of 12.2, twice for a paired read, and a
+                # third of the 24 MB a slow read holds alive while it runs on a
+                # Zero 2 W. The preview stream, and with it the tracker, the
+                # motion gate, the gain, the stall watch and the scene view the
+                # driver draws ▣ Set box on, stays the whole field: a phone that
+                # moves is found again exactly as before.
+                #
+                # Refused: picamera2's ScalerCrop, or a smaller main stream. On
+                # the VC4 boards lite runs on, ScalerCrop crops the preview
+                # stream too, which blinds the tracker (detect_screen_quad
+                # refuses a screen over 90% of its frame, and cannot find one
+                # outside it); a new main size is a camera reconfigure, over
+                # 1.5 s blind on every re-lock or drawn box; and the IMX519's
+                # smaller modes cut the field (start_camera). What this leaves
+                # alone is the camera's own four 12.2 MB buffers
+                # (CAMERA_BUFFERS): fewer of them is a later step, measured on a
+                # Zero, with Repeats' look-back, which is tied to their number.
+                # The OV5647's capture size is a question of its own (it has no
+                # 2328x1748 mode); the window is cut in whatever the corners are
+                # measured in, so it holds there either way.
+                read_quad = scanner.quad
+                window = None
+                crop_read = lite and do_read
+                if crop_read and map_sensor is not None:
+                    window = PL.read_window(read_quad, capture_size)
                 if want_sensor and not do_read and map_sensor is not None:
                     try:
                         with map_sensor(request, 'main') as view:
@@ -9852,7 +9936,17 @@ def main():
                     # picamera2's "RGB888" hands back B, G, R ordered arrays,
                     # which is exactly what OpenCV expects. The name is the odd
                     # one out.
-                    frame, preview_scale = request.make_array('main'), None
+                    frame, preview_scale = None, None
+                    if window is not None:
+                        try:
+                            frame = copy_window(map_sensor, request, window, capture_size)
+                        except Exception as e:
+                            map_sensor, window = None, None
+                            log('read crop: the camera\'s buffer could not be '
+                                'mapped (%s: %s); copying whole frames as before'
+                                % (type(e).__name__, e))
+                    if frame is None:
+                        frame = request.make_array('main')
                     if not lite:
                         full_frame = {'frame': frame, 'at': time.time(), 'source': 'sensor'}
                 else:
@@ -9887,16 +9981,24 @@ def main():
             # first there, as it always did.
             handed = False
             if do_read and reader.threaded:
-                hand_over(frame, now, backstop)
+                hand_over(frame, now, backstop, read_quad, window)
                 handed = True
+            # ...and a read cut to lite's window is not the picture: the scene
+            # view drawn off it would show the window alone, its outline in
+            # the wrong place, and ▣ Set box would be drawn on it. The
+            # preview's whole field is composed instead, as on a pass with no
+            # read (a phone view on such a pass is the preview's, once a read).
             if args.snapshot and (due or do_read) and not composed:
-                compose(frame, preview_scale)
+                if window is not None:
+                    compose(luma, track_scale)
+                else:
+                    compose(frame, preview_scale)
 
             if not do_read:
                 continue
 
             if not handed:
-                hand_over(frame, now, backstop)
+                hand_over(frame, now, backstop, read_quad, window)
             if not reader.threaded and collect():
                 break
         # Out of the loop by its own `break`: the display window was closed,

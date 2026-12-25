@@ -620,6 +620,60 @@ def quad_window(image, quad, scale=(1.0, 1.0)):
     return image[y0:y1, x0:x1]
 
 
+# The read's window round the screen (read_window): this many sensor pixels of
+# margin past the quad's bounding box on every side, and each edge moved out to
+# a multiple of READ_ALIGN. The warp's bilinear sampling reaches one pixel past
+# a corner at most, so 16 is room and to spare; the alignment keeps the window
+# from changing shape on every 35% ease the tracker makes (track.py's EASE):
+# a quad that drifts a few pixels usually lands on the same multiples of 32.
+READ_MARGIN = 16
+READ_ALIGN = 32
+
+
+def read_window(quad, sensor_wh, margin=READ_MARGIN, align=READ_ALIGN):
+    """The part of the sensor frame a read needs: (x0, y0, x1, y1), the quad's
+    bounding box with `margin` round it, each edge moved out to a multiple of
+    `align`, clamped to the sensor (`sensor_wh`, its width and height) — or
+    None, which means copy the whole frame, as every read did before lite's
+    crop.
+
+    None for no quad, one that is not four finite corners, one with no area
+    to speak of (under two pixels across or down), one wholly off the sensor,
+    and one whose window would be the whole sensor anyway: no saving there,
+    and the whole frame keeps that read on the path every read took before.
+
+    It decides nothing a driver is told. It says which pixels are copied out
+    of the camera's buffer; what the read does with them is Scanner._look's,
+    against the same corners (Geometry.origin), and a window that holds every
+    pixel the warp samples gives the warp the same picture to sample.
+    """
+    if quad is None:
+        return None
+    try:
+        q = np.asarray(quad, dtype=np.float64).reshape(4, 2)
+        w, h = int(sensor_wh[0]), int(sensor_wh[1])
+    except (TypeError, ValueError):
+        return None
+    if w <= 0 or h <= 0 or not np.all(np.isfinite(q)):
+        return None
+    xs, ys = q[:, 0], q[:, 1]
+    if xs.max() - xs.min() < 2 or ys.max() - ys.min() < 2:
+        return None
+    if xs.max() < 0 or ys.max() < 0 or xs.min() > w - 1 or ys.min() > h - 1:
+        return None
+    align = max(1, int(align))
+    x0 = int(np.floor((xs.min() - margin) / align)) * align
+    y0 = int(np.floor((ys.min() - margin) / align)) * align
+    x1 = int(np.ceil((xs.max() + 1 + margin) / align)) * align
+    y1 = int(np.ceil((ys.max() + 1 + margin) / align)) * align
+    x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return None
+    if (x0, y0, x1, y1) == (0, 0, w, h):
+        return None
+    return (x0, y0, x1, y1)
+
+
 def order_quad(pts):
     """Order corners as top-left, top-right, bottom-right, bottom-left."""
     s = pts.sum(axis=1)
@@ -2174,6 +2228,26 @@ def bright_end(grey):
     return float(np.percentile(sample, DARK_SKIP_PERCENTILE))
 
 
+# Scanner.geometry's "the Scanner's own corners", told apart from None, which
+# is a quad of its own: no corners, read the whole frame.
+_OWN_QUAD = object()
+
+
+def framed_quad(geom):
+    """The read's corners in the frame it was handed: the sensor's corners as
+    they are (the same object, so the warp is the one it always was) unless
+    the frame is a window of the sensor (Geometry.origin), and then moved by
+    the window's corner. The homography of a moved quad is a different matrix
+    and warpPerspective's fixed-point sampling can land a level apart on a
+    pixel here and there; the suites hold lite's crop to the same parses, not
+    the same pixels."""
+    origin = getattr(geom, 'origin', None)
+    if origin is None:
+        return geom.quad
+    return (np.asarray(geom.quad, dtype=np.float32).reshape(4, 2)
+            - np.asarray(origin[:2], dtype=np.float32))
+
+
 class Geometry:
     """The corners and the crop one read is taken against, frozen.
 
@@ -2195,13 +2269,26 @@ class Geometry:
 
     __slots__ = ('quad', 'roi', 'fixed_card_share', 'card_share',
                  'card_height', 'ocr_height', 'dark_mode', 'whole', 'card_finder',
-                 'skip_dark', 'card_box')
+                 'skip_dark', 'card_box', 'origin', 'sensor_shape')
 
     def __init__(self, quad=None, roi=None, fixed_card_share=None,
                  card_share=CARD_SHARE, card_height=CARD_HEIGHT,
                  ocr_height=OCR_CARD_HEIGHT, dark_mode=None, whole=False,
-                 card_finder=True, skip_dark=True, card_box=None):
+                 card_finder=True, skip_dark=True, card_box=None,
+                 origin=None, sensor_shape=None):
         self.quad = quad
+        # Where the frame handed over sits in the sensor frame, (x0, y0), when
+        # it is a window of it (read_window; lite's crop in scan_pi) and not
+        # the whole: the quad stays in SENSOR pixels, here and everywhere
+        # else, and only the warp is moved by this. `sensor_shape` is the
+        # whole frame's (h, w), for what measures the quad against the frame
+        # (card_share_of_quad, touches_edge): measured against the window
+        # instead, a quad near the window's edge reads as running off the
+        # frame, the card's share moves, and with it the height the read is
+        # warped to. Both None: the frame is the whole sensor, as it always
+        # was, and every path is the one it was.
+        self.origin = origin
+        self.sensor_shape = sensor_shape
         self.roi = roi
         # The crop that last rescued this card's payout, to be read first, or
         # None (CARD_BOX_FOR; Scanner.card_box). Frozen here with the rest, so
@@ -2586,14 +2673,19 @@ class Scanner:
             return None
         return memo
 
-    def geometry(self, whole=False, skip_dark=True):
+    def geometry(self, whole=False, skip_dark=True, quad=_OWN_QUAD, origin=None,
+                 sensor_shape=None):
         """A frozen copy of everything a read is taken against. See Geometry.
 
         `whole`: read the whole screen box rather than the card crop — see
         Geometry.whole. `skip_dark`: leave a crop with nothing bright in it
-        unread — see DARK_SKIP_BELOW.
+        unread — see DARK_SKIP_BELOW. `quad`: the corners to freeze, when the
+        caller already took them to cut its frame by (scan_pi's lite crop
+        cuts the read's window from one quad and freezes that same one, so
+        the window and the corners cannot come from two moments); this
+        Scanner's own by default. `origin`, `sensor_shape`: see Geometry.
         """
-        return Geometry(quad=self.quad, roi=self.roi,
+        return Geometry(quad=self.quad if quad is _OWN_QUAD else quad, roi=self.roi,
                         fixed_card_share=self.fixed_card_share,
                         card_share=self.card_share,
                         card_height=self.card_height,
@@ -2602,7 +2694,8 @@ class Scanner:
                         whole=whole,
                         card_finder=self.card_finder,
                         skip_dark=skip_dark,
-                        card_box=self._card_box_for(whole))
+                        card_box=self._card_box_for(whole),
+                        origin=origin, sensor_shape=sensor_shape)
 
     @property
     def crop_box(self):
@@ -2949,8 +3042,13 @@ class Scanner:
             # Before anything is sized, work out what this quad actually is. A
             # tracked quad moves and a re-locked one can change shape, so this
             # is re-measured per read rather than settled once at startup.
-            g.card_share = card_share_of_quad(g.quad, frame.shape)
-        screen = warp(frame, g.quad, g.read_height) if g.quad is not None else frame
+            # Against the SENSOR's shape when the frame is a window of it
+            # (Geometry.sensor_shape): the quad is in sensor pixels, and
+            # measured against the window a quad near its edge would read as
+            # running off the frame and the card's share would move.
+            g.card_share = card_share_of_quad(
+                g.quad, getattr(g, 'sensor_shape', None) or frame.shape)
+        screen = warp(frame, framed_quad(g), g.read_height) if g.quad is not None else frame
         t1 = time.perf_counter()
         # THE CROP THAT RESCUED THIS CARD LAST TIME, FIRST (CARD_BOX_FOR).
         #

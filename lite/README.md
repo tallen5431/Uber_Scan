@@ -120,6 +120,18 @@ reading (each camera frame at the default mode is about 12 MB), and Chromium,
 which on its own commonly takes 150 MB or more — which is why a Zero 2 W
 should leave the browser to a phone.
 
+A read on lite copies only the phone's part of the camera picture, not the
+whole 12 MB frame: the screen's outline with a small margin round it, about
+3.4 MB for a phone 700 px across in the frame, and the same for the paired
+read's second frame, so a slow read on a Zero holds about 7 MB alive rather
+than 24 (rpi/pipeline.py, `read_window`; rpi/scan_pi.py, `copy_window`). The
+camera itself still sees, and the scanner still follows, the whole field — a
+phone that moves in its mount is found again exactly as before, and the
+live picture ▣ Set box is drawn on is the whole scene. Not touched: the
+camera's own four 12 MB buffers, which are the bigger share of a Zero's
+memory and a later, measured step. Time the copy with
+`python3 tools/pi_bench.py --copy`.
+
 ## Setting it up
 
 On a fresh **Raspberry Pi OS Bookworm** (Lite or with Desktop), with the

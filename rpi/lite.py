@@ -34,6 +34,12 @@ verdict needs:
     five-minute window at a time, a `drive` row each, for the NucBox's shift
     report. A report lite has no copy to send to; no tally is kept and no
     row written.
+  - the read's copy of the whole sensor frame (scan_pi, `crop_read`): a read
+    copies only the window the phone's screen sits in (pipeline.read_window,
+    scan_pi.copy_window), about 3.4 MB of the 12.2, and its paired frame the
+    same window. The pixels the read warps are the same pixels; the corners
+    are the same corners, moved by the window's corner (Geometry.origin) for
+    the warp alone, so this turns off a copy and decides nothing.
 
 What it never turns off: the reader, the parser, every money-safety rule, the
 verdict, speech and the journal (the small local offers log). Those are not
