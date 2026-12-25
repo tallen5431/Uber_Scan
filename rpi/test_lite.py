@@ -146,6 +146,28 @@ eq('...and every call that moves the spare cores asks that name first',
 eq('...keeps no full frame between reads under it, and the full rig does',
    (len(re.findall(r"full_frame = \{'frame': frame", _sp)),
     len(re.findall(r"if not lite:\n\s*full_frame = \{'frame': frame", _sp))), (1, 1))
+# ...and copies only the phone's window of the sensor for a read under it
+# (PL.read_window, scan_pi.copy_window), not the whole 12 MB frame: the switch
+# on a line of its own, the window cut only under it, at the read's copy and
+# its partner's and nowhere else, from the one quad the read's Geometry
+# freezes. The full rig's window is None, so its reads copy as they did.
+ok_('...copies only the phone\'s window for a read under it, and the full rig the whole frame',
+    re.search(r'\n\s*crop_read = lite and do_read\n\s*if crop_read and crop_ok and map_sensor is not None:'
+              r'\n\s*window = PL\.read_window\(read_quad, capture_size\)\n', _sp))
+eq('...and that is the one window there is, cut at the read\'s copy and its partner\'s',
+   (len(re.findall(r'PL\.read_window\(', _sp)), len(re.findall(r'copy_window\(map_sensor', _sp)),
+    len(re.findall(r'\bcrop_read\b', _sp))), (1, 2, 2))
+# A sensor frame of another size than the corners' turns off the crop alone
+# (crop_ok), at both copy sites: the phone view keeps composing inside the
+# mapping, which only a mapping that raises turns off.
+eq('...and a frame of another size turns off the crop alone, the mapping only when it raises',
+   (len(re.findall(r'crop_ok(?:, window)? = False(?:, None)?\n\s*if not isinstance\(e, '
+                   r'WindowMismatch\):\n\s*map_sensor = None\n', _sp)),
+    len(re.findall(r'raise WindowMismatch\(', _sp))), (2, 1))
+ok_('...from the quad the read freezes, read off the Scanner once',
+    re.search(r'\n\s*read_quad = scanner\.quad\n', _sp)
+    and 'hand_over(frame, now, backstop, read_quad, window)' in _sp
+    and re.search(r'scanner\.geometry\(whole=whole_read,(?:[^\n]*\n){1,3}\s*quad=quad,', _sp))
 # ...and keeps no drive tally under it (scan_pi.DriveRows, gps.DriveTally):
 # a report for the NucBox a lite rig never syncs to, so the Phone is never
 # asked to keep one (its keep_tally is DriveRows' first act) and no `drive` row

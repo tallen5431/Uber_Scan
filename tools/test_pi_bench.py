@@ -165,6 +165,34 @@ ok_('--busy: the table, a line for each run with its cards and its tick (%r)' % 
     bool(lines) and all(any(l.startswith(r['run'] + ' ') for l in lines) for r in runs))
 ok_('...and each run\'s time: stages', sum(1 for l in lines if ': time: ' in l) == 3)
 
+# --- --copy: a read's sensor copy and warp, the whole frame against lite's window
+#
+# Held to what it is for: both copies timed, the window the one PL.read_window
+# cuts, a good deal smaller than the frame, and nothing written.
+was = tree()
+done = subprocess.run([sys.executable, os.path.join(HERE, 'pi_bench.py'), '--copy', '--n', '2',
+                       '--json'], capture_output=True, text=True, env=env, timeout=300)
+eq('pi_bench --copy --json exits 0 (%s)' % (done.stderr or '').strip()[-200:],
+   done.returncode, 0)
+try:
+    cp = json.loads(done.stdout)
+except ValueError:
+    cp = {}
+crows = cp.get('rows') or []
+eq('--copy: the whole frame, then lite\'s window', [r.get('copy') for r in crows],
+   ['whole frame', 'lite window'])
+ok_('--copy: each timed, the copy and the warp (%r)' % crows,
+    crows and all(r.get('n') == 2 and isinstance(r.get('copyMs'), float)
+                  and isinstance(r.get('warpMs'), float) for r in crows))
+ok_('--copy: ...the window under half the frame\'s bytes, its shape the window\'s (%r)'
+    % (cp.get('window'),),
+    len(crows) == 2 and crows[1]['bytes'] * 2 < crows[0]['bytes']
+    and crows[1]['shape'][:2] == [cp['window'][3] - cp['window'][1],
+                                  cp['window'][2] - cp['window'][0]])
+eq('--copy: it wrote nothing in the repository',
+   sorted(p for p, v in tree().items() if was.get(p) != v), [])
+ok_('...and its table says both', len(B.copy_table(cp).splitlines()) == 3 if crows else False)
+
 print('FAILED: %d of %d' % (bad, ok + bad) if bad
       else '\nAll %d pi_bench smoke checks passed' % ok)
 sys.exit(1 if bad else 0)

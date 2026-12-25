@@ -100,7 +100,9 @@ class Request(object):
 
     def make_array(self, name):
         SENSOR['copies'] += 1
-        return self.cam.frame.copy()
+        got = self.cam.frame.copy()
+        SENSOR['bytes'] += got.nbytes
+        return got
 
     def sensor(self):
         """The main stream's buffer, rows padded past the picture as a real
@@ -120,7 +122,7 @@ class Request(object):
 
 # What the loop did with the sensor this run: make_array's copies, the passes
 # composed through MAPPER, and the newest preview buffer handed out.
-SENSOR = {'copies': 0, 'mapped': 0, 'lores': None, 'live': []}
+SENSOR = {'copies': 0, 'mapped': 0, 'lores': None, 'live': [], 'bytes': 0}
 
 
 class _Mapped(object):
@@ -142,6 +144,32 @@ class _Mapped(object):
 def MAPPER():
     """What scan_pi.sensor_mapper() answers on a Pi, for a FakeCam's requests."""
     return _Mapped
+
+
+class _Unmappable(object):
+    """A mapping that fails, as MappedArray can on a buffer it cannot map."""
+
+    def __init__(self, request, name):
+        pass
+
+    def __enter__(self):
+        raise OSError('no mapping here')
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _MisSized(_Mapped):
+    """A mapping that works, of a sensor frame two rows short of the size the
+    corners are measured in: as a main stream whose size the camera adjusted
+    would be (an OV5647 has no 2328x1748 mode)."""
+
+    def __enter__(self):
+        return _Mapped.__enter__(self)[:-2]
+
+
+def MISSIZED():
+    return _MisSized
 
 
 # A sensor's noise, as far as the stall watch can tell: the lowest bit of half
@@ -329,7 +357,7 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
         planners=None,
         freeze_at=None, stall_say=None, empty=None, noise=True, offer_dim=None,
         ring=1, stall_again=None, offer=None, real_look=None, found_for=None,
-        pi=None, dark_for=None, scenes=None, shake=None, mapped=True):
+        pi=None, dark_for=None, scenes=None, shake=None, mapped=True, lite=None):
     """Run main() with the reader answering texts_for_call(n, k) for frame k of
     read call n (1-based). `hang_from`: read calls from this one on never
     return — on the reader's thread only, with `hang_on_loop` False, so a read
@@ -373,7 +401,13 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
     `shake` there.
     `mapped`: the loop given a way onto the request's own sensor buffer
     (MAPPER), as picamera2 gives it on a Pi; False is a rig without one, where
-    every phone-view frame is make_array's copy. `order` in the result is each
+    every phone-view frame is make_array's copy, 'broken' one whose every
+    mapping raises, and 'missized' one that maps a frame two rows short of
+    the capture size. `lite`: True or False puts LITE=1 or LITE=0 in the
+    environment for the run (lite.py), None leaves it as it is. `framed` in
+    the result is each read handed over as the frames' shapes, how bright
+    each is (a frame kept past its buffer's release reads 0), the geometry's
+    corners, origin and sensor shape. `order` in the result is each
     read handed over, ('submit', whether the snapshot just before it was of
     that read's frame), and each snapshot written, ('snap', of the frame just
     handed over, composed on a live mapped buffer, made from the preview's own
@@ -473,9 +507,16 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
     # One reference each, not a list of frames: a run writes hundreds of
     # 12 MB pictures.
     last = {'read': None, 'snap': None}
+    framed = []
 
     def submit(self, frames, now, geom, meta=None):
         order.append(('submit', frames[0] is last['snap']))
+        q = getattr(geom, 'quad', None)
+        framed.append(dict(shapes=[tuple(f.shape) for f in frames],
+                           lit=[float(f[::16, ::16].mean()) for f in frames],
+                           quad=None if q is None else np.asarray(q, np.float64).tolist(),
+                           origin=getattr(geom, 'origin', None),
+                           sensor_shape=getattr(geom, 'sensor_shape', None)))
         last['read'] = frames[0]
         submitted[0] += 1
         skip_darks.append((bool(getattr(geom, 'whole', False)),
@@ -635,9 +676,14 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
         real_sleep(min(s, 0.01))
 
     time.sleep = bounded
-    SENSOR.update(copies=0, mapped=0, lores=None, live=[])
+    SENSOR.update(copies=0, mapped=0, lores=None, live=[], bytes=0)
     real_mapper, real_write = SP.sensor_mapper, SP.write_snapshot
-    SP.sensor_mapper = MAPPER if mapped else (lambda: None)
+    SP.sensor_mapper = (MAPPER if mapped is True else (lambda: _Unmappable)
+                        if mapped == 'broken' else MISSIZED if mapped == 'missized'
+                        else (lambda: None))
+    was_lite = os.environ.get('LITE')
+    if lite is not None:
+        os.environ['LITE'] = '1' if lite else '0'
 
     def write(frame, *a, **k):
         order.append(('snap', frame is last['read'],
@@ -674,6 +720,10 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
         SP.PHONE_HOLD, SP.GPS_HOLD, SP.GPS.Phone, SP.STALL_SAY, SP.STALL_AGAIN = was_holds
         SP.PiHealth = was_pi
         SP.sensor_mapper, SP.write_snapshot = real_mapper, real_write
+        if was_lite is None:
+            os.environ.pop('LITE', None)
+        else:
+            os.environ['LITE'] = was_lite
         if was_handoff is None:
             os.environ.pop(HO.ENV_DIR, None)
         else:
@@ -687,8 +737,9 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
                 logs=logs, alive=alive, dropoffs=dropoffs, verdicts=verdicts,
                 settings=said_settings, config=config, wholes=wholes, crops=crops,
                 raised=raised, handoff=handoff, finder=finder[0], skip_darks=skip_darks,
-                metas=metas, order=order,
-                sensor=dict(copies=SENSOR['copies'], mapped=SENSOR['mapped']))
+                metas=metas, order=order, framed=framed,
+                sensor=dict(copies=SENSOR['copies'], mapped=SENSOR['mapped'],
+                            bytes=SENSOR['bytes']))
 
 
 def _stall_note_age(handoff):
@@ -5074,6 +5125,120 @@ ok_('[mapped] the scene view is drawn from the preview buffer as handed over, no
     'copy of it (%d of %d preview snapshots)' % (sum(1 for o in _scn_prev if o[3]),
                                                  len(_scn_prev)),
     _scn_prev and all(o[3] for o in _scn_prev) and os.path.exists(_scene_snap))
+
+# --- lite's read crop: the phone's window of the sensor, not all of it --------
+#
+# Under lite a read copies only the window of the sensor frame the screen sits
+# in (PL.read_window), out of the request's own buffer (scan_pi.copy_window),
+# the paired frame by the same window before its request goes back, and the
+# read's Geometry carries the window's corner and the sensor's shape. Run here
+# both ways over the same camera and the REAL read (only the engine stubbed:
+# the card finder, the warp and the crops all work on these pixels), and held
+# to the same offers and rows, by parse rather than by pixel: the moved
+# corners are another homography, a level apart here and there.
+def _crop_until(rows, ann, calls):
+    return calls >= 8 and any(r.get('pay') == 14.48 for r in rows if not r.get('kind'))
+
+
+_crop_snap = os.path.join(tempfile.mkdtemp(), 'live.jpg')
+_crop = {}
+for _lt in (False, True):
+    _crop[_lt] = run(lambda n, k: '', real_look=(_EARLY_BOX, _EARLY_FOUND), offer=_EARLY_FRAME,
+                     config_extra=_EARLY_CFG, seconds=40.0, until=_crop_until, lite=_lt,
+                     extra_argv=['--snapshot', _crop_snap + ('.lite' if _lt else '.full')])
+_cf, _cl = _crop[False], _crop[True]
+
+
+def _pays(r):
+    return (sorted(set(x.get('pay') for x in r['rows'] if not x.get('kind'))),
+            sorted(set(a[1].get('pay') for a in r['announced'])),
+            sorted(set(v[1].get('crop_from') for v in r['verdicts']
+                       if v[0] and isinstance(v[0][1], dict) and v[0][1].get('pay'))))
+
+
+eq('[crop] lite and the full rig, over the same camera and the real read, write the same '
+   'rows, announce the same offers and say the same crop on the line (%r)' % (_pays(_cf),),
+   _pays(_cl), _pays(_cf))
+ok_('[crop] ...and that is the taller card, rescued by the finder in both (%d, %d asks)'
+    % (_cf['finder'], _cl['finder']),
+    14.48 in _pays(_cf)[0] and _cf['finder'] > 0 and _cl['finder'] > 0)
+_full_shape = (CAP[1], CAP[0], 3)
+eq('[crop] the full rig hands every read the whole sensor frame, with no origin',
+   sorted(set((tuple(sorted(set(f['shapes']))), f['origin'], f['sensor_shape'])
+              for f in _cf['framed'])), [(((_full_shape),), None, None)])
+_cwin = [(f, PL.read_window(f['quad'], CAP)) for f in _cl['framed']]
+ok_('[crop] lite hands every read its window, the size PL.read_window cuts from the very '
+    'corners the read froze, the origin that window\'s corner (%d reads, %r)'
+    % (len(_cwin), _cl['framed'][0]['shapes'] if _cl['framed'] else None),
+    _cwin and all(w is not None and f['origin'] == w[:2]
+                  and set(f['shapes']) == {(w[3] - w[1], w[2] - w[0], 3)}
+                  and f['sensor_shape'] == (CAP[1], CAP[0]) for f, w in _cwin))
+_cpairs = [f for f in _cl['framed'] if len(f['shapes']) == 2]
+ok_('[crop] ...the paired frame by the same window, copied before its request went back: '
+    'never the black a kept buffer reads after release (%d pairs, partner brightness %r)'
+    % (len(_cpairs), sorted(set(round(f['lit'][1]) for f in _cpairs))[:4]),
+    _cpairs and all(f['lit'][1] > 5 and f['shapes'][0] == f['shapes'][1] for f in _cpairs))
+ok_('[crop] ...and lite copied no whole frame for a read: %d make_array copies and %d '
+    'windows cut from the mapped buffer, against the full rig\'s %d copies (%.0f MB)'
+    % (_cl['sensor']['copies'], _cl['sensor']['mapped'], _cf['sensor']['copies'],
+       _cf['sensor']['bytes'] / 1e6),
+    _cl['sensor']['copies'] == 0 and _cf['sensor']['copies'] >= _cf['submitted'])
+# The picture: a read cut to the window is not what the live view is drawn
+# from — the scene view drawn off it would be the window alone, its outline
+# in the wrong place, and lite keeps ▣ Set box, drawn on that view. On a lite
+# read's pass the preview's whole field is composed instead.
+_lsnaps = [o for o in _cl['order'] if o[0] == 'snap']
+eq('[crop] lite composes no live view from a read\'s window, every one from the preview\'s '
+   'whole field (%d snapshots)' % len(_lsnaps),
+   (bool(_lsnaps), sum(1 for o in _lsnaps if o[1]), all(o[3] for o in _lsnaps)), (True, 0, True))
+ok_('[crop] ...where the full rig still draws a read\'s pass from its sensor frame',
+    any(o[0] == 'snap' and o[1] for o in _cf['order']))
+_lpic = cv2.imread(_crop_snap + '.lite')
+ok_('[crop] ...and the picture is the whole scene, the size the full rig\'s is (%r)'
+    % (None if _lpic is None else _lpic.shape,),
+    _lpic is not None and _lpic.shape == cv2.imread(_crop_snap + '.full').shape)
+# A buffer that cannot be mapped: the crop says so once and every read is the
+# whole frame again, the same answer read off it.
+_cb = run(lambda n, k: '', real_look=(_EARLY_BOX, _EARLY_FOUND), offer=_EARLY_FRAME,
+          config_extra=_EARLY_CFG, seconds=40.0, until=_crop_until, lite=True,
+          mapped='broken')
+eq('[crop] a buffer that will not map: lite falls back to the whole frame, said once (%r)'
+   % [l for l in _cb['logs'] if l.startswith('read crop:')][:1],
+   (len([l for l in _cb['logs'] if l.startswith('read crop:')]),
+    sorted(set(s for f in _cb['framed'] for s in f['shapes'])),
+    sorted(set(f['origin'] for f in _cb['framed']))), (1, [_full_shape], [None]))
+eq('[crop] ...and reads the same offers', _pays(_cb), _pays(_cf))
+# copy_window itself: the window as a copy of its own, out of the live
+# buffer; a frame of another size raises WindowMismatch, not the mapping's
+# own failure, so the loop can tell the two apart.
+_cwr = Request(type('C', (), {'frame': np.full((CAP[1], CAP[0], 3), 9, np.uint8)})())
+_cwg = SP.copy_window(_Mapped, _cwr, (64, 32, 160, 96), CAP)
+_cwr.release()
+eq('[crop] copy_window is the window, a copy that outlives its buffer\'s release',
+   (_cwg.shape, int(_cwg.min())), ((64, 96, 3), 9))
+_cwm = []
+for _mp in (_MisSized, _Unmappable):
+    try:
+        SP.copy_window(_mp, Request(_cwr.cam), (64, 32, 160, 96), CAP)
+        _cwm.append(None)
+    except Exception as e:
+        _cwm.append(isinstance(e, SP.WindowMismatch))
+eq('[crop] ...a frame two rows short says WindowMismatch, a mapping that fails does not',
+   _cwm, [True, False])
+# A main stream of another size than the corners' (the comment's OV5647
+# case): the crop turns itself off, said once, and the reads are the whole
+# frame again — but the buffer still maps, so the phone view goes on being
+# composed inside it, not a 12 MB copy a frame as before the mapping.
+_cms = _screen_run(40.0, seconds=4.0, lite=True, mapped='missized')
+_cms_logs = [l for l in _cms['logs'] if l.startswith(('read crop:', 'phone view:'))]
+ok_('[crop] a sensor frame of another size turns the crop off, said once, and leaves the '
+    'phone view on the mapping: %d mapped composes, %d copies for %d reads (%r)'
+    % (_cms['sensor']['mapped'], _cms['sensor']['copies'], _cms['submitted'], _cms_logs[:2]),
+    [l.split(':')[0] for l in _cms_logs] == ['read crop']
+    and 'WindowMismatch' in _cms_logs[0]
+    and _cms['sensor']['mapped'] > 10
+    and 0 < _cms['sensor']['copies'] <= 2 * _cms['submitted']
+    and all(f['origin'] is None for f in _cms['framed']))
 
 # --- a read the loop cannot act on ----------------------------------------
 # The reader's half of a read was guarded; the loop's half — settle, digest,

@@ -2346,6 +2346,130 @@ if TC.available():
         % (len(_seen['label']['waited']), _seen['label']['asks']),
         _seen['label']['waited'])
 
+# --- lite's read crop: a window of the sensor, read the same ------------------
+#
+# Under lite a read copies only the phone's part of the sensor frame
+# (PL.read_window, cut in scan_pi), and the read is told where that window sat
+# (Geometry.origin) and how big the whole frame was (Geometry.sensor_shape).
+# The window decides no pay; what is held here is that it cannot: it is
+# clamped, aligned, round every corner with room to spare, None (the whole
+# frame, as before) wherever there is nothing sound to cut by, and a read off
+# it gives the read off the whole frame its own parse.
+_SW = (2328, 1748)
+_q = [[804.0, 158.0], [1523.0, 158.0], [1523.0, 1717.0], [804.0, 1717.0]]
+eq('[window] the screen\'s box, a margin round it, each edge out to a multiple of 32',
+   PL.read_window(_q, _SW, 16, 32), (768, 128, 1568, 1748))
+eq('[window] ...clamped to the sensor where the margin would run past it',
+   PL.read_window([[2, 3], [400, 3], [400, 600], [2, 600]], _SW, 16, 32), (0, 0, 448, 640))
+eq('[window] ...and a quad partly off the sensor is cut to what is on it',
+   PL.read_window([[-50, -40], [300, -40], [300, 500], [-50, 500]], _SW, 16, 32),
+   (0, 0, 320, 544))
+eq('[window] align 1 is the box and the margin exactly',
+   PL.read_window([[100.5, 200.25], [300, 200.25], [300, 400], [100.5, 400]], _SW, 4, 1),
+   (96, 196, 305, 405))
+_w = PL.read_window(_q, _SW)
+ok_('[window] the defaults hold every corner, past the warp\'s one-pixel reach (%r)' % (_w,),
+    _w and all(_w[0] + 1 <= x <= _w[2] - 2 and _w[1] + 1 <= y <= _w[3] - 2
+               for x, y in _q if y < _SW[1] - 31))
+ok_('[window] ...on multiples of READ_ALIGN, or the sensor\'s own edge',
+    all(v % PL.READ_ALIGN == 0 or v in _SW for v in _w))
+for _name, _bad in (('no quad', None), ('three corners', [[0, 0], [10, 0], [10, 10]]),
+                    ('a corner that is not a number', [[0, 0], [float('nan'), 0], [9, 9], [0, 9]]),
+                    ('an infinite corner', [[0, 0], [float('inf'), 0], [9, 9], [0, 9]]),
+                    ('not numbers at all', 'abcd'),
+                    ('a point, not a screen', [[50, 50]] * 4),
+                    ('a line, not a screen', [[50, 50], [400, 50], [400, 51], [50, 51]]),
+                    ('wholly off to the left', [[-900, 10], [-100, 10], [-100, 900], [-900, 900]]),
+                    ('wholly below', [[10, 1800], [600, 1800], [600, 2400], [10, 2400]]),
+                    ('wholly to the right', [[2400, 10], [2900, 10], [2900, 900], [2400, 900]]),
+                    ('covering the whole sensor',
+                     [[-10, -10], [2400, -10], [2400, 1800], [-10, 1800]])):
+    eq('[window] %s: None, the whole frame copied as before' % _name,
+       PL.read_window(_bad, _SW), None)
+eq('[window] ...and a sensor of no size the same', PL.read_window(_q, (0, 0)), None)
+
+# The read's corners in the frame it was handed: the same object with no
+# origin (so the warp is the call it always was), moved with one.
+_g0 = PL.Geometry(quad=np.array(_q, np.float32))
+ok_('[window] no origin: the read warps by the very corners it froze',
+    PL.framed_quad(_g0) is _g0.quad)
+eq('[window] an origin moves them by the window\'s corner',
+   PL.framed_quad(PL.Geometry(quad=_q, origin=(768, 128))).tolist()[0], [36.0, 30.0])
+_s0 = PL.Scanner(quad=np.array(_q, np.float32))
+_gq = _s0.geometry(quad=None)
+eq('[window] Scanner.geometry freezes the corners it is handed, None among them',
+   (_gq.quad, _s0.geometry().quad is _s0.quad, _gq.origin, _gq.sensor_shape),
+   (None, True, None, None))
+# Why the sensor's shape rides with the window: the share of the quad the card
+# takes is measured against the frame, and against the window this quad runs
+# off it on every side.
+_wshape = (_w[3] - _w[1], _w[2] - _w[0])
+ok_('[window] measured against the window the card\'s share would move (%.3f vs %.3f)'
+    % (PL.card_share_of_quad(_q, _wshape), PL.card_share_of_quad(_q, TC.SENSOR)),
+    PL.touches_edge(_q, _wshape) and not PL.touches_edge(_q, TC.SENSOR))
+
+# ...and through a read: a squat screen (across x PHONE_ASPECT past its own
+# height) is where running off the frame changes the share, so a read handed
+# its window with the corner and no sensor shape would warp the card taller.
+_sq = [[700.0, 200.0], [1500.0, 200.0], [1500.0, 1600.0], [700.0, 1600.0]]
+_sqw = PL.read_window(_sq, _SW)
+_sqf = np.zeros((_sqw[3] - _sqw[1], _sqw[2] - _sqw[0], 3), np.uint8)
+_shares = []
+for _shape in ((_SW[1], _SW[0]), None):
+    _gs = PL.Scanner(quad=np.array(_sq, np.float32)).geometry(origin=_sqw[:2],
+                                                               sensor_shape=_shape)
+    PL.Scanner(quad=np.array(_sq, np.float32))._look(_sqf, 1000.0, _gs)
+    _shares.append(round(_gs.card_share, 3))
+eq('[window] a read of the window measures the card\'s share against the sensor, as the '
+   'whole frame\'s read does, where the window\'s own shape would move it',
+   _shares, [round(PL.card_share_of_quad(_sq, (_SW[1], _SW[0])), 3),
+             round(PL.card_share_of_quad(_sq, _sqf.shape), 3)])
+ok_('[window] ...and it would have moved (%r)' % _shares, _shares[0] != _shares[1])
+
+if TC.available():
+    def _cropped(frame, quad):
+        w = PL.read_window(quad, (frame.shape[1], frame.shape[0]))
+        return frame[w[1]:w[3], w[0]:w[2]].copy(), w
+
+    _same = []
+    for _label, _scr, _bx, _wd, _seed in (
+            ('uber card, centred box', TC.uberx_screen(), None, 720, 1),
+            ('taller card, the finder', TC.early_look_screen(), BOX, 720, 1),
+            ('dd stores in shadow, evened', TC.degrade(TC.dd_stores_screen(), 'shadow'),
+             TC.BOX_DD_PAY, 680, 2),
+            ('narrow mount', TC.uberx_screen(), None, 600, 1)):
+        _frame, _quad = mounted(_scr, _wd, _seed)
+        _win, _wnd = _cropped(_frame, _quad)
+
+        def _scan():
+            if _bx is None:
+                return PL.Scanner(quad=_quad)
+            return PL.Scanner(quad=_quad, roi=list(_bx), card_share=_bx[3])
+
+        _sf, _sc = _scan(), _scan()
+        _gf = _sf.geometry()
+        _gc = _sc.geometry(quad=_quad, origin=_wnd[:2], sensor_shape=_frame.shape[:2])
+        _full = _sf._look(_frame, 1000.0, _gf)
+        _crop = _sc._look(_win, 1000.0, _gc)
+        _keys = ('pay', 'miles', 'minutes', 'deliverBy', 'complete')
+        _pf = tuple((_full.get('parsed') or {}).get(k) for k in _keys)
+        _pc = tuple((_crop.get('parsed') or {}).get(k) for k in _keys)
+        eq('[window] %s: the window reads the whole frame\'s parse (%r)' % (_label, _pf), _pc, _pf)
+        eq('[window] %s: ...measured to the same card share and warp height' % _label,
+           (_gc.card_share, _gc.read_height), (_gf.card_share, _gf.read_height))
+        eq('[window] %s: ...through the same crop' % _label,
+           (_crop.get('cropFrom'), _crop.get('crop')), (_full.get('cropFrom'), _full.get('crop')))
+        _a = PL.warp(_frame, _quad, _gf.read_height).astype(np.int16)
+        _b = PL.warp(_win, PL.framed_quad(_gc), _gf.read_height).astype(np.int16)
+        _same.append((_label, _a.shape == _b.shape, int(np.abs(_a - _b).max())))
+        ok_('[window] %s: a copy of %.1f MB, not %.1f' % (_label, _win.nbytes / 1e6,
+                                                         _frame.nbytes / 1e6),
+            _win.nbytes < _frame.nbytes * 0.45)
+    # Near, not equal: the moved quad's homography is another matrix, and
+    # warpPerspective's fixed-point sampling may land a level or two apart.
+    ok_('[window] the straightened screens agree to a few levels, the same size (%r)' % _same,
+        all(sh and d <= 4 for _, sh, d in _same))
+
 print(('\n%d passed, %d FAILED' % (ok, bad)) if bad
       else '\nAll %d pipeline checks passed' % ok)
 sys.exit(1 if bad else 0)

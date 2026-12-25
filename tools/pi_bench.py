@@ -7,6 +7,8 @@
     python3 tools/pi_bench.py --busy       # paired reads with the rig's other
                                            # work beside them (service STOPPED;
                                            # see "busy" below), ~2.5 min
+    python3 tools/pi_bench.py --copy       # a read's sensor copy and warp, the
+                                           # whole frame against lite's window
 
 Every figure this project has printed for what a read costs ON THE PI has
 been an estimate or a number off the development box: unsure_payout's "about
@@ -583,6 +585,51 @@ def busy_table(res):
     return '\n'.join(lines)
 
 
+# --- copy: what lite's read crop saves, before the engine sees anything --------
+#
+# Under lite a read copies only the phone's window of the sensor frame
+# (PL.read_window; scan_pi.copy_window) instead of all 12.2 MB, twice for a
+# paired read. What that saves is memory traffic and what the read holds alive,
+# not the engine's time, so it is timed apart from the reads above: the copy
+# and the warp to the height a read is warped to, off the whole frame and off
+# the window, N of each. The copy here is out of an ordinary array, where the
+# rig's is out of the camera's mapped buffer (rows padded past the picture),
+# so on the Pi read it as which way and roughly how far, not the rig's own
+# figure; the 24 MB a slow read holds becomes `bytes` x 2 either way.
+def copy_cost(n):
+    whole = frame(TC.uberx_screen())
+    q = quad()
+    win = PL.read_window(q, (whole.shape[1], whole.shape[0]))
+    height = PL.Scanner(quad=q).geometry().read_height
+    moved = PL.framed_quad(PL.Geometry(quad=q, origin=win[:2]))
+    rows = []
+    for name, cut, corners in (
+            ('whole frame', lambda: whole.copy(), q),
+            ('lite window', lambda: whole[win[1]:win[3], win[0]:win[2]].copy(), moved)):
+        copy_ms, warp_ms = [], []
+        for _ in range(n):
+            t = time.perf_counter()
+            got = cut()
+            t1 = time.perf_counter()
+            PL.warp(got, corners, height)
+            copy_ms.append((t1 - t) * 1000.0)
+            warp_ms.append((time.perf_counter() - t1) * 1000.0)
+        rows.append({'copy': name, 'shape': list(got.shape), 'bytes': int(got.nbytes), 'n': n,
+                     'copyMs': round(statistics.median(copy_ms), 2),
+                     'warpMs': round(statistics.median(warp_ms), 2)})
+    return {'n': n, 'window': list(win), 'readHeight': height, 'rows': rows}
+
+
+def copy_table(res):
+    lines = ['pi_bench --copy: a read\'s sensor copy and warp to %dpx, median of %d, ms'
+             % (res['readHeight'], res['n'])]
+    for r in res['rows']:
+        lines.append('%-12s %5dx%-5d %6.1f MB  copy %7.2f  warp %7.2f'
+                     % (r['copy'], r['shape'][1], r['shape'][0], r['bytes'] / 1e6,
+                        r['copyMs'], r['warpMs']))
+    return '\n'.join(lines)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--n', type=int, default=5, help='reads of each kind (default 5)')
@@ -600,6 +647,9 @@ def main(argv=None):
     ap.add_argument('--view', choices=('scene', 'screen', 'none'), default='scene',
                     help='--busy: the live view composed beside the reads (default scene, '
                          '30/s off the preview; screen is the phone view, 15/s off the sensor)')
+    ap.add_argument('--copy', action='store_true',
+                    help='time a read\'s sensor copy and warp, the whole frame against lite\'s '
+                         'window (PL.read_window)')
     for flag, what in (('label', 'the map label asks'), ('band', 'the map band'),
                        ('spare', 'the spare threads'), ('pair', 'the paired frame')):
         ap.add_argument('--no-' + flag, action='store_true', help='--busy: without ' + what)
@@ -611,6 +661,10 @@ def main(argv=None):
     if not TC.available():
         sys.exit('pi_bench: no PIL or no usable font here, so no screen can be drawn '
                  '(rpi/testcards.py)')
+    if args.copy:
+        res = copy_cost(args.n)
+        print(json.dumps(res) if args.json else copy_table(res))
+        return 0
     if args.busy:
         # NOT niced, unlike the table: the stand-in loop is the camera loop,
         # at the rig's own priority, and the spare threads renice themselves

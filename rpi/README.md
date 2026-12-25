@@ -9558,6 +9558,20 @@ niced, unlike the table — the stand-in is the camera loop — so stop the
 service first. Writes nothing in the repository (a temporary folder for the
 live view and the bands, removed after).
 
+**What lite's read crop saves before the engine sees anything**:
+
+```sh
+python3 tools/pi_bench.py --copy        # a second or two
+```
+
+The read's sensor copy and its warp to the read height, off the whole
+2328x1748 frame and off the window lite copies instead (`PL.read_window`: the
+screen's box, a 16 px margin, edges on multiples of 32), median of `--n`.
+The copy here is out of an ordinary array where the rig's is out of the
+camera's mapped buffer, so on the Pi it says which way and roughly how far.
+On the development box: 12.2 MB in 1.0 ms against 3.4 MB in 0.3 ms, the warp
+2.7 against 2.3 ms.
+
 If reads fail in the car but the preview looked fine, the usual causes are, in
 order: glare across the card, exposure too short (raise `--exposure`; below
 ~10000µs OLED dimming shows as dark bands), and focus (`--lens`, in dioptres —
@@ -9730,9 +9744,10 @@ python3 rpi/test_twin_parity.py # 27212 on both parsers' WHOLE answers being
 python3 rpi/test_accumulate.py  # 322 on merging readings across frames, on a
                                 #     recovered leg staying recovered, and on
                                 #     one address read twice staying one place
-python3 rpi/test_pipeline.py    # 280 on where to look, how big, what to log,
-                                #     and the two pictures the live view sends
-python3 rpi/test_cardfind.py    #  45 on finding a card taller than the card
+python3 rpi/test_pipeline.py    # 426 on where to look, how big, what to log,
+                                #     the two pictures the live view sends, and
+                                #     lite's window of the sensor read the same
+python3 rpi/test_cardfind.py    #  85 on finding a card taller than the card
                                 #     box from its button up, and on every
                                 #     reason it gives for not being sure
 python3 rpi/test_exposure.py    # 192 on flicker, brightness, gain and
@@ -9762,7 +9777,7 @@ python3 rpi/test_cropbox.py     #  42 on a box drawn by hand
 python3 rpi/test_money.py       # 255 from a picture of a card to a $/hour,
                                 #     and on a rate with no running cost off
                                 #     it never earning an ACCEPT
-python3 rpi/test_scan_pi.py     # 575 on the loop that holds the camera, on
+python3 rpi/test_scan_pi.py     # 883 on the loop that holds the camera, on
                                 #     which live view it is being asked for,
                                 #     and on one card being named once however
                                 #     many times it is read
@@ -9792,7 +9807,7 @@ python3 rpi/test_handoff.py     #   76 on the three files the browser and the
 python3 rpi/test_service.py     #  58 on the systemd units BOTH installers
                                 #     write, asking systemd itself whether an
                                 #     environment assignment survived
-python3 rpi/test_lite.py        # 1346 on the lite edition (lite/README.md): every
+python3 rpi/test_lite.py        # 1350 on the lite edition (lite/README.md): every
                                 #     door its switch shuts, checked shut with it
                                 #     and open without; no NucBox question asked;
                                 #     the verdict still arriving; and its card
@@ -9884,10 +9899,11 @@ node tests/streets.test.js      # 106 on the NucBox's street index, from a
                                 #     another, corners at a shared node and at a
                                 #     bridge, a dual carriageway as one corner,
                                 #     and a stretch cut at the box's edge
-python3 rpi/test_loop.py        # 401 on the scan loop re-telling a card once
+python3 rpi/test_loop.py        # 551 on the scan loop re-telling a card once
                                 #     the rest of it arrives, going quiet when
-                                #     a read never returns, and saying so when
-                                #     a button press is refused
+                                #     a read never returns, saying so when a
+                                #     button press is refused, and lite's read
+                                #     crop giving the full rig's offers
 python3 tools/test_autoupdate.py    # 177 on the update on a real git: a shift,
                                     #     a dirty tree, a diverged branch, the
                                     #     lock and a dependency change each a
