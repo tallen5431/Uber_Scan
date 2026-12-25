@@ -1879,7 +1879,9 @@ def sensor_mapper():
     sensor_view makes it, valid for as long as the `with` lasts: no copy, and
     nothing valid after it, because the buffer goes back to the camera on the
     request's release. The loop composes the phone view inside one (see the
-    call site); every other user of the sensor frame keeps make_array's copy.
+    call site), and lite's read crop copies its window inside one
+    (copy_window), before the request is released; every other user of the
+    sensor frame keeps make_array's copy.
     A function, so the suites — which have no picamera2 — can hand the loop
     one of their own.
     """
@@ -1897,19 +1899,25 @@ def sensor_mapper():
     return mapper
 
 
+class WindowMismatch(ValueError):
+    """The sensor frame is not the size the read's corners are measured in:
+    the window cannot be cut from it, though the buffer maps."""
+
+
 def copy_window(mapper, request, window, sensor_wh):
     """The read's window (PL.read_window: x0, y0, x1, y1) of `request`'s
     sensor frame, as a copy of its own: copied INSIDE the mapping, because the
     buffer goes back to the camera on the request's release and a view kept
     past it reads whatever the camera writes there next (the suites' fake
     wipes it to black). A sensor frame that is not `sensor_wh` — the size the
-    quad's corners are measured in — raises, and the caller copies the whole
-    frame as before."""
+    quad's corners are measured in — raises WindowMismatch, and the caller
+    copies the whole frame as before; that says nothing against the mapping
+    itself, which the phone view goes on using."""
     x0, y0, x1, y1 = window
     with mapper(request, 'main') as view:
         if tuple(view.shape[:2]) != (int(sensor_wh[1]), int(sensor_wh[0])):
-            raise ValueError('the sensor frame is %dx%d, the corners are in %dx%d'
-                             % (view.shape[1], view.shape[0], sensor_wh[0], sensor_wh[1]))
+            raise WindowMismatch('the sensor frame is %dx%d, the corners are in %dx%d'
+                                 % (view.shape[1], view.shape[0], sensor_wh[0], sensor_wh[1]))
         return view[y0:y1, x0:x1].copy()
 
 
@@ -9392,8 +9400,14 @@ def main():
         last_snapshot = now
 
     # The phone view's way onto the camera's own buffer (sensor_mapper), or
-    # None, and then every phone-view frame is a copy as it always was.
+    # None, and then every phone-view frame is a copy as it always was. Lite's
+    # read crop uses it too, and has a switch of its own, `crop_ok`: a sensor
+    # frame of another size than the corners' (WindowMismatch) turns off the
+    # crop alone, because the buffer still maps and the phone view composed
+    # inside it is the 12 MB copy per frame the mapping was made to save
+    # (10 Dec 2026). Only a mapping that raises turns off both.
     map_sensor = sensor_mapper()
+    crop_ok = True
 
     def hand_over(frame, now, backstop, quad, window):
         """A read due on this frame handed to the reader: the partner frame
@@ -9404,7 +9418,7 @@ def main():
         for the whole frame): the partner is cut by that same window and the
         read's Geometry freezes that same quad, so the frame, its partner and
         the corners they are warped against are one measurement."""
-        nonlocal frames, screen_auto, last_card_read, looked, map_sensor
+        nonlocal frames, screen_auto, last_card_read, looked, map_sensor, crop_ok
         # A verdict needs two reads that agree, so when one is due, take
         # the frame after it as well and read both at once. The sensor is
         # already producing them 33ms apart, and two reads together cost
@@ -9430,9 +9444,11 @@ def main():
                         partner = copy_window(map_sensor, partner_request, window,
                                               capture_size)
                     except Exception as e:
-                        map_sensor = None
-                        log('read crop: the partner frame\'s buffer could not be '
-                            'mapped (%s: %s); copying whole frames as before'
+                        crop_ok = False
+                        if not isinstance(e, WindowMismatch):
+                            map_sensor = None
+                        log('read crop: the partner frame\'s window could not be '
+                            'cut (%s: %s); copying whole frames as before'
                             % (type(e).__name__, e))
                 if partner is None:
                     partner = partner_request.make_array('main')
@@ -9894,8 +9910,9 @@ def main():
                 # from two moments (the tracker eases them every 0.4 s). Under
                 # lite a read copies only that window of the sensor frame
                 # (PL.read_window: the screen's bounding box, a margin and an
-                # aligned edge), not all of it: about 4 MB for a phone 700 px
-                # across instead of 12.2, twice for a paired read, and a
+                # aligned edge), not all of it: 3.4 MB for a phone 680 px
+                # across and 3.9 MB for one 720 px (tools/pi_bench.py --copy)
+                # instead of 12.2, twice for a paired read, and a
                 # third of the 24 MB a slow read holds alive while it runs on a
                 # Zero 2 W. The preview stream, and with it the tracker, the
                 # motion gate, the gain, the stall watch and the scene view the
@@ -9906,10 +9923,11 @@ def main():
                 # the VC4 boards lite runs on, ScalerCrop crops the preview
                 # stream too, which blinds the tracker (detect_screen_quad
                 # refuses a screen over 90% of its frame, and cannot find one
-                # outside it); a new main size is a camera reconfigure, over
-                # 1.5 s blind on every re-lock or drawn box; and the IMX519's
-                # smaller modes cut the field (start_camera). What this leaves
-                # alone is the camera's own four 12.2 MB buffers
+                # outside it); a new main size is a camera reconfigure (stop,
+                # configure, start), the reader blind for as long as that takes
+                # on every re-lock or drawn box — not timed on a Pi here; and
+                # the IMX519's smaller modes cut the field (start_camera). What
+                # this leaves alone is the camera's own four 12.2 MB buffers
                 # (CAMERA_BUFFERS): fewer of them is a later step, measured on a
                 # Zero, with Repeats' look-back, which is tied to their number.
                 # The OV5647's capture size is a question of its own (it has no
@@ -9918,7 +9936,7 @@ def main():
                 read_quad = scanner.quad
                 window = None
                 crop_read = lite and do_read
-                if crop_read and map_sensor is not None:
+                if crop_read and crop_ok and map_sensor is not None:
                     window = PL.read_window(read_quad, capture_size)
                 if want_sensor and not do_read and map_sensor is not None:
                     try:
@@ -9941,10 +9959,12 @@ def main():
                         try:
                             frame = copy_window(map_sensor, request, window, capture_size)
                         except Exception as e:
-                            map_sensor, window = None, None
-                            log('read crop: the camera\'s buffer could not be '
-                                'mapped (%s: %s); copying whole frames as before'
-                                % (type(e).__name__, e))
+                            crop_ok, window = False, None
+                            if not isinstance(e, WindowMismatch):
+                                map_sensor = None
+                            log('read crop: the window could not be cut from the '
+                                'camera\'s buffer (%s: %s); copying whole frames '
+                                'as before' % (type(e).__name__, e))
                     if frame is None:
                         frame = request.make_array('main')
                     if not lite:

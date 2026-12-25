@@ -152,11 +152,18 @@ eq('...keeps no full frame between reads under it, and the full rig does',
 # its partner's and nowhere else, from the one quad the read's Geometry
 # freezes. The full rig's window is None, so its reads copy as they did.
 ok_('...copies only the phone\'s window for a read under it, and the full rig the whole frame',
-    re.search(r'\n\s*crop_read = lite and do_read\n\s*if crop_read and map_sensor is not None:'
+    re.search(r'\n\s*crop_read = lite and do_read\n\s*if crop_read and crop_ok and map_sensor is not None:'
               r'\n\s*window = PL\.read_window\(read_quad, capture_size\)\n', _sp))
 eq('...and that is the one window there is, cut at the read\'s copy and its partner\'s',
    (len(re.findall(r'PL\.read_window\(', _sp)), len(re.findall(r'copy_window\(map_sensor', _sp)),
     len(re.findall(r'\bcrop_read\b', _sp))), (1, 2, 2))
+# A sensor frame of another size than the corners' turns off the crop alone
+# (crop_ok), at both copy sites: the phone view keeps composing inside the
+# mapping, which only a mapping that raises turns off.
+eq('...and a frame of another size turns off the crop alone, the mapping only when it raises',
+   (len(re.findall(r'crop_ok(?:, window)? = False(?:, None)?\n\s*if not isinstance\(e, '
+                   r'WindowMismatch\):\n\s*map_sensor = None\n', _sp)),
+    len(re.findall(r'raise WindowMismatch\(', _sp))), (2, 1))
 ok_('...from the quad the read freezes, read off the Scanner once',
     re.search(r'\n\s*read_quad = scanner\.quad\n', _sp)
     and 'hand_over(frame, now, backstop, read_quad, window)' in _sp

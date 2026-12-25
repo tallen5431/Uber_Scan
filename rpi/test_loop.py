@@ -159,6 +159,19 @@ class _Unmappable(object):
         return False
 
 
+class _MisSized(_Mapped):
+    """A mapping that works, of a sensor frame two rows short of the size the
+    corners are measured in: as a main stream whose size the camera adjusted
+    would be (an OV5647 has no 2328x1748 mode)."""
+
+    def __enter__(self):
+        return _Mapped.__enter__(self)[:-2]
+
+
+def MISSIZED():
+    return _MisSized
+
+
 # A sensor's noise, as far as the stall watch can tell: the lowest bit of half
 # the pixels flipped, a different half on every capture.
 #
@@ -388,8 +401,9 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
     `shake` there.
     `mapped`: the loop given a way onto the request's own sensor buffer
     (MAPPER), as picamera2 gives it on a Pi; False is a rig without one, where
-    every phone-view frame is make_array's copy, and 'broken' one whose every
-    mapping raises. `lite`: True or False puts LITE=1 or LITE=0 in the
+    every phone-view frame is make_array's copy, 'broken' one whose every
+    mapping raises, and 'missized' one that maps a frame two rows short of
+    the capture size. `lite`: True or False puts LITE=1 or LITE=0 in the
     environment for the run (lite.py), None leaves it as it is. `framed` in
     the result is each read handed over as the frames' shapes, how bright
     each is (a frame kept past its buffer's release reads 0), the geometry's
@@ -665,7 +679,8 @@ def run(texts_for_call, extra_argv=(), seconds=12.0, until=None, health_every=No
     SENSOR.update(copies=0, mapped=0, lores=None, live=[], bytes=0)
     real_mapper, real_write = SP.sensor_mapper, SP.write_snapshot
     SP.sensor_mapper = (MAPPER if mapped is True else (lambda: _Unmappable)
-                        if mapped == 'broken' else (lambda: None))
+                        if mapped == 'broken' else MISSIZED if mapped == 'missized'
+                        else (lambda: None))
     was_lite = os.environ.get('LITE')
     if lite is not None:
         os.environ['LITE'] = '1' if lite else '0'
@@ -5193,6 +5208,37 @@ eq('[crop] a buffer that will not map: lite falls back to the whole frame, said 
     sorted(set(s for f in _cb['framed'] for s in f['shapes'])),
     sorted(set(f['origin'] for f in _cb['framed']))), (1, [_full_shape], [None]))
 eq('[crop] ...and reads the same offers', _pays(_cb), _pays(_cf))
+# copy_window itself: the window as a copy of its own, out of the live
+# buffer; a frame of another size raises WindowMismatch, not the mapping's
+# own failure, so the loop can tell the two apart.
+_cwr = Request(type('C', (), {'frame': np.full((CAP[1], CAP[0], 3), 9, np.uint8)})())
+_cwg = SP.copy_window(_Mapped, _cwr, (64, 32, 160, 96), CAP)
+_cwr.release()
+eq('[crop] copy_window is the window, a copy that outlives its buffer\'s release',
+   (_cwg.shape, int(_cwg.min())), ((64, 96, 3), 9))
+_cwm = []
+for _mp in (_MisSized, _Unmappable):
+    try:
+        SP.copy_window(_mp, Request(_cwr.cam), (64, 32, 160, 96), CAP)
+        _cwm.append(None)
+    except Exception as e:
+        _cwm.append(isinstance(e, SP.WindowMismatch))
+eq('[crop] ...a frame two rows short says WindowMismatch, a mapping that fails does not',
+   _cwm, [True, False])
+# A main stream of another size than the corners' (the comment's OV5647
+# case): the crop turns itself off, said once, and the reads are the whole
+# frame again — but the buffer still maps, so the phone view goes on being
+# composed inside it, not a 12 MB copy a frame as before the mapping.
+_cms = _screen_run(40.0, seconds=4.0, lite=True, mapped='missized')
+_cms_logs = [l for l in _cms['logs'] if l.startswith(('read crop:', 'phone view:'))]
+ok_('[crop] a sensor frame of another size turns the crop off, said once, and leaves the '
+    'phone view on the mapping: %d mapped composes, %d copies for %d reads (%r)'
+    % (_cms['sensor']['mapped'], _cms['sensor']['copies'], _cms['submitted'], _cms_logs[:2]),
+    [l.split(':')[0] for l in _cms_logs] == ['read crop']
+    and 'WindowMismatch' in _cms_logs[0]
+    and _cms['sensor']['mapped'] > 10
+    and 0 < _cms['sensor']['copies'] <= 2 * _cms['submitted']
+    and all(f['origin'] is None for f in _cms['framed']))
 
 # --- a read the loop cannot act on ----------------------------------------
 # The reader's half of a read was guarded; the loop's half — settle, digest,

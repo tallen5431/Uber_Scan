@@ -2240,7 +2240,13 @@ def framed_quad(geom):
     the window's corner. The homography of a moved quad is a different matrix
     and warpPerspective's fixed-point sampling can land a level apart on a
     pixel here and there; the suites hold lite's crop to the same parses, not
-    the same pixels."""
+    the same pixels. Refused (the review of 25 Dec 2026): warping the window
+    by the sensor quad's own matrix times a translation by the origin, in
+    float64, so the two would match. Over 30 random 1,400 px mounts on noise
+    it changed nothing worth a second code path: 10,450 pixels a level apart
+    against the moved quad's 10,578 (0.05% of either), the worst one level
+    in both — warpPerspective quantises each source position to 1/32 px, and
+    an origin's worth of float64 lands it across that step either way."""
     origin = getattr(geom, 'origin', None)
     if origin is None:
         return geom.quad

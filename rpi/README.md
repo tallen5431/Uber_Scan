@@ -9746,7 +9746,7 @@ python3 rpi/test_accumulate.py  # 322 on merging readings across frames, on a
 python3 rpi/test_pipeline.py    # 426 on where to look, how big, what to log,
                                 #     the two pictures the live view sends, and
                                 #     lite's window of the sensor read the same
-python3 rpi/test_cardfind.py    #  45 on finding a card taller than the card
+python3 rpi/test_cardfind.py    #  85 on finding a card taller than the card
                                 #     box from its button up, and on every
                                 #     reason it gives for not being sure
 python3 rpi/test_exposure.py    # 192 on flicker, brightness, gain and
@@ -9776,7 +9776,7 @@ python3 rpi/test_cropbox.py     #  42 on a box drawn by hand
 python3 rpi/test_money.py       # 255 from a picture of a card to a $/hour,
                                 #     and on a rate with no running cost off
                                 #     it never earning an ACCEPT
-python3 rpi/test_scan_pi.py     # 575 on the loop that holds the camera, on
+python3 rpi/test_scan_pi.py     # 883 on the loop that holds the camera, on
                                 #     which live view it is being asked for,
                                 #     and on one card being named once however
                                 #     many times it is read
@@ -9806,7 +9806,7 @@ python3 rpi/test_handoff.py     #   76 on the three files the browser and the
 python3 rpi/test_service.py     #  58 on the systemd units BOTH installers
                                 #     write, asking systemd itself whether an
                                 #     environment assignment survived
-python3 rpi/test_lite.py        # 1343 on the lite edition (lite/README.md): every
+python3 rpi/test_lite.py        # 1344 on the lite edition (lite/README.md): every
                                 #     door its switch shuts, checked shut with it
                                 #     and open without; no NucBox question asked;
                                 #     the verdict still arriving; and its card
@@ -9885,7 +9885,7 @@ node tests/streets.test.js      # 106 on the NucBox's street index, from a
                                 #     another, corners at a shared node and at a
                                 #     bridge, a dual carriageway as one corner,
                                 #     and a stretch cut at the box's edge
-python3 rpi/test_loop.py        # 548 on the scan loop re-telling a card once
+python3 rpi/test_loop.py        # 551 on the scan loop re-telling a card once
                                 #     the rest of it arrives, going quiet when
                                 #     a read never returns, saying so when a
                                 #     button press is refused, and lite's read
