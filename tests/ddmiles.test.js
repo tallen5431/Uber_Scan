@@ -99,10 +99,17 @@ ok('...unless the order\'s pickup pin agrees', D.confirmed({ pickupLine: '12 Vos
    { lat: DOOR.lat + 0.001, lon: DOOR.lon }));
 ok('...and a pin a mile away does not', !D.confirmed({}, DOOR, { lat: DOOR.lat + 0.015, lon: DOOR.lon }));
 
-eq('a sole order is measured', D.soleWhyNot({ app: 'doordash', with: null, links: {}, drive: { from: 'took' } }), null);
-eq('one taken with another in the car is not', D.soleWhyNot({ app: 'doordash', with: ['h1'] }), 'with');
-eq('an add-on is not', D.soleWhyNot({ app: 'doordash', links: { addon: true } }), 'addon');
-eq('an odometer counted from a restart is not', D.soleWhyNot({ app: 'doordash', drive: { from: 'restart' } }), 'restart');
+eq('a sole order is measured', D.soleWhyNot({ app: 'doordash', how: 'drop', with: null, links: {}, drive: { from: 'took' } }), null);
+eq('one taken with another in the car is not', D.soleWhyNot({ app: 'doordash', how: 'drop', with: ['h1'] }), 'with');
+eq('an add-on is not', D.soleWhyNot({ app: 'doordash', how: 'drop', links: { addon: true } }), 'addon');
+eq('an odometer counted from a restart is not', D.soleWhyNot({ app: 'doordash', how: 'drop', drive: { from: 'restart' } }), 'restart');
+['expiry', 'replaced', 'untick', 'boot', 'screen', 'page', undefined].forEach(function (how) {
+  eq('an order that ended by ' + how + ' measures nothing (server.js ORDER_DELIVERY_ENDS)',
+     D.soleWhyNot({ app: 'doordash', how: how, drive: { from: 'took' } }), 'end');
+});
+['gps', 'chooser'].forEach(function (how) {
+  eq('an order delivered by ' + how + ' is measured', D.soleWhyNot({ app: 'doordash', how: how }), null);
+});
 ok('the GPS\'s own end is an end', D.gpsEnded({ how: 'gps' }));
 ok('...and a Drop the watch finished at the door', D.gpsEnded({ how: 'drop', finish: 'door' }));
 ok('...but not a bare press', !D.gpsEnded({ how: 'drop' }));
@@ -212,11 +219,11 @@ eq('one shape, deciding: its verdict overall', same.verdict.verdict, 'A');
     { kind: 'order', offer: 'o-sole', app: 'doordash', with: null, links: { addon: false },
       pickups: [{ at: STORE }], dropoff: { at: END, armed: true }, how: 'gps',
       drive: { miles: 8.1, toPickup: 2.4, from: 'took' }, times: { took: 1767000060000, ended: 1767001800000 } },
-    { kind: 'order', offer: 'o-with', app: 'doordash', with: ['h0'], links: {}, pickups: [{ at: STORE }],
+    { kind: 'order', offer: 'o-with', app: 'doordash', with: ['h0'], links: {}, how: 'drop', pickups: [{ at: STORE }],
       drive: { miles: 8, toPickup: 2, from: 'took' } },
-    { kind: 'order', offer: 'o-addon', app: 'doordash', with: null, links: { addon: true }, pickups: [{ at: STORE }],
+    { kind: 'order', offer: 'o-addon', app: 'doordash', with: null, links: { addon: true }, how: 'drop', pickups: [{ at: STORE }],
       drive: { miles: 8, toPickup: 2, from: 'took' } },
-    { kind: 'order', offer: 'o-far2', app: 'doordash', with: ['h9'], links: {}, pickups: [{ at: far }],
+    { kind: 'order', offer: 'o-far2', app: 'doordash', with: ['h9'], links: {}, how: 'drop', pickups: [{ at: far }],
       drive: { miles: 9, toPickup: 8, from: 'took' } },
   ];
   var asked = { place: [], road: [] };

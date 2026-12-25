@@ -2314,7 +2314,13 @@
     body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict:not(:has(#warn:not([hidden])))
       .wayline:has(> .adds) { flex-wrap: wrap; }
     body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict:not(:has(#warn:not([hidden])))
-      .wayline > .adds { flex-basis: 100%; white-space: normal; text-align: center; }
+      .wayline > .adds { flex-basis: 100%; text-align: center; }
+    /* ...one row, not three: a refusal's `.more` broke onto a row of its own
+       before the wrap (flex lines break on max-content), and ADDS wrapped
+       again inside itself, 38 px over the 1024x600 card. The more ellipsizes
+       on the call's row; ADDS ellipsizes at its own end. */
+    body.bigmap #app:has(#liveMap:not([hidden])) > .live #verdict:not(:has(#warn:not([hidden])))
+      .wayline:has(> .adds) > .more { flex: 1 1 0; max-width: max-content; }
     /* The caption's words keep left of the card, which sits over its right
        end: a sentence under the card is a figure nobody can read. Opened or
        closed, chipped or not. */
@@ -8242,7 +8248,7 @@
   // not re-draw forty times, and so an answer that arrives after the driver
   // has moved on is thrown away rather than pinned under the new card's
   // heading.
-  var mapFor = null;
+  var mapFor = null, mapForCard = null;
   var mapBusy = false;
 
   /* WHEN the view is fitted to the pins: for a new card, and on ⛶ Map, and
@@ -8388,10 +8394,16 @@
     var out = { r: 0, b: 0 };
     if (!mapKey.hidden && mapKey.offsetHeight) out.b = mapKey.offsetHeight + 18;
     if (!document.body.classList.contains('bigmap')) return out;
+    // The class is the stored choice, not the layout: a phone that pressed
+    // the switch in landscape keeps it upright, where the card is ABOVE the
+    // map, and counting that as cover padded the fit by the map's whole
+    // width (Leaflet's zoom went to NaN, every pin off the glass). The cover
+    // is the stylesheet's own condition, BIG_MEDIA, or none.
+    if (!(window.matchMedia && window.matchMedia(BIG_MEDIA).matches)) return out;
     var card = document.querySelector('.live');
     var cr = card.getBoundingClientRect(), mr = liveMap.getBoundingClientRect();
     if (getComputedStyle(card).display === 'none' || !cr.width || cr.left >= mr.right
-        || cr.top >= mr.bottom || cr.right <= mr.left) return out;
+        || cr.top >= mr.bottom || cr.right <= mr.left || cr.bottom <= mr.top) return out;
     var r = Math.max(0, mr.right - cr.left), b = Math.max(0, mr.bottom - cr.top);
     var byRight = Math.max(0, size.x - r) * Math.max(0, size.y - out.b);
     var byFoot = size.x * Math.max(0, size.y - Math.max(out.b, b));
@@ -8445,13 +8457,18 @@
     var at = theMap.latLngToContainerPoint([d.lat, d.lon]);
     var edge = (1 - FOLLOW_MIDDLE) / 2;
     var job = !foodIdle && lastBounds && lastBounds.length;
+    // ...and on the big map, the glass is what the card leaves: the fit pads
+    // round the card, so the car under it is off the glass as surely as past
+    // the edge (the dot could ride 400 px under the card with no pan).
+    var cover = job ? mapCover() : { r: 0, b: 0 };
     // With a job framed, the car is one corner of that frame and sits near its
     // edge by design: the middle rule would fit again on every fix. So the
     // view stands while the car is on the glass, FOLLOW_JOB_EDGE_PX in from
     // its edges (less than the fit's own 34 px padding, so a fit never leaves
     // the car already past it).
-    if (job ? (at.x >= FOLLOW_JOB_EDGE_PX && at.x <= size.x - FOLLOW_JOB_EDGE_PX
-               && at.y >= FOLLOW_JOB_EDGE_PX && at.y <= size.y - FOLLOW_JOB_EDGE_PX)
+    if (job ? (at.x >= FOLLOW_JOB_EDGE_PX && at.x <= size.x - FOLLOW_JOB_EDGE_PX - cover.r
+               && at.y >= FOLLOW_JOB_EDGE_PX
+               && at.y <= size.y - Math.max(FOLLOW_JOB_EDGE_PX, cover.b))
         : (at.x >= size.x * edge && at.x <= size.x * (1 - edge)
            && at.y >= size.y * edge && at.y <= size.y * (1 - edge))) return;
     hereAnchor = [d.lat, d.lon];
@@ -8466,6 +8483,15 @@
        and where the car is now, at whatever zoom that takes. With neither,
        the pan, as before, when the dot leaves the middle. */
     if (job && !stopsStayAfterPan(at, size)) {
+      fitView(lastBounds);
+      return;
+    }
+    // A card wider than the glass beside it (a narrow landscape window, the
+    // card past half the map) leaves no middle a pan can put the car in: it
+    // panned on every fix with the car under the card. The fit pads round
+    // the card and may sit the car off centre, so it is the fit there.
+    if (job && (size.x / 2 > size.x - FOLLOW_JOB_EDGE_PX - cover.r
+                || size.y / 2 > size.y - Math.max(FOLLOW_JOB_EDGE_PX, cover.b))) {
       fitView(lastBounds);
       return;
     }
@@ -8867,6 +8893,11 @@
              // did not move: the map kept the pin as the CARD's "and drop it
              // here", which the next card took away with it. Measured in
              // rpi/test_dashboard.py, 'held end: the ✓ Took reply's end...'.
+             // `cardKey` is that first part alone: which card and which order
+             // in the car, without the pins and planner doors that move the
+             // key on a beat (the big map's `ends-pinned` follows the card,
+             // not the beat).
+             cardKey: names.join('|') + '#' + (o.id || '') + '@' + (held || ''),
              key: names.join('|') + '#' + (o.id || '') + '@' + (held || '')
                // ...and DoorDash's map label, which arrives on a later line.
                + (guess ? '\u2248g' + guess : '')
@@ -10072,7 +10103,15 @@
     }
     var want = mapWants();
     var key = want.key;
-    if (mapBusy) return;
+    if (mapBusy) {
+      // The walk under way is the last card's: its `ends-pinned` hid THIS
+      // card's pickup and drop names on the big map's card while that walk
+      // asked its router and planner, seconds of a card naming nowhere.
+      // (The card, not the key: a pin or a planner door landing mid-walk
+      // moves the key on the same card, and the names came and went.)
+      if (want.cardKey !== mapForCard) liveMap.classList.remove('ends-pinned');
+      return;
+    }
     if (mapFor === key && theMap) {
       /* Nothing to redraw — but something to SAY. Leaving the map is three
          presses round the cycle, and on the way out sawAFrame rewrites this
@@ -10098,6 +10137,7 @@
       return;
     }
     mapFor = key;
+    mapForCard = want.cardKey;
     // Fitted on this walk: a new card, or the press (fitFor, above).
     var cardId = want.card ? want.card.id || null : null;
     want.refit = fitWanted || (!!cardId && cardId !== fitFor);
@@ -11429,7 +11469,9 @@
     var pinned = function (q, at, refused) {
       return !q || !!(at && !at.approx && !refused && !(wrong && wrong[q]));
     };
-    liveMap.classList.toggle('ends-pinned', !!(want.pickup || want.dropoff)
+    // (A walk's late draw for a card no longer up never sets it: see showMap.)
+    liveMap.classList.toggle('ends-pinned', want.cardKey === mapWants().cardKey
+                             && !!(want.pickup || want.dropoff)
                              && pinned(want.pickup, pick, off.pick) && pinned(want.dropoff, drop, null));
 
     if (mapLayer) theMap.removeLayer(mapLayer);
@@ -11926,7 +11968,13 @@
       }
       if (dr) {
         if (!dropNext) addLeg([ll(dr.from), ll(drop)], 'mv-detour mv-drop-leg');
-        if (dr.to) addLeg([ll(drop), ll(dr.to)], 'mv-detour mv-drop-leg');
+        // On to the held end through the doors still ahead, as the pickup's
+        // onward leg goes: straight, it skipped a batched trip's customers
+        // the amber run still visits.
+        if (dr.to) {
+          addLeg((MV.detourOnward ? MV.detourOnward(drop, dr.to, held, aheadAt) : null)
+                 || [ll(drop), ll(dr.to)], 'mv-detour mv-drop-leg');
+        }
       }
     } else if (pick && !j.runs) {
       /* No drawn plan — nothing in the car, its end not found, no fix, or a

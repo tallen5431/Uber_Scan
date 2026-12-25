@@ -9672,7 +9672,7 @@ node tests/trends.test.js       # 125 on the offers page's Trends tab: an offer
                                 #     timeline across Monday 4am and 1 Nov,
                                 #     B against A with no difference unshaded,
                                 #     /api/trends uncapped and refused in lite
-node tests/ddmiles.test.js      #  89 on tools/measure_dd_miles.js, where
+node tests/ddmiles.test.js      #  98 on tools/measure_dd_miles.js, where
                                 #     DoorDash's miles start: the rules fixed
                                 #     before the run (two confirmed violations
                                 #     B, one C, an unconfirmed one no vote, a

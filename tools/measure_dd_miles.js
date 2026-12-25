@@ -33,7 +33,8 @@
  *      the shape disc on purpose: a disc of the card's own miles would refuse
  *      every door that could violate, and the test would pass by construction.
  *   T  orders taken alone (no other order in the car, not an add-on, the
- *      odometer counted from the Took): the router's road F -> store(s) -> end
+ *      odometer counted from the Took, ended by a delivery: server.js
+ *      ORDER_DELIVERY_ENDS): the router's road F -> store(s) -> end
  *      against the card, both ways (rCar = M - (R1 + R2), rStore = M - R2),
  *      and the odometer's own split, which needs no pin at all (oCar = M -
  *      drive.miles, oStore = M - (drive.miles - drive.toPickup)).
@@ -99,6 +100,11 @@ var V_MIN = 2;
 // Drop the watch finished at a door or an area): a Drop press can be minutes
 // early or late, and the place the car stood then is not the door.
 var GPS_ENDS = ['gps'];
+/* The ends that mean the food was handed over: server.js ORDER_DELIVERY_ENDS.
+ * An expiry's odometer runs to when the clock ran out, a taken-back order may
+ * never have been driven; both "measure nothing" there, and here they voted
+ * for "from the store" with the miles driven after (or never). */
+var DELIVERY_ENDS = ['drop', 'gps', 'chooser'];
 var GPS_FINISH = ['door', 'area'];
 var SHAPES = ['stops', 'plus', 'deadline', 'other'];
 
@@ -194,10 +200,11 @@ function rowFor(o) {
   return { row: row, parsed: parsed, shape: shapeOf(parsed) };
 }
 
-/* An order taken alone, whose odometer counts from its Took: null, or why
- * not. `with` lists the other orders in the car at its Took. */
+/* An order taken alone, whose odometer counts from its Took to a delivery:
+ * null, or why not ('end' for an expiry, a take-back or a screen's end). `with` lists the other orders in the car at its Took. */
 function soleWhyNot(r) {
   if (!r || r.app !== 'doordash') return 'app';
+  if (DELIVERY_ENDS.indexOf(r.how) < 0) return 'end';
   if (Array.isArray(r.with) && r.with.length) return 'with';
   if (r.links && (r.links.addon || r.links.addonTo)) return 'addon';
   if (r.drive && r.drive.from === 'restart') return 'restart';
@@ -443,7 +450,8 @@ function render(m) {
   Object.keys(c.refused).sort(function (a, b) { return c.refused[b] - c.refused[a]; }).forEach(function (k) {
     line('  left out, ' + k.padEnd(10) + String(c.refused[k]).padStart(6));
   });
-  line('Taken of them: ' + c.taken + ';  not alone: ' + JSON.stringify(c.sole));
+  line('Taken of them: ' + c.taken + ';  left out of T (not alone, or not delivered): '
+       + JSON.stringify(c.sole));
   line('  ends: pinned door ' + c.ends.pin + ', GPS log ' + c.ends.gps + ', none ' + c.ends.none
        + ';  stores unpinned: ' + JSON.stringify(c.pins) + ';  router silent: ' + c.roadless);
   if (c.logChecked) line('  odometer against the GPS log, |difference| mi: ' + sp(c.logDiff));
