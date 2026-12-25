@@ -6476,6 +6476,13 @@ def emit(rate, parsed, ms, locked, tracker=None, scanner=None, whole=None,
         # panel's "incl. $2.93 Boost" (offer_parser boost_of). A label: no
         # verdict, rate or rule reads it.
         'boost': parsed.get('boost'),
+        # ...and whose top-up it was, so that label can say "Peak Pay" on a
+        # DoorDash card: card-words.js boostSaid keys on `app`, and only the
+        # offer line carried it, so both panels drew DoorDash's Peak Pay as
+        # "Boost" in the car while their suites, which add `app` to their
+        # readings by hand, passed. The journal's card_app, one answer per
+        # card for the row, the offer line and this.
+        'app': JR.card_app(parsed),
         'minutes': parsed['minutes'],
         # The minutes the verdict was made over, and where they came from. On a
         # ride card this is the card's own figure; on a delivery card the card

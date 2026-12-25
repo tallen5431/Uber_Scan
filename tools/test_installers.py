@@ -130,8 +130,10 @@ try:
     kunits = os.path.join(work, 'kunits')
     os.makedirs(kunits)
     with open(os.path.join(ROOT, 'lite', 'install.sh')) as fh:
-        lsrc = fh.read().replace('/etc/systemd/system/uberscan-kiosk.service',
-                                 os.path.join(kunits, 'uberscan-kiosk.service'))
+        lsrc = (fh.read().replace('/etc/systemd/system/uberscan-kiosk.service',
+                                  os.path.join(kunits, 'uberscan-kiosk.service'))
+                .replace('/etc/systemd/system/uberscan-screen.service',
+                         os.path.join(kunits, 'uberscan-screen.service')))
     lscript = os.path.join(lite, 'lite', 'install.sh')
     with open(lscript, 'w') as fh:
         fh.write(lsrc)
@@ -140,11 +142,17 @@ try:
     lenv = dict(os.environ, APT='0', SUDO_USER='driver',
                 PATH=os.path.join(work, 'lbin') + os.pathsep + os.environ.get('PATH', ''))
     kiosk = os.path.join(lite, 'lite', 'kiosk.sh')
-    def install(mode):
-        got = subprocess.run(['bash', lscript], env=dict(lenv, KIOSK=mode), capture_output=True,
-                             text=True, timeout=120)
+    cmdline = os.path.join(work, 'cmdline.txt')
+    with open(cmdline, 'w') as fh:
+        fh.write('console=serial0,115200 console=tty1 root=PARTUUID=00000000-02 rootwait\n')
+    lenv['CMDLINE'] = cmdline
+
+    def install(mode, **extra):
+        got = subprocess.run(['bash', lscript], env=dict(lenv, KIOSK=mode, **extra),
+                             capture_output=True, text=True, timeout=120)
         eq('[lite] KIOSK=%s installs from a checkout with a space in its path (%r)'
            % (mode, got.stderr[-120:]), got.returncode, 0)
+        return got
 
     # The desktop run first: the cage run after it takes the desktop entry away,
     # as a desktop run takes cage's unit away.
@@ -166,6 +174,54 @@ try:
     if said is not None:
         eq('[lite] ...and systemd-analyze verify finds nothing split off the path',
            [ln for ln in said.splitlines() if 'Rig' in ln], [])
+
+    # KIOSK=lcd, after both browser kiosks: neither is left to take the panel,
+    # the painter's unit runs rpi/lite_screen.py on the whole path and blacks
+    # the panel after any stop, the kernel line is added to once however many
+    # times it is run, and the panel's config.txt lines are printed only for
+    # a PANEL named.
+    install('desktop')
+    got = install('lcd')
+    eq('[lite lcd] cage\'s unit is gone', os.path.exists(kunit_path), False)
+    eq('[lite lcd] ...and the desktop entry', os.path.exists(entry_path), False)
+    eq('[lite lcd] ...and the labwc autostart line',
+       [ln for ln in open(autostart).read().splitlines() if 'kiosk.sh' in ln], [])
+    sunit_path = os.path.join(kunits, 'uberscan-screen.service')
+    sunit = open(sunit_path).read() if os.path.exists(sunit_path) else ''
+    eq('[lite lcd] the painter\'s ExecStart= hands python the whole path',
+       shlex.split(value(sunit, 'ExecStart') or ''),
+       ['/usr/bin/python3', os.path.join(lite, 'rpi', 'lite_screen.py')])
+    eq('[lite lcd] ...ExecStopPost= blacks the panel, whatever the stop',
+       shlex.split((value(sunit, 'ExecStopPost') or '').lstrip('-')),
+       ['/usr/bin/python3', os.path.join(lite, 'rpi', 'lite_screen.py'), '--blank'])
+    eq('[lite lcd] ...after the server, restarted on failure, in the video group',
+       [value(sunit, 'After'), value(sunit, 'Restart'), value(sunit, 'SupplementaryGroups')],
+       ['uberscan.service', 'on-failure', 'video'])
+    said = verify(sunit_path) if sunit else None
+    if said is not None:
+        eq('[lite lcd] ...and systemd-analyze verify finds nothing split off the path',
+           [ln for ln in said.splitlines() if 'Rig' in ln], [])
+    install('lcd')
+    eq('[lite lcd] the kernel line gets consoleblank=0 and no cursor, once',
+       open(cmdline).read(), 'console=serial0,115200 console=tty1 root=PARTUUID=00000000-02 '
+       'rootwait consoleblank=0 vt.global_cursor_default=0\n')
+    eq('[lite lcd] no PANEL: the choices, and no overlay line guessed',
+       ('PANEL=st7796' in got.stdout, 'dtoverlay=' in got.stdout), (True, False))
+    got = install('lcd', PANEL='st7796')
+    ok_('[lite lcd] PANEL=st7796: the mipi-dbi-spi lines at 480x320',
+        'dtoverlay=mipi-dbi-spi,spi0-0' in got.stdout
+        and 'dtparam=compatible=st7796s\\0panel-mipi-dbi-spi' in got.stdout
+        and 'width=480,height=320' in got.stdout)
+    got = install('lcd', PANEL='ili9341')
+    ok_('[lite lcd] PANEL=ili9341: the kernel\'s own fbtft line, no init file to make',
+        'dtoverlay=fbtft,spi0-0,ili9341' in got.stdout)
+    bad_panel = subprocess.run(['bash', lscript], env=dict(lenv, KIOSK='lcd', PANEL='st7735'),
+                               capture_output=True, text=True, timeout=60)
+    eq('[lite lcd] a PANEL it has no lines for is refused, not guessed at',
+       (bad_panel.returncode, 'PANEL is' in bad_panel.stderr), (1, True))
+    install('cage')
+    eq('[lite lcd] a later KIOSK=cage takes the painter\'s unit away',
+       os.path.exists(sunit_path), False)
 
     # --- rpi/install-kiosk.sh: the full panel full screen at boot ----------------
     # The owner's snap of 5 Dec 2026: the panel in an ordinary window, the tab

@@ -233,7 +233,7 @@ a case.
 | The live loop and the rescue rules: `unsure_payout`, re-telling a card | `rpi/scan_pi.py` | `rpi/test_scan_pi.py`, `rpi/test_loop.py` |
 | One reading out of several frames; one card, one offer | `rpi/accumulate.py`, `rpi/journal.py` | `rpi/test_accumulate.py`, `rpi/test_repeats.py`, `rpi/test_journal.py` |
 | Where the card and the phone are in the frame | `rpi/cardfind.py`, `rpi/cropbox.py`, `rpi/track.py`, `rpi/exposure.py` | `rpi/test_cardfind.py`, `rpi/test_cropbox.py`, `tests/crop.test.js`, `rpi/test_track.py`, `rpi/test_exposure.py` |
-| What the card on the panel says (CHECK THE PHONE, raw $/hr and $/mi); display only | `card-words.js` | `rpi/test_dashboard.py`, `rpi/test_lite.py` |
+| What the card on the panel says (CHECK THE PHONE, raw $/hr and $/mi); display only | `card-words.js`, and its twin `rpi/card_words.py` over `tests/fixtures/card-words.json` | `rpi/test_dashboard.py`, `rpi/test_lite.py`, `rpi/test_card_words.py` |
 | The order in the car and where it ends | `assemble.js` | `tests/assemble.test.js`, `rpi/test_stacking.py` |
 | The target the offers argue for | `advice.js` | `tests/advice.test.js` |
 | The Trends tab's figures | `trends.js` | `tests/trends.test.js` |
@@ -241,6 +241,7 @@ a case.
 | Both maps' deciding, the NucBox's street index and its restaurant map | `map-view.js`, `streets.js`, `food-areas.js`, `tools/food_index.py` | `tests/mapview.test.js`, `tests/streets.test.js`, `tests/foodareas.test.js`, `rpi/test_map.py` |
 | Every page served and every `/api` answer; the journal on disk | `server.js` | `rpi/test_server.py`, `rpi/test_watchdog.py` |
 | What lite shuts | `lite/lite.js` (server), `rpi/lite.py` (scanner) | `rpi/test_lite.py` |
+| Lite's card with no browser (`KIOSK=lcd`): the stream followed, the card drawn and fitted, the framebuffer written, blacked on a stop | `rpi/lite_screen.py` | `rpi/test_lite_screen.py`, `tools/test_installers.py` |
 | The parked pages' shared bar: one order, one name each, and what is taken off where | `pagebar.js`, the bars in `journal.html`, `shift.html`, `snaps.html`, `map.html` | `tests/pagebar.test.js`, `rpi/test_lite.py` |
 | The offline shell: which pages a phone keeps | `sw.js` (`ASSETS`) | `tests/sw.test.js`, `rpi/test_scanjs.py` |
 | When an open panel loads a new build | `build-watch.js` | `tests/buildstamp.test.js` |
@@ -9791,13 +9792,26 @@ python3 rpi/test_handoff.py     #   76 on the three files the browser and the
 python3 rpi/test_service.py     #  58 on the systemd units BOTH installers
                                 #     write, asking systemd itself whether an
                                 #     environment assignment survived
-python3 rpi/test_lite.py        # 645 on the lite edition (lite/README.md): every
+python3 rpi/test_lite.py        # 1346 on the lite edition (lite/README.md): every
                                 #     door its switch shuts, checked shut with it
                                 #     and open without; no NucBox question asked;
                                 #     the verdict still arriving; and its card
                                 #     fitting 800x480, 1024x600, 480x320 and a
                                 #     phone in both themes (skipped without
                                 #     Playwright)
+python3 rpi/test_card_words.py  # 480 on lite's card words in both copies:
+                                #     card-words.js with lite.html's own script
+                                #     under node and rpi/card_words.py, over one
+                                #     corpus (tests/fixtures/card-words.json),
+                                #     each held to its answers and the two to
+                                #     each other, with planted drifts caught
+                                #     (the page's half skipped without node)
+python3 rpi/test_lite_screen.py # 359 on lite's card with no browser: the
+                                #     stream and its replay's age, every corpus
+                                #     card drawn and measured at 480x320 and
+                                #     320x240, the framebuffer's bytes at 16, 24
+                                #     and 32 bits, STARTING first, NOT CONNECTED
+                                #     on a drop, the stale tick, black on a stop
 python3 rpi/test_camera.py      #  42 on which tuning file opens the camera, and
                                 #     on who is already holding it
 python3 rpi/test_doctor.py      # 138 on the preflight running to the end, on

@@ -45,7 +45,9 @@ Rules:
 
 - **Twin parsers.** `rpi/offer_parser.py` and `offer-parser.js` read the same
   cards the same way, over one corpus, `tests/fixtures/cases.json`. A change to
-  one is a change to both, with a case.
+  one is a change to both, with a case. Lite's card words are twins the same way:
+  `rpi/card_words.py` against `card-words.js` and `lite/lite.html`, over
+  `tests/fixtures/card-words.json` (`rpi/test_card_words.py`).
 - **Comments say why**, in the existing voice: what was measured, what broke,
   what was refused. AUDITS entries in the existing style
   (`rpi/test_lint.py` rejects an entry whose opening is too like another's,

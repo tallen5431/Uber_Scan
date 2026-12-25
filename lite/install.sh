@@ -6,6 +6,11 @@
 #   sudo KIOSK=none bash lite/install.sh       # no browser on this Pi's display
 #                                              # (a phone or tablet shows the card)
 #   sudo KIOSK=cage bash lite/install.sh       # force the no-desktop kiosk
+#   sudo KIOSK=lcd PANEL=st7796 bash lite/install.sh
+#                                              # no browser at all: the card painted
+#                                              # straight onto a small SPI panel
+#                                              # (rpi/lite_screen.py); PANEL is
+#                                              # st7796, ili9488 or ili9341
 #
 # For a fresh Raspberry Pi OS Bookworm, Lite or with Desktop. Safe to run again:
 # every step either installs what is missing or rewrites a file this script
@@ -27,7 +32,10 @@
 #   3. the kiosk: lite/kiosk.sh at boot, which waits for the server and opens
 #      the card full screen. With a desktop, from its autostart, with
 #      autologin turned on and screen blanking off; without one, `cage` (a
-#      one-window Wayland compositor) on tty1 from a systemd unit.
+#      one-window Wayland compositor) on tty1 from a systemd unit. Or, with
+#      KIOSK=lcd, no browser and no compositor: rpi/lite_screen.py paints the
+#      card into the panel's framebuffer from its own unit, and the lines the
+#      panel needs in config.txt are printed for the PANEL named (lite/README.md).
 #
 # Not here yet, and said in lite/README.md as coming: the read-only
 # filesystem with a watchdog, and the first-boot setup page behind a QR code.
@@ -50,10 +58,20 @@ KIOSK="${KIOSK:-auto}"
 APT="${APT:-1}"
 # The marker the desktop entries carry, so a re-run replaces its own line.
 MARK="# uberscan-lite"
+# KIOSK=lcd only: which SPI panel, for the config.txt lines it prints. None is
+# guessed: the wrong controller's lines give a white screen and nothing else.
+PANEL="${PANEL:-}"
+# ...and anything for rpi/lite_screen.py's command line (--fb /dev/fb1,
+# --fb-name, --size), for a panel it does not find by itself.
+LCD_ARGS="${LCD_ARGS:-}"
 
 case "$KIOSK" in
-  auto|desktop|cage|none) : ;;
-  *) echo "KIOSK is auto, desktop, cage or none (not '$KIOSK')" >&2; exit 1 ;;
+  auto|desktop|cage|none|lcd) : ;;
+  *) echo "KIOSK is auto, desktop, cage, none or lcd (not '$KIOSK')" >&2; exit 1 ;;
+esac
+case "$PANEL" in
+  ""|st7796|ili9488|ili9341) : ;;
+  *) echo "PANEL is st7796, ili9488 or ili9341 (not '$PANEL')" >&2; exit 1 ;;
 esac
 
 # Desktop or not, judged by what is installed rather than what is running: the
@@ -74,9 +92,12 @@ if [ "$APT" = "1" ]; then
         python3-pytesseract nodejs curl)
   [ "$SPEAK" = "1" ] && pkgs+=(espeak-ng)
   [ "$KIOSK" = "cage" ] && pkgs+=(cage)
+  # The painter's two: PIL to draw the card and DejaVu Sans to draw it in,
+  # the face rpi/test_lite.py measured the page's fit in. numpy is above.
+  [ "$KIOSK" = "lcd" ] && pkgs+=(python3-pil fonts-dejavu-core)
   apt-get update
   apt-get install -y --no-install-recommends "${pkgs[@]}"
-  if [ "$KIOSK" != "none" ]; then
+  if [ "$KIOSK" != "none" ] && [ "$KIOSK" != "lcd" ]; then
     # The browser's package was renamed after Bookworm; whichever exists.
     apt-get install -y --no-install-recommends chromium-browser \
       || apt-get install -y --no-install-recommends chromium
@@ -176,6 +197,144 @@ UNIT
   systemctl restart uberscan-kiosk.service || true
   # ...and a desktop entry from an earlier KIOSK=desktop run, gone.
   rm -f "$RUN_HOME/.config/autostart/uberscan-lite.desktop"
+elif [ "$KIOSK" = "lcd" ]; then
+  # No browser and no compositor: either would take the panel. cage and
+  # labwc open every DRM card there is, the SPI panel's among them, and a
+  # framebuffer written under a DRM master is never shown (the symptom
+  # reported as "panel-mipi-dbi works on the console but not under
+  # Wayland"). So both earlier kiosks go, and a desktop image boots to the
+  # console instead of its desktop.
+  if [ -f /etc/systemd/system/uberscan-kiosk.service ]; then
+    systemctl disable --now uberscan-kiosk.service || true
+    rm -f /etc/systemd/system/uberscan-kiosk.service
+  fi
+  rm -f "$RUN_HOME/.config/autostart/uberscan-lite.desktop"
+  if [ -f "$RUN_HOME/.config/labwc/autostart" ]; then
+    grep -vF "$MARK" "$RUN_HOME/.config/labwc/autostart" > "$RUN_HOME/.config/labwc/autostart.lite-tmp" || true
+    mv "$RUN_HOME/.config/labwc/autostart.lite-tmp" "$RUN_HOME/.config/labwc/autostart"
+  fi
+  if has_desktop; then
+    if command -v raspi-config >/dev/null 2>&1; then
+      raspi-config nonint do_boot_behaviour B1 || true
+    else
+      echo "note: a desktop is installed — boot it to the console, or its compositor"
+      echo "      takes the panel and the card is never seen."
+    fi
+  fi
+  # ...and the console kept off the glass: no login prompt or cursor drawn
+  # over the card if the panel is the console's framebuffer, and no blanking
+  # it black after ten idle minutes, which looks exactly like a dead rig.
+  systemctl disable getty@tty1.service || true
+  usermod -aG video "$RUN_USER" 2>/dev/null || true
+  CMDLINE="${CMDLINE:-}"
+  if [ -z "$CMDLINE" ]; then
+    for f in /boot/firmware/cmdline.txt /boot/cmdline.txt; do
+      [ -f "$f" ] && { CMDLINE="$f"; break; }
+    done
+  fi
+  if [ -n "$CMDLINE" ] && [ -f "$CMDLINE" ]; then
+    line="$(head -n 1 "$CMDLINE")"
+    for word in consoleblank=0 vt.global_cursor_default=0; do
+      case " $line " in *" $word "*) : ;; *) line="$line $word" ;; esac
+    done
+    printf '%s\n' "$line" > "$CMDLINE.lite-tmp" && mv "$CMDLINE.lite-tmp" "$CMDLINE"
+  else
+    echo "note: no cmdline.txt found — add consoleblank=0 vt.global_cursor_default=0 to"
+    echo "      the kernel command line yourself."
+  fi
+  # The painter: after the server it follows, restarted if it fails (no
+  # panel yet is a failure, so a panel that comes up late is found), and the
+  # panel blacked again after any stop, the one it could not catch included:
+  # an LCD keeps its last frame, and the last frame may be an ACCEPT.
+  cat > /etc/systemd/system/uberscan-screen.service <<UNIT
+[Unit]
+Description=Uber Scan lite — the offer card painted on the attached panel
+After=uberscan.service
+Wants=uberscan.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=$RUN_USER
+SupplementaryGroups=video
+ExecStart=/usr/bin/python3 "$PROJECT/rpi/lite_screen.py" $LCD_ARGS
+ExecStopPost=-/usr/bin/python3 "$PROJECT/rpi/lite_screen.py" --blank $LCD_ARGS
+Restart=on-failure
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  systemctl daemon-reload
+  systemctl enable uberscan-screen.service
+  systemctl restart uberscan-screen.service || true
+  # The panel's lines for config.txt: printed, not written, and only for the
+  # panel named. Pins are the common 3.5" hat's (DC 24, RST 25, backlight 18):
+  # check them against the board's own schematic.
+  echo
+  case "$PANEL" in
+    st7796)
+      cat <<'PANEL'
+Add to /boot/firmware/config.txt (an ST7796S, 480x320, RGB565), then reboot:
+
+  dtoverlay=mipi-dbi-spi,spi0-0,speed=48000000
+  dtparam=compatible=st7796s\0panel-mipi-dbi-spi
+  dtparam=width=480,height=320,width-mm=74,height-mm=49
+  dtparam=reset-gpio=25,dc-gpio=24,backlight-gpio=18
+  dtparam=write-only
+
+It also needs its init commands as /lib/firmware/st7796s.bin, which this
+script does not write: see "KIOSK=lcd" in lite/README.md for the steps.
+PANEL
+      ;;
+    ili9488)
+      cat <<'PANEL'
+Add to /boot/firmware/config.txt (an ILI9488, 480x320), then reboot:
+
+  dtoverlay=mipi-dbi-spi,spi0-0,speed=48000000
+  dtparam=compatible=ili9488\0panel-mipi-dbi-spi
+  dtparam=width=480,height=320
+  dtparam=reset-gpio=25,dc-gpio=24,backlight-gpio=18
+  dtparam=write-only
+
+Over SPI an ILI9488 takes 18-bit colour only, which the stock overlay cannot
+ask for (it has no `format`): it also needs a small overlay of your own and
+/lib/firmware/ili9488.bin. Both are manual steps in lite/README.md, untested.
+PANEL
+      ;;
+    ili9341)
+      cat <<'PANEL'
+Add to /boot/firmware/config.txt (an ILI9341, 320x240), then reboot. The
+kernel's own driver, which needs no file of init commands:
+
+  dtoverlay=fbtft,spi0-0,ili9341,bgr,reset_pin=25,dc_pin=24,led_pin=18,rotate=90,speed=32000000
+
+(or mipi-dbi-spi with width=320,height=240 and an ili9341.bin, as lite/README.md says)
+PANEL
+      ;;
+    *)
+      cat <<'PANEL'
+No PANEL named, so no config.txt lines: run it again with the panel's
+controller to see them, or follow lite/README.md:
+
+  sudo KIOSK=lcd PANEL=st7796  bash lite/install.sh   # 3.5" 480x320, ST7796S
+  sudo KIOSK=lcd PANEL=ili9488 bash lite/install.sh   # 3.5" 480x320, ILI9488
+  sudo KIOSK=lcd PANEL=ili9341 bash lite/install.sh   # 2.8" 320x240, ILI9341
+PANEL
+      ;;
+  esac
+fi
+
+# A painter from an earlier KIOSK=lcd run, gone with any other choice: a
+# browser and a painter on one panel fight for it.
+if [ "$KIOSK" != "lcd" ] && [ -f /etc/systemd/system/uberscan-screen.service ]; then
+  systemctl disable --now uberscan-screen.service || true
+  rm -f /etc/systemd/system/uberscan-screen.service
+  # ...and the console's login back where the lcd run took it off, but for
+  # cage, which keeps tty1 for itself.
+  [ "$KIOSK" != "cage" ] && { systemctl enable getty@tty1.service || true; }
 fi
 
 cat <<DONE
@@ -191,3 +350,8 @@ The first start aims and calibrates itself: put the phone in the mount with
 an offer or any screen up, and watch the card's bottom line. Reboot once to
 see it come up on its own.
 DONE
+if [ "$KIOSK" = "lcd" ]; then
+  echo
+  echo "  The panel:       painted by rpi/lite_screen.py, no browser"
+  echo "                   journalctl -u uberscan-screen -f"
+fi

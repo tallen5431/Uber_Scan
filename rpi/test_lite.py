@@ -221,6 +221,24 @@ ok_('...without the recommends that pull a desktop onto Lite',
     _inst.count('--no-install-recommends') >= 2)
 ok_('...and replaces its own desktop lines by their marker rather than adding more',
     'grep -vF "$MARK"' in _inst)
+# KIOSK=lcd: the card with no browser, painted by rpi/lite_screen.py. Its two
+# packages for that choice only, no browser installed for it, and the painter
+# as lean as lite must be on a Zero 2 W: no thread of its own, never the
+# scanner or OpenCV loaded, and its words the page's own through card_words
+# (rpi/test_card_words.py holds the two equal; rpi/test_lite_screen.py the
+# drawing).
+ok_('lite/install.sh offers KIOSK=lcd', 'auto|desktop|cage|none|lcd)' in _inst)
+ok_('...installing PIL and DejaVu Sans for it, and only for it',
+    '[ "$KIOSK" = "lcd" ] && pkgs+=(python3-pil fonts-dejavu-core)' in _inst)
+ok_('...and no browser for it', '[ "$KIOSK" != "none" ] && [ "$KIOSK" != "lcd" ]' in _inst)
+ok_('...its unit runs the painter and blacks the panel after any stop',
+    'rpi/lite_screen.py" $LCD_ARGS' in _inst and '--blank $LCD_ARGS' in _inst
+    and 'Restart=on-failure' in _inst[_inst.index('uberscan-screen.service <<UNIT'):])
+_ls = open(os.path.join(ROOT, 'rpi', 'lite_screen.py'), encoding='utf-8').read()
+ok_('the painter starts no thread and loads neither the scanner nor OpenCV',
+    'threading' not in _ls and 'import cv2' not in _ls and 'import scan_pi' not in _ls)
+ok_('...and words its card with card_words, the page\'s take() and render()',
+    'import card_words as CW' in _ls and 'CW.card_view(' in _ls and 'CW.take(' in _ls)
 ok_('the kiosk waits for the server before opening the browser',
     _kiosk.index('/api/lite') < _kiosk.index('exec "$BROWSER"'))
 ok_('...holds a lock, so two autostarts open one card', 'flock -n 9' in _kiosk)

@@ -73,9 +73,9 @@ Cheaper, and not yet tried. Expect to tune.
 
 - **Raspberry Pi Zero 2 W** (512 MB, four Cortex-A53 cores). Expect reads
   about 3–4× slower than a Pi 4. RAM is tight for node, python and tesseract
-  together, and a full browser on top is too much: run it with `KIOSK=none`
-  and use a phone or tablet as the display (below), or no display and spoken
-  verdicts. Its camera connector is the narrow 22-pin one — buy the Zero
+  together, and a full browser on top is too much: run it with `KIOSK=lcd`
+  and a small SPI panel (below), or `KIOSK=none` and a phone or tablet as the
+  display, or no display and spoken verdicts. Its camera connector is the narrow 22-pin one — buy the Zero
   camera cable. Lite starts no map label read and none of the rescue's
   reads ahead on the spare cores (rpi/scan_pi.py, `spares`), so at most the
   paired read's two tesseracts are loaded and reading — the same answers,
@@ -86,7 +86,9 @@ Cheaper, and not yet tried. Expect to tune.
   Zero.
 - **A 5 MP OV5647 camera clone.** Fixed focus is fine on a fixed mount: set
   the focus once, by turning the lens, at the distance the phone sits.
-- **A 3.5" 480x320 screen** (SPI or HDMI). The card is checked at that size.
+- **A 3.5" 480x320 screen** (SPI or HDMI). The card is checked at that size,
+  in the browser and as `KIOSK=lcd` paints it with no browser (a 2.8"
+  320x240 too).
 - **No screen at all**, with spoken verdicts through a small speaker.
 - **An old phone or tablet as the display**, on the same Wi-Fi as the Pi
   (the Pi's own hotspot, or the car's): it just opens
@@ -114,11 +116,13 @@ Measured on the development machine (64-bit, not a Pi), lite on:
 |---|---|
 | The server (`server.js`), idle | about 62 MB (the same with lite off: it is the same program) |
 | The scanner's code loaded (python, OpenCV, numpy), before the camera | about 50 MB |
+| The `KIOSK=lcd` painter (`rpi/lite_screen.py`), a card drawn | about 42 MB |
 
 Not yet measured on a Pi: the scanner with the camera running and tesseract
 reading (each camera frame at the default mode is about 12 MB), and Chromium,
 which on its own commonly takes 150 MB or more — which is why a Zero 2 W
-should leave the browser to a phone.
+should leave the browser to a phone, or use `KIOSK=lcd`, whose painter is
+not yet measured on a Pi either.
 
 ## Setting it up
 
@@ -149,8 +153,65 @@ Options, given before `bash`:
 ```sh
 sudo SPEAK=0 bash lite/install.sh        # no spoken verdicts
 sudo KIOSK=none bash lite/install.sh     # no browser on the Pi: a phone or tablet shows the card
+sudo KIOSK=lcd PANEL=st7796 bash lite/install.sh   # no browser at all: the card on a small SPI panel
 sudo APT=0 bash lite/install.sh          # skip the packages (re-running with no network)
 ```
+
+### KIOSK=lcd: a small panel, no browser
+
+For a 3.5" or 2.8" SPI panel, and for a Zero 2 W, which has no room for
+Chromium. The card is painted straight into the panel's framebuffer by
+`rpi/lite_screen.py`, a small Python process (PIL and numpy; about 42 MB
+resident on the development machine, 64-bit, against the browser's 150 MB
+or more) that follows
+the server's event stream exactly as the page does and says exactly what the
+page says: its words are a twin of the page's (`rpi/card_words.py`, held
+equal to `lite/lite.html` and `card-words.js` by one shared corpus), so a
+verdict, CHECK THE PHONE, a stale card or the status line read the same on
+either. It decides nothing; the verdict arrives finished.
+
+What `KIOSK=lcd` does:
+
+- installs `python3-pil` and `fonts-dejavu-core`, and no browser;
+- removes both browser kiosks (cage's unit and the desktop autostart), and on
+  a desktop image boots to the console: a compositor would take the panel;
+- takes the login off tty1 and adds `consoleblank=0 vt.global_cursor_default=0`
+  to the kernel command line, so nothing is drawn over the card or blanks it;
+- writes `uberscan-screen.service`, which starts after the server, finds the
+  panel by its driver's name in `/sys/class/graphics/fb*/name`, restarts if
+  it fails (no panel yet is a failure, so a late panel is found), and blacks
+  the panel after every stop;
+- prints the lines the panel needs in `/boot/firmware/config.txt`, for the
+  PANEL named: `st7796` (480x320), `ili9488` (480x320) or `ili9341`
+  (320x240). With no PANEL it prints the choices and writes nothing. The pins
+  printed are the common hat's (DC 24, reset 25, backlight 18): check yours.
+
+What it leaves to you, because it could not be checked here:
+
+- **The panel's init commands.** The ST7796 and ILI9488 go through the
+  kernel's generic `panel-mipi-dbi` driver (the `mipi-dbi-spi` overlay), which
+  reads the controller's start-up commands from `/lib/firmware/<name>.bin`.
+  The file is the 15 bytes `MIPI DBI` padded with zeros, a version byte `1`,
+  then each command as `command, count, parameters…` (a delay is command
+  `0x00` with one parameter, the milliseconds). Write it with the
+  `mipi-dbi-cmd` tool from the `notro/panel-mipi-dbi` project, from your
+  panel seller's init table, ending with `0x11` (sleep out), a 120 ms delay
+  and `0x29` (display on). A wrong table is a white screen with nothing in
+  the log but `dmesg`. The ILI9341 needs none: the kernel's `fbtft` driver
+  carries its own, and is what `PANEL=ili9341` prints.
+- **The ILI9488's colour.** Over SPI it takes 18-bit colour only, and the
+  stock overlay has no setting for it; it needs a small overlay of your own
+  setting `format = "b6x2g6x2r6x2"` on the panel node. Untested.
+- **Which framebuffer.** If the panel's driver is not one the painter knows
+  by name, give it one: `LCD_ARGS="--fb /dev/fb1"` (or `--fb-name <prefix>`)
+  before `bash`. `python3 rpi/lite_screen.py --png card.png --case accept`
+  draws one card to a file, with no panel, to see what it will look like.
+
+Not yet measured: the painter's memory and draw time on a Zero 2 W, the
+frame time on a real panel (about 50 ms of SPI per full ST7796 frame at
+48 MHz by arithmetic, and the card is redrawn only when what it says
+changes), and any of the three panels on this rig at all. The card's fit is
+measured, at 480x320 and 320x240, by `rpi/test_lite_screen.py`.
 
 Then:
 

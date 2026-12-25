@@ -1,0 +1,2185 @@
+{
+ "_about": "What lite's one card says, asked of both copies of its words: card-words.js with lite/lite.html's own script under node, and rpi/card_words.py. `words` asks the card-words functions one reading each; `cards` streams messages into the page (steps at ms after the start; down/up drop and restore the stream) and reads the card at `now`. `want` is the part of the answer the case is about; the twin test also holds the two answers equal in full. Invented places only.",
+ "base": 1767000000000,
+ "words": [
+  {
+   "name": "plain / rawPerHour",
+   "why": "a plain card: raw $/hr $28.0 and $/mi $2.00 (pay over miles, not the net $1.70)",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 14.0,
+    "minutes": 30,
+    "cardMinutes": 30,
+    "billedMinutes": 30,
+    "grossPerHour": 28.0,
+    "miles": 7.0,
+    "perMile": 1.7
+   },
+   "want": 28.0
+  },
+  {
+   "name": "plain / rawPerMile",
+   "why": "a plain card: raw $/hr $28.0 and $/mi $2.00 (pay over miles, not the net $1.70)",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 14.0,
+    "minutes": 30,
+    "cardMinutes": 30,
+    "billedMinutes": 30,
+    "grossPerHour": 28.0,
+    "miles": 7.0,
+    "perMile": 1.7
+   },
+   "want": 2.0
+  },
+  {
+   "name": "nominutes / rawPerHour",
+   "why": "no minutes: raw $/hr is never worked out from the miles",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 14.0,
+    "minutes": null,
+    "cardMinutes": null,
+    "billedMinutes": null,
+    "grossPerHour": 28.0,
+    "miles": 7.0
+   },
+   "want": null
+  },
+  {
+   "name": "nominutes / rawPerMile",
+   "why": "no minutes: raw $/hr is never worked out from the miles",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 14.0,
+    "minutes": null,
+    "cardMinutes": null,
+    "billedMinutes": null,
+    "grossPerHour": 28.0,
+    "miles": 7.0
+   },
+   "want": 2.0
+  },
+  {
+   "name": "nomiles / rawPerHour",
+   "why": "a deadline card with no route: $/mi is never worked out from the time",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "warn",
+    "pay": 12.0,
+    "minutes": null,
+    "cardMinutes": 34,
+    "billedMinutes": 34,
+    "grossPerHour": 21.18,
+    "miles": null,
+    "fromDeadline": true
+   },
+   "want": 21.18
+  },
+  {
+   "name": "nomiles / rawPerMile",
+   "why": "a deadline card with no route: $/mi is never worked out from the time",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "warn",
+    "pay": 12.0,
+    "minutes": null,
+    "cardMinutes": 34,
+    "billedMinutes": 34,
+    "grossPerHour": 21.18,
+    "miles": null,
+    "fromDeadline": true
+   },
+   "want": null
+  },
+  {
+   "name": "unreadable / rawPerHour",
+   "why": "CEILING, miles unreadable: no $/mi",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "warn",
+    "pay": 8.0,
+    "minutes": 22,
+    "cardMinutes": 22,
+    "billedMinutes": 22,
+    "grossPerHour": 21.82,
+    "miles": 6.9,
+    "milesUncertain": true,
+    "uncosted": true
+   },
+   "want": 21.82
+  },
+  {
+   "name": "unreadable / rawPerMile",
+   "why": "CEILING, miles unreadable: no $/mi",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "warn",
+    "pay": 8.0,
+    "minutes": 22,
+    "cardMinutes": 22,
+    "billedMinutes": 22,
+    "grossPerHour": 21.82,
+    "miles": 6.9,
+    "milesUncertain": true,
+    "uncosted": true
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-pay / rawPerHour",
+   "why": "the decimal-slipped $136 card: neither figure",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "pay",
+    "pay": 136.0,
+    "minutes": 10,
+    "cardMinutes": 10,
+    "billedMinutes": 10,
+    "grossPerHour": 816.0,
+    "miles": 3.1,
+    "perMile": 43.57
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-pay / rawPerMile",
+   "why": "the decimal-slipped $136 card: neither figure",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "pay",
+    "pay": 136.0,
+    "minutes": 10,
+    "cardMinutes": 10,
+    "billedMinutes": 10,
+    "grossPerHour": 816.0,
+    "miles": 3.1,
+    "perMile": 43.57
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-rate / rawPerHour",
+   "why": "withheld: rate",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "rate",
+    "pay": 99.0,
+    "minutes": 6,
+    "grossPerHour": 990,
+    "miles": 1.1
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-rate / rawPerMile",
+   "why": "withheld: rate",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "rate",
+    "pay": 99.0,
+    "minutes": 6,
+    "grossPerHour": 990,
+    "miles": 1.1
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-leg / rawPerHour",
+   "why": "withheld: leg",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "leg",
+    "pay": 18.4,
+    "minutes": 5,
+    "grossPerHour": 220.8,
+    "miles": 2.1
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-leg / rawPerMile",
+   "why": "withheld: leg",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "leg",
+    "pay": 18.4,
+    "minutes": 5,
+    "grossPerHour": 220.8,
+    "miles": 2.1
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-speed / rawPerHour",
+   "why": "withheld: speed",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "speed",
+    "pay": 9.0,
+    "minutes": 3,
+    "grossPerHour": 180,
+    "miles": 9.0
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-speed / rawPerMile",
+   "why": "withheld: speed",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "speed",
+    "pay": 9.0,
+    "minutes": 3,
+    "grossPerHour": 180,
+    "miles": 9.0
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-screen / rawPerHour",
+   "why": "withheld: screen",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "screen",
+    "pay": 142.6,
+    "minutes": 39,
+    "grossPerHour": 219,
+    "miles": 1.0
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-screen / rawPerMile",
+   "why": "withheld: screen",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "screen",
+    "pay": 142.6,
+    "minutes": 39,
+    "grossPerHour": 219,
+    "miles": 1.0
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-time / rawPerHour",
+   "why": "CHECK THE TIME: $/mi stands, raw $/hr over the refused minutes does not",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "time",
+    "pay": 14.0,
+    "minutes": 400,
+    "grossPerHour": 2.1,
+    "miles": 7.0
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-time / rawPerMile",
+   "why": "CHECK THE TIME: $/mi stands, raw $/hr over the refused minutes does not",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "doubt": "time",
+    "pay": 14.0,
+    "minutes": 400,
+    "grossPerHour": 2.1,
+    "miles": 7.0
+   },
+   "want": 2.0
+  },
+  {
+   "name": "unsure / rawPerHour",
+   "why": "an unsure payout (no payout, no verdict): neither",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": false,
+    "state": "empty",
+    "pay": null,
+    "minutes": null,
+    "miles": 8.6,
+    "deliverBy": 975,
+    "places": [
+     "Fable Grill"
+    ]
+   },
+   "want": null
+  },
+  {
+   "name": "unsure / rawPerMile",
+   "why": "an unsure payout (no payout, no verdict): neither",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": false,
+    "state": "empty",
+    "pay": null,
+    "minutes": null,
+    "miles": 8.6,
+    "deliverBy": 975,
+    "places": [
+     "Fable Grill"
+    ]
+   },
+   "want": null
+  },
+  {
+   "name": "nogross / rawPerHour",
+   "why": "an older payload: pay over the minutes; under a tenth of a mile, no $/mi",
+   "fn": "rawPerHour",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 12.0,
+    "minutes": 24,
+    "miles": 0.05
+   },
+   "want": 30.0
+  },
+  {
+   "name": "nogross / rawPerMile",
+   "why": "an older payload: pay over the minutes; under a tenth of a mile, no $/mi",
+   "fn": "rawPerMile",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 12.0,
+    "minutes": 24,
+    "miles": 0.05
+   },
+   "want": null
+  },
+  {
+   "name": "cut / phoneSaid",
+   "why": "a card whose pay the box cut",
+   "fn": "phoneSaid",
+   "r": {
+    "pay": null,
+    "miles": 8.6,
+    "deliverBy": 975,
+    "places": []
+   },
+   "want": "no pay read — box may cut it off"
+  },
+  {
+   "name": "clipped / phoneSaid",
+   "why": "a payout at the box edge",
+   "fn": "phoneSaid",
+   "r": {
+    "clipped": true,
+    "places": []
+   },
+   "want": "pay at the box edge — not trusted"
+  },
+  {
+   "name": "notime / phoneSaid",
+   "why": "a pay with no time",
+   "fn": "phoneSaid",
+   "r": {
+    "pay": 4.21,
+    "places": []
+   },
+   "want": "pay, no time — box may cut it off"
+  },
+  {
+   "name": "pickup / phoneSaid",
+   "why": "a pickup alone",
+   "fn": "phoneSaid",
+   "r": {
+    "pay": null,
+    "places": [
+     "Fable Grill"
+    ]
+   },
+   "want": "no pay read — box may cut it off"
+  },
+  {
+   "name": "map / phoneSaid",
+   "why": "the map's route chips",
+   "fn": "phoneSaid",
+   "r": {
+    "pay": null,
+    "miles": 1.0,
+    "minutes": 39,
+    "places": []
+   },
+   "want": null
+  },
+  {
+   "name": "zone / phoneSaid",
+   "why": "the zone prompt's wait",
+   "fn": "phoneSaid",
+   "r": {
+    "pay": null,
+    "minutes": 1,
+    "places": []
+   },
+   "want": null
+  },
+  {
+   "name": "nav / phoneSaid",
+   "why": "a taken order's navigation",
+   "fn": "phoneSaid",
+   "r": {
+    "pay": null,
+    "miles": 1.1,
+    "minutes": 3,
+    "deliverBy": 1,
+    "places": [
+     "Fable Grove Park"
+    ],
+    "screen": "uber.nav"
+   },
+   "want": null
+  },
+  {
+   "name": "idle / phoneSaid",
+   "why": "the app's idle screen",
+   "fn": "phoneSaid",
+   "r": {
+    "pay": 142.6,
+    "notAnOffer": true,
+    "places": []
+   },
+   "want": null
+  },
+  {
+   "name": "blank / phoneSaid",
+   "why": "nothing at all",
+   "fn": "phoneSaid",
+   "r": {
+    "places": []
+   },
+   "want": null
+  },
+  {
+   "name": "emptyname / phoneSaid",
+   "why": "places that are all blank name nothing",
+   "fn": "phoneSaid",
+   "r": {
+    "pay": null,
+    "places": [
+     "",
+     null
+    ]
+   },
+   "want": null
+  },
+  {
+   "name": "map / noVerdictSaid",
+   "why": "the sentence under a card with no verdict",
+   "fn": "noVerdictSaid",
+   "r": {
+    "pay": null,
+    "miles": 1.0,
+    "minutes": 39,
+    "places": []
+   },
+   "want": "no pay read — box may cut it off"
+  },
+  {
+   "name": "zone / noVerdictSaid",
+   "why": "the sentence under a card with no verdict",
+   "fn": "noVerdictSaid",
+   "r": {
+    "pay": null,
+    "minutes": 1,
+    "places": []
+   },
+   "want": "no pay read — box may cut it off"
+  },
+  {
+   "name": "nav / noVerdictSaid",
+   "why": "the sentence under a card with no verdict",
+   "fn": "noVerdictSaid",
+   "r": {
+    "pay": null,
+    "miles": 1.1,
+    "screen": "uber.nav"
+   },
+   "want": "scanner running, no offer on screen"
+  },
+  {
+   "name": "navpaid / noVerdictSaid",
+   "why": "the sentence under a card with no verdict",
+   "fn": "noVerdictSaid",
+   "r": {
+    "pay": 7.5,
+    "screen": "uber.nav"
+   },
+   "want": "pay, no time — box may cut it off"
+  },
+  {
+   "name": "none / noVerdictSaid",
+   "why": "the sentence under a card with no verdict",
+   "fn": "noVerdictSaid",
+   "r": null,
+   "want": "scanner running, no offer on screen"
+  },
+  {
+   "name": "uber / boostSaid",
+   "why": "the Boost+ or Peak Pay part of the pay",
+   "fn": "boostSaid",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 12.4,
+    "target": 25,
+    "boost": 2.93
+   },
+   "want": "incl. $2.93 Boost"
+  },
+  {
+   "name": "doordash / boostSaid",
+   "why": "the Boost+ or Peak Pay part of the pay",
+   "fn": "boostSaid",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 12.4,
+    "target": 25,
+    "boost": 2,
+    "app": "doordash"
+   },
+   "want": "incl. $2.00 Peak Pay"
+  },
+  {
+   "name": "none / boostSaid",
+   "why": "the Boost+ or Peak Pay part of the pay",
+   "fn": "boostSaid",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 12.4,
+    "target": 25,
+    "boost": null
+   },
+   "want": null
+  },
+  {
+   "name": "whole-pay / boostSaid",
+   "why": "the Boost+ or Peak Pay part of the pay",
+   "fn": "boostSaid",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 12.4,
+    "target": 25,
+    "boost": 12.4
+   },
+   "want": null
+  },
+  {
+   "name": "no-pay / boostSaid",
+   "why": "the Boost+ or Peak Pay part of the pay",
+   "fn": "boostSaid",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": null,
+    "target": 25,
+    "boost": 2.93
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-pay / boostSaid",
+   "why": "the Boost+ or Peak Pay part of the pay",
+   "fn": "boostSaid",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "pay": 12.4,
+    "target": 25,
+    "boost": 2.93,
+    "doubt": "pay"
+   },
+   "want": null
+  },
+  {
+   "name": "doubt-time / boostSaid",
+   "why": "the Boost+ or Peak Pay part of the pay",
+   "fn": "boostSaid",
+   "r": {
+    "ready": true,
+    "state": "doubt",
+    "pay": 12.4,
+    "target": 25,
+    "boost": 2.93,
+    "doubt": "time"
+   },
+   "want": null
+  },
+  {
+   "name": "no-verdict / boostSaid",
+   "why": "the Boost+ or Peak Pay part of the pay",
+   "fn": "boostSaid",
+   "r": {
+    "ready": false,
+    "state": "empty",
+    "pay": 12.4,
+    "boost": 2.93
+   },
+   "want": null
+  },
+  {
+   "name": "half-cent / boostSaid",
+   "why": "the Boost+ or Peak Pay part of the pay",
+   "fn": "boostSaid",
+   "r": {
+    "ready": true,
+    "state": "go",
+    "pay": 12.4,
+    "target": 25,
+    "boost": 1.005
+   },
+   "want": "incl. $1.00 Boost"
+  }
+ ],
+ "cards": [
+  {
+   "name": "accept",
+   "why": "the widest ACCEPT the fit checks use",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "ACCEPT",
+    "cardClass": "go",
+    "rate": "$109",
+    "target": "target $25/hr · after $0.35/mi costs",
+    "pay": "$123.45",
+    "min": "104",
+    "mi": "38.6",
+    "rawhr": "$71.2",
+    "pmi": "$3.20",
+    "status": "camera ok",
+    "level": "ok"
+   }
+  },
+  {
+   "name": "close",
+   "why": "not locked: the unsettled mark; a payout off a found card: pay ?",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": false,
+      "whole": true,
+      "state": "warn",
+      "perHour": 23.9,
+      "pay": 9.75,
+      "minutes": 21,
+      "cardMinutes": 21,
+      "fromDeadline": true,
+      "miles": 4.2,
+      "perMile": 1.97,
+      "cost": 1.47,
+      "costPerMile": 0.35,
+      "target": 25,
+      "cropFrom": "found"
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CLOSE CALL …",
+    "cardClass": "warn",
+    "lPay": "pay ?",
+    "lMin": "min left",
+    "min": "21"
+   }
+  },
+  {
+   "name": "pass",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "no",
+      "perHour": -4.5,
+      "pay": 3.0,
+      "minutes": 40,
+      "miles": 12.0,
+      "perMile": -0.1,
+      "cost": 4.2,
+      "costPerMile": 0.35,
+      "target": 25
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "PASS",
+    "cardClass": "no",
+    "rate": "-$4.5"
+   }
+  },
+  {
+   "name": "doubt",
+   "why": "withheld: no rate, no raw figures, no boost",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "doubt",
+      "doubt": "rate",
+      "perHour": 990,
+      "pay": 99.0,
+      "minutes": 6,
+      "miles": 1.1,
+      "perMile": 90,
+      "target": 25,
+      "uncosted": true,
+      "boost": 2.93
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CHECK PAY AND TIME",
+    "cardClass": "doubt",
+    "rate": "--",
+    "target": "target $25/hr · no distance — rate is a ceiling",
+    "rawhr": "--",
+    "pmi": "--"
+   }
+  },
+  {
+   "name": "waiting",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "tooBright": true
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "WAITING FOR AN OFFER",
+    "cardClass": "empty",
+    "status": "phone too bright — turn it down a notch",
+    "level": "warn"
+   }
+  },
+  {
+   "name": "nopay",
+   "why": "the reason under the word, not again on the line",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": false,
+      "locked": false,
+      "state": "empty",
+      "pay": null,
+      "minutes": null,
+      "miles": 8.6,
+      "deliverBy": 975,
+      "places": [
+       "Fable Grill (12 Example Ct)",
+       "Quill St, Exampleton"
+      ]
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CHECK THE PHONE",
+    "cardClass": "empty",
+    "target": "no pay read — box may cut it off",
+    "status": "camera ok",
+    "level": "warn"
+   }
+  },
+  {
+   "name": "lowpower",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "heatGuard": true,
+      "throttled": {
+       "now": [
+        "under-voltage"
+       ]
+      },
+      "cpuC": 61
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "WAITING FOR AN OFFER",
+    "status": "LOW POWER — check the power lead",
+    "level": "bad"
+   }
+  },
+  {
+   "name": "boost",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25,
+      "boost": 12.93,
+      "app": "uber"
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "ACCEPT",
+    "target": "target $25/hr · after $0.35/mi costs · incl. $12.93 Boost"
+   }
+  },
+  {
+   "name": "peakpay",
+   "why": "DoorDash, now that app rides on the reading",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "warn",
+      "perHour": 21.18,
+      "pay": 12.0,
+      "minutes": null,
+      "cardMinutes": 34,
+      "fromDeadline": true,
+      "miles": 8.2,
+      "milesUncertain": true,
+      "uncosted": true,
+      "cost": 0,
+      "costPerMile": 0.35,
+      "target": 25,
+      "boost": 2.0,
+      "app": "doordash"
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CLOSE CALL",
+    "target": "target $25/hr · no distance — rate is a ceiling · incl. $2.00 Peak Pay",
+    "pmi": "--",
+    "min": "34",
+    "lMin": "min left"
+   }
+  },
+  {
+   "name": "not-connected",
+   "why": "a dropped stream is never a stale verdict left lit",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25
+     }
+    },
+    {
+     "at": 500,
+     "down": true
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "NOT CONNECTED",
+    "cardClass": "fault",
+    "rate": "--",
+    "pay": "--",
+    "status": "not connected to the rig",
+    "level": "bad"
+   }
+  },
+  {
+   "name": "reconnected",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25
+     }
+    },
+    {
+     "at": 500,
+     "down": true
+    },
+    {
+     "at": 800,
+     "up": true
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "ACCEPT",
+    "cardClass": "go"
+   }
+  },
+  {
+   "name": "replay-fresh",
+   "why": "a replay is not the camera speaking",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25,
+      "replay": true,
+      "ageMs": 3000
+     }
+    }
+   ],
+   "now": 0,
+   "want": {
+    "word": "ACCEPT",
+    "cardClass": "go",
+    "status": "waiting for the camera",
+    "level": "bad"
+   }
+  },
+  {
+   "name": "replay-stale",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25,
+      "replay": true,
+      "ageMs": 20000
+     }
+    }
+   ],
+   "now": 0,
+   "want": {
+    "cardClass": "go stale"
+   }
+  },
+  {
+   "name": "replay-no-age",
+   "why": "a missing age is too old to vouch for",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25,
+      "replay": true
+     }
+    }
+   ],
+   "now": 0,
+   "want": {
+    "cardClass": "go stale"
+   }
+  },
+  {
+   "name": "replay-null-age",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25,
+      "replay": true,
+      "ageMs": null
+     }
+    }
+   ],
+   "now": 0,
+   "want": {
+    "cardClass": "go stale"
+   }
+  },
+  {
+   "name": "stale-tick",
+   "why": "the one-second tick ages it with nothing arriving",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25
+     }
+    }
+   ],
+   "now": 17000,
+   "want": {
+    "word": "ACCEPT",
+    "cardClass": "go stale",
+    "status": "nothing from the camera for 17 s",
+    "level": "bad"
+   }
+  },
+  {
+   "name": "kept-fresh",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25
+     }
+    },
+    {
+     "at": 4000,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": false
+     }
+    },
+    {
+     "at": 8000,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": false
+     }
+    },
+    {
+     "at": 12000,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 15000,
+   "want": {
+    "cardClass": "go",
+    "status": "camera ok"
+   }
+  },
+  {
+   "name": "aged-under-beats",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25
+     }
+    },
+    {
+     "at": 8000,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": false
+     }
+    },
+    {
+     "at": 16000,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 16500,
+   "want": {
+    "cardClass": "go stale",
+    "status": "camera ok · no card",
+    "level": "ok"
+   }
+  },
+  {
+   "name": "quiet",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 13000,
+   "want": {
+    "word": "WAITING FOR AN OFFER",
+    "status": "nothing from the camera for 13 s"
+   }
+  },
+  {
+   "name": "stalled",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25
+     }
+    },
+    {
+     "at": 100,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": "stalled",
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CAMERA STALLED",
+    "cardClass": "fault",
+    "rate": "--",
+    "status": "camera stalled — reseat its cable if it stays",
+    "level": "bad"
+   }
+  },
+  {
+   "name": "dark",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": "dark",
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "TOO DARK TO BE SURE",
+    "cardClass": "fault",
+    "status": "too dark — phone in the mount, screen on?",
+    "level": "warn"
+   }
+  },
+  {
+   "name": "blind-unknown",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": "fogged",
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CANNOT SEE",
+    "cardClass": "fault"
+   }
+  },
+  {
+   "name": "blind-cleared-by-phase",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": "dark",
+      "heatGuard": false
+     }
+    },
+    {
+     "at": 100,
+     "msg": {
+      "phase": "aim",
+      "message": "aim"
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "AIM THE CAMERA",
+    "cardClass": "empty",
+    "status": "aim the camera at the phone",
+    "level": "warn"
+   }
+  },
+  {
+   "name": "scanner-off",
+   "why": "",
+   "scanner": {
+    "enabled": false,
+    "running": false,
+    "error": null
+   },
+   "steps": [],
+   "now": 1000,
+   "want": {
+    "status": "scanner is off on this server",
+    "level": "bad"
+   }
+  },
+  {
+   "name": "scanner-stopped",
+   "why": "",
+   "scanner": {
+    "enabled": true,
+    "running": false,
+    "error": "exited with code 1"
+   },
+   "steps": [],
+   "now": 1000,
+   "want": {
+    "word": "WAITING FOR AN OFFER",
+    "status": "scanner stopped: exited with code 1",
+    "level": "bad"
+   }
+  },
+  {
+   "name": "scanner-back",
+   "why": "a live message is the scanner running again",
+   "scanner": {
+    "enabled": true,
+    "running": false,
+    "error": "exited with code 1"
+   },
+   "steps": [
+    {
+     "at": 500,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "status": "camera ok · no card",
+    "level": "ok"
+   }
+  },
+  {
+   "name": "phase-error",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "phase": "error",
+      "message": "no camera found"
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "SCANNER PROBLEM",
+    "cardClass": "fault",
+    "status": "scanner problem: no camera found",
+    "level": "bad"
+   }
+  },
+  {
+   "name": "phase-check",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "phase": "check",
+      "message": "checking"
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CHECKING",
+    "status": "calibrating",
+    "level": "warn"
+   }
+  },
+  {
+   "name": "phase-calibrated",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "phase": "calibrated",
+      "message": "ok"
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CALIBRATED"
+   }
+  },
+  {
+   "name": "phase-scanning-cleared",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "phase": "scanning",
+      "message": "go"
+     }
+    },
+    {
+     "at": 500,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "WAITING FOR AN OFFER",
+    "status": "camera ok · no card",
+    "level": "ok"
+   }
+  },
+  {
+   "name": "phase-scanning-check",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "phase": "scanning",
+      "message": "go"
+     }
+    },
+    {
+     "at": 100,
+     "msg": {
+      "ready": false,
+      "locked": false,
+      "state": "empty",
+      "pay": null,
+      "minutes": null,
+      "miles": 8.6,
+      "deliverBy": 975,
+      "places": [
+       "Fable Grill (12 Example Ct)",
+       "Quill St, Exampleton"
+      ]
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CHECK THE PHONE"
+   }
+  },
+  {
+   "name": "phase-aim-no-check",
+   "why": "CHECK THE PHONE only on a rig that is scanning",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "phase": "aim",
+      "message": "aim"
+     }
+    },
+    {
+     "at": 100,
+     "msg": {
+      "ready": false,
+      "locked": false,
+      "state": "empty",
+      "pay": null,
+      "minutes": null,
+      "miles": 8.6,
+      "deliverBy": 975,
+      "places": [
+       "Fable Grill (12 Example Ct)",
+       "Quill St, Exampleton"
+      ],
+      "phase": null
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "AIM THE CAMERA",
+    "target": ""
+   }
+  },
+  {
+   "name": "not-saving",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": "Offers are NOT being saved: ENOSPC",
+      "blind": null,
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "status": "offers log not saving",
+    "level": "warn"
+   }
+  },
+  {
+   "name": "too-dim",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": true,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "status": "phone too dim — turn it up",
+    "level": "warn"
+   }
+  },
+  {
+   "name": "hot",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": true,
+      "cpuC": 71.5
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "status": "HOT 72°C",
+    "level": "warn"
+   }
+  },
+  {
+   "name": "hot-no-figure",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": true,
+      "cpuC": "hot"
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "status": "HOT"
+   }
+  },
+  {
+   "name": "map",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": false,
+      "state": "empty",
+      "pay": null,
+      "miles": 1.0,
+      "minutes": 39,
+      "places": []
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "WAITING FOR AN OFFER",
+    "target": "",
+    "status": "camera ok · no pay read — box may cut it off",
+    "level": "warn"
+   }
+  },
+  {
+   "name": "clipped",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": false,
+      "state": "empty",
+      "clipped": true,
+      "places": []
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CHECK THE PHONE",
+    "target": "pay at the box edge — not trusted"
+   }
+  },
+  {
+   "name": "nopay-aged",
+   "why": "a reason ages with its card",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": false,
+      "locked": false,
+      "state": "empty",
+      "pay": null,
+      "minutes": null,
+      "miles": 8.6,
+      "deliverBy": 975,
+      "places": [
+       "Fable Grill (12 Example Ct)",
+       "Quill St, Exampleton"
+      ]
+     }
+    },
+    {
+     "at": 15000,
+     "msg": {
+      "alive": true,
+      "tooBright": false,
+      "tooDim": false,
+      "notSaving": null,
+      "blind": null,
+      "heatGuard": false
+     }
+    }
+   ],
+   "now": 17000,
+   "want": {
+    "word": "WAITING FOR AN OFFER",
+    "target": "",
+    "status": "camera ok · no card",
+    "level": "ok"
+   }
+  },
+  {
+   "name": "digest-empty",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": false,
+      "state": "empty",
+      "pay": null,
+      "places": []
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "WAITING FOR AN OFFER",
+    "status": "camera ok · no card"
+   }
+  },
+  {
+   "name": "doubt-pay",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "doubt",
+      "doubt": "pay",
+      "perHour": 990,
+      "pay": 14.0,
+      "minutes": 400,
+      "miles": 7.0,
+      "perMile": 90,
+      "target": 25,
+      "uncosted": true,
+      "boost": 2.93
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CHECK THE PAY",
+    "cardClass": "doubt",
+    "pmi": "--"
+   }
+  },
+  {
+   "name": "doubt-time",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "doubt",
+      "doubt": "time",
+      "perHour": 990,
+      "pay": 14.0,
+      "minutes": 400,
+      "miles": 7.0,
+      "perMile": 90,
+      "target": 25,
+      "uncosted": true,
+      "boost": 2.93
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CHECK THE TIME",
+    "cardClass": "doubt",
+    "pmi": "$2.00"
+   }
+  },
+  {
+   "name": "doubt-speed",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "doubt",
+      "doubt": "speed",
+      "perHour": 990,
+      "pay": 14.0,
+      "minutes": 400,
+      "miles": 7.0,
+      "perMile": 90,
+      "target": 25,
+      "uncosted": true,
+      "boost": 2.93
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CHECK THE DISTANCE",
+    "cardClass": "doubt",
+    "pmi": "--"
+   }
+  },
+  {
+   "name": "doubt-leg",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "doubt",
+      "doubt": "leg",
+      "perHour": 990,
+      "pay": 14.0,
+      "minutes": 400,
+      "miles": 7.0,
+      "perMile": 90,
+      "target": 25,
+      "uncosted": true,
+      "boost": 2.93
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CHECK THE TIME",
+    "cardClass": "doubt",
+    "pmi": "--"
+   }
+  },
+  {
+   "name": "doubt-screen",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "doubt",
+      "doubt": "screen",
+      "perHour": 990,
+      "pay": 14.0,
+      "minutes": 400,
+      "miles": 7.0,
+      "perMile": 90,
+      "target": 25,
+      "uncosted": true,
+      "boost": 2.93
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "NOT AN OFFER",
+    "cardClass": "doubt",
+    "pmi": "--"
+   }
+  },
+  {
+   "name": "doubt-fresh-reason",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "doubt",
+      "doubt": "fresh-reason",
+      "perHour": 990,
+      "pay": 14.0,
+      "minutes": 400,
+      "miles": 7.0,
+      "perMile": 90,
+      "target": 25,
+      "uncosted": true,
+      "boost": 2.93
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "READ AGAIN",
+    "cardClass": "doubt",
+    "pmi": "--"
+   }
+  },
+  {
+   "name": "rounding",
+   "why": "the page's rounding: halves up, toFixed's exact decimal",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 99.96,
+      "pay": -0.004,
+      "cardMinutes": 20.5,
+      "minutes": 20,
+      "miles": 0.25,
+      "target": 22.5
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "rate": "$100",
+    "target": "target $23/hr",
+    "pay": "$0.00",
+    "min": "21",
+    "mi": "0.3"
+   }
+  },
+  {
+   "name": "negative-small",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "no",
+      "perHour": -0.04,
+      "pay": 2.0,
+      "minutes": 10,
+      "miles": -0.04,
+      "target": 25
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "rate": "$0.0",
+    "mi": "-0.0"
+   }
+  },
+  {
+   "name": "half-whole",
+   "why": "locked but not whole: still coming in",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": false,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "ACCEPT …"
+   }
+  },
+  {
+   "name": "whole-unasked",
+   "why": "whole None is \"not asked\", not a fragment",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": null,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 13.51,
+      "costPerMile": 0.35,
+      "target": 25
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "ACCEPT"
+   }
+  },
+  {
+   "name": "unknown-state",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "maybe",
+      "perHour": 20
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "",
+    "cardClass": "empty",
+    "target": ""
+   }
+  },
+  {
+   "name": "no-target",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": true,
+      "locked": true,
+      "whole": true,
+      "state": "go",
+      "perHour": 108.6,
+      "pay": 123.45,
+      "minutes": 104,
+      "miles": 38.6,
+      "perMile": -0.12,
+      "cost": 0,
+      "costPerMile": 0.35,
+      "target": null,
+      "uncosted": true
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "target": "no distance — rate is a ceiling"
+   }
+  },
+  {
+   "name": "ready-false-locked",
+   "why": "",
+   "steps": [
+    {
+     "at": 0,
+     "msg": {
+      "ready": false,
+      "state": "empty",
+      "locked": true,
+      "pay": 9.0,
+      "places": []
+     }
+    }
+   ],
+   "now": 1000,
+   "want": {
+    "word": "CHECK THE PHONE",
+    "target": "pay, no time — box may cut it off"
+   }
+  }
+ ]
+}

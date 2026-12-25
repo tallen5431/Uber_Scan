@@ -1034,6 +1034,9 @@ _TABLES = [
     # ...and the keypad, which can reach four of the six: it builds rate()'s
     # argument itself, with no legs and no card text. Naming the other two
     # there would be a branch no input can reach.
+    # ...and lite's card with no browser, whose words are the page's in
+    # Python (rpi/card_words.py, held to lite.html by rpi/test_card_words.py).
+    ('lite\'s panel without a browser', 'rpi/card_words.py', r'DOUBT_LABEL = \{(.*?)\}', _REASONS),
     ('the keypad', 'ui.js',
      r"el\.verdictLabel\.textContent = r\.state === 'doubt'(.*?)\}\[r\.doubt\]",
      set(_OP_L.TYPED_DOUBT_REASONS)),
